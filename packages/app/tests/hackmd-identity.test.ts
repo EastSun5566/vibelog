@@ -1,14 +1,31 @@
 import { describe, expect, it, vi } from 'vitest';
-import { HackmdTokenError, hackmdTokenOwner } from '../src/hackmd-identity.js';
+import { HackmdTokenError, hackmdTokenIdentity } from '../src/hackmd-identity.js';
 
 const apiUrl = 'https://api.hackmd.example/v1/';
 
 describe('HackMD token owner', () => {
-  it('asks /me with the token as a bearer and returns the profile path', async () => {
+  it('asks /me with the token as a bearer and returns the profile path and teams', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(() =>
-      Promise.resolve(Response.json({ id: 'u1', userPath: 'EastSun5566', email: null })),
+      Promise.resolve(
+        Response.json({
+          id: 'u1',
+          userPath: 'EastSun5566',
+          email: null,
+          teams: [
+            { path: 'michael-agents', ownerId: 'u1' },
+            { path: 'work', ownerId: 'u2' },
+            { path: '', ownerId: 'u1' },
+          ],
+        }),
+      ),
     );
-    expect(await hackmdTokenOwner('secret-token', { apiUrl, fetch })).toBe('EastSun5566');
+    expect(await hackmdTokenIdentity('secret-token', { apiUrl, fetch })).toEqual({
+      userPath: 'EastSun5566',
+      teams: [
+        { path: 'michael-agents', owned: true },
+        { path: 'work', owned: false },
+      ],
+    });
     const [url, init] = fetch.mock.calls[0] ?? [];
     expect(url).toBe('https://api.hackmd.example/v1/me');
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer secret-token');
@@ -16,7 +33,7 @@ describe('HackMD token owner', () => {
   });
   it('separates a rejected token from HackMD being unavailable', async () => {
     const reply = (response: Response | Error) =>
-      hackmdTokenOwner('secret-token', {
+      hackmdTokenIdentity('secret-token', {
         apiUrl,
         fetch: () =>
           response instanceof Error ? Promise.reject(response) : Promise.resolve(response),
@@ -32,7 +49,7 @@ describe('HackMD token owner', () => {
       expect(await reply(failure)).toMatchObject({ reason: 'unavailable' });
   });
   it('never puts the token in its error messages', async () => {
-    const error = await hackmdTokenOwner('secret-token', {
+    const error = await hackmdTokenIdentity('secret-token', {
       apiUrl,
       fetch: () => Promise.resolve(new Response('secret-token', { status: 401 })),
     }).catch((caught: unknown) => caught);

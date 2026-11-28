@@ -22,11 +22,18 @@ export interface HackmdIdentityOptions {
   timeoutMs?: number;
 }
 
-/** Returns the `userPath` of the account that owns the token (the name in hackmd.io/@name). */
-export async function hackmdTokenOwner(
+export interface HackmdTokenIdentity {
+  /** The account's own name, as in hackmd.io/@name. */
+  userPath: string;
+  /** Teams the account belongs to: their hackmd.io/@path and whether the account owns them. */
+  teams: { path: string; owned: boolean }[];
+}
+
+/** Asks HackMD whose token this is, and which teams that account belongs to. */
+export async function hackmdTokenIdentity(
   token: string,
   { apiUrl, fetch = globalThis.fetch, timeoutMs = 10_000 }: HackmdIdentityOptions,
-): Promise<string> {
+): Promise<HackmdTokenIdentity> {
   let response: Response;
   try {
     response = await fetch(`${apiUrl.replace(/\/+$/u, '')}/me`, {
@@ -39,8 +46,26 @@ export async function hackmdTokenOwner(
   }
   if (response.status === 401 || response.status === 403) throw new HackmdTokenError('invalid');
   if (!response.ok) throw new HackmdTokenError('unavailable');
-  const body = (await response.json().catch(() => null)) as { userPath?: unknown } | null;
+  const body = (await response.json().catch(() => null)) as {
+    id?: unknown;
+    userPath?: unknown;
+    teams?: unknown;
+    Teams?: unknown;
+  } | null;
   if (typeof body?.userPath !== 'string' || body.userPath.length === 0)
     throw new HackmdTokenError('unavailable');
-  return body.userPath;
+  const teams = Array.isArray(body.teams)
+    ? body.teams
+    : Array.isArray(body.Teams)
+      ? body.Teams
+      : [];
+  return {
+    userPath: body.userPath,
+    teams: teams.flatMap((team: unknown) => {
+      const { path, ownerId } = (team ?? {}) as { path?: unknown; ownerId?: unknown };
+      return typeof path === 'string' && path.length > 0
+        ? [{ path, owned: typeof body.id === 'string' && ownerId === body.id }]
+        : [];
+    }),
+  };
 }

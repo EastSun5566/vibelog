@@ -2287,7 +2287,7 @@ export function claimPage(session: AppSession, view: ClaimView) {
                 <a href="https://hackmd.io/settings#api" target="_blank" rel="noreferrer">
                   Settings → API
                 </a>{' '}
-                and create a token.
+                and create a token. For a team, the team owner creates it.
               </li>
               <li>Paste it below. VibeLog uses it once and never stores it.</li>
               <li>Delete the token in HackMD afterwards.</li>

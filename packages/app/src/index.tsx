@@ -26,7 +26,7 @@ import { findArtifactObject } from './artifact-serving.js';
 import { createAuth, emailRateLimitKey, readSession, type AppVariables } from './auth.js';
 import { blogIdentitySchema, blogLanguageSchema } from './blog-sync.js';
 import { loadAppConfig, type AppConfig } from './config.js';
-import { HackmdTokenError, hackmdTokenOwner } from './hackmd-identity.js';
+import { HackmdTokenError, hackmdTokenIdentity } from './hackmd-identity.js';
 import {
   AiQuotaExceededError,
   AppDatabase,
@@ -757,16 +757,33 @@ export function createApp(options: CreateAppOptions) {
       );
     if (!(await database.consumeRateLimit(`claim:${session.user.id}`, 10, 60 * 60)))
       return fail('Too many attempts. Try again in an hour.', 429);
-    let owner: string;
+    let identity;
     try {
-      owner = await hackmdTokenOwner(input.data.hackmdToken, { apiUrl: config.hackmdApiUrl });
+      identity = await hackmdTokenIdentity(input.data.hackmdToken, {
+        apiUrl: config.hackmdApiUrl,
+      });
     } catch (error) {
       if (error instanceof HackmdTokenError)
         return fail(error.message, error.reason === 'invalid' ? 403 : 502);
       throw error;
     }
-    if (previewNameKey(owner) !== previewNameKey(name))
-      return fail(`This token belongs to @${owner}, not @${name}. Use a token from @${name}.`, 403);
+    // The name is yours if it is your account, or a team you own. A team member who is not the
+    // owner can't claim it: a claim is exclusive, so the first member would lock out the rest.
+    const key = previewNameKey(name);
+    const team = identity.teams.find((item) => previewNameKey(item.path) === key);
+    const owner =
+      previewNameKey(identity.userPath) === key
+        ? identity.userPath
+        : team?.owned
+          ? team.path
+          : undefined;
+    if (!owner)
+      return fail(
+        team
+          ? `@${identity.userPath} is a member of the @${team.path} team but not its owner. Use a token from the team owner.`
+          : `This token belongs to @${identity.userPath}, not @${name}. Use a token from @${name}, or from the owner of the @${name} team.`,
+        403,
+      );
     if (confirming && blog) {
       try {
         await database.verifyBlogHackmd(session.user.id, blog.id, owner);
