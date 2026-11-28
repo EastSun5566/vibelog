@@ -187,6 +187,20 @@ describe('HackMdSource', () => {
     );
   });
 
+  it('leaves out a note whose HackMD download comes back empty', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = fetchUrl(input);
+        if (url.endsWith('/overview'))
+          return Promise.resolve(overview([note('blank'), note('full')]));
+        return Promise.resolve(new Response(url.includes('/blank/') ? ' \n' : 'Body'));
+      }),
+    );
+    const { posts } = await new HackMdSource('writer').getPosts();
+    expect(posts.map((post) => post.id)).toEqual(['full']);
+  });
+
   it('gives notes with the same, an emoji-only or a numeric title their own stable slugs', async () => {
     vi.stubGlobal(
       'fetch',

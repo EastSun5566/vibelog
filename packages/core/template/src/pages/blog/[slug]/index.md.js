@@ -9,7 +9,8 @@ export async function getStaticPaths() {
 
 export function GET({ props, site }) {
   const { post } = props;
-  if (typeof post.body !== "string") throw new Error(`Missing Markdown body for ${post.id}`);
+  // A note with only a title has no body once the heading is removed; Astro leaves body unset then.
+  const body = post.body ?? "";
   const canonical = new URL(`/blog/${post.id}/`, site).href;
   const lines = [
     `# ${markdownText(post.data.title)}`,
@@ -21,7 +22,7 @@ export function GET({ props, site }) {
     `Canonical: ${canonical}`,
     "",
   ];
-  return new Response(`${lines.join("\n")}\n${post.body}`, {
+  return new Response(`${lines.join("\n")}\n${body}`, {
     headers: { "Content-Type": "text/markdown; charset=utf-8" },
   });
 }

@@ -475,6 +475,12 @@ export class HackMdSource implements ContentSource {
           throw error;
         });
         if (!result) return undefined;
+        // HackMD sometimes serves an empty download for a note that has content on its page.
+        // Publishing it would show a blank post, so it is left out like an unavailable note.
+        if (!result.text.trim()) {
+          logger.warn(`Skipping HackMD note ${note.id}: HackMD returned an empty download`);
+          return undefined;
+        }
         totalBytes += result.bytes;
         if (totalBytes > MAX_SYNC_BYTES)
           throw new HackMdSourceError(
