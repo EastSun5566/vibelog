@@ -52,12 +52,24 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
   const headers = { Host: 'localhost:3000', Origin: config.appOrigin };
   const emails: string[] = [];
   const names: string[] = [];
-  /** Tokens are named after the HackMD account that owns them. */
+  /**
+   * Tokens are named after the HackMD account that owns them. "owner-of-<team>" and
+   * "member-of-<team>" belong to a personal account that owns, or only belongs to, that team.
+   */
   const realFetch = globalThis.fetch;
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const target = input instanceof Request ? input.url : String(input);
     if (!target.startsWith(apiUrl)) return realFetch(input, init);
     const token = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /u, '');
+    const team = /^(owner|member)-of-(.+)$/u.exec(token ?? '');
+    if (team)
+      return Promise.resolve(
+        Response.json({
+          id: 'u-person',
+          userPath: 'team-person',
+          teams: [{ path: team[2], ownerId: team[1] === 'owner' ? 'u-person' : 'u-other' }],
+        }),
+      );
     if (!token?.startsWith('token-for-'))
       return Promise.resolve(new Response(null, { status: 401 }));
     return Promise.resolve(Response.json({ userPath: token.slice('token-for-'.length) }));
@@ -201,6 +213,23 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     });
     expect(taken.status).toBe(409);
     expect(await taken.text()).toContain('is already claimed');
+  });
+
+  it('lets the owner of a HackMD team claim it, but not a member', async () => {
+    const team = hackmdName();
+    const writer = await signIn();
+    const handle = previewNameKey(team);
+    const member = await claim(team, writer, {
+      hackmdToken: `member-of-${team}`,
+      username: handle,
+    });
+    expect(member.status).toBe(403);
+    expect(await member.text()).toContain(`member of the @${team} team but not its owner`);
+    const owner = await claim(team, writer, { hackmdToken: `owner-of-${team}`, username: handle });
+    expect(owner.status).toBe(303);
+    const [blog] = await database.db.select().from(blogs).where(eq(blogs.userId, writer.userId));
+    expect(blog).toMatchObject({ hackmdUsername: team });
+    expect(blog?.hackmdVerifiedAt).toBeInstanceOf(Date);
   });
 
   it('rejects a reserved blog address and a missing CSRF token', async () => {
