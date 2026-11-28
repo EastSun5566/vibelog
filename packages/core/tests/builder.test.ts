@@ -1134,40 +1134,55 @@ while (!await access(${JSON.stringify(release)}).then(() => true, () => false)) 
     },
   );
 
-  it('builds an empty tag index when no posts have tags', { timeout: 20_000 }, async () => {
-    const root = await mkdtemp(join(tmpdir(), 'vibelog-builder-no-tags-'));
-    roots.push(root);
-    const source: ContentSource = {
-      name: ContentSourceName.HACKMD,
-      getAuthor: () => Promise.resolve({ name: 'Writer', bio: '' }),
-      getPosts: () =>
-        Promise.resolve({
-          posts: [
-            {
-              id: 'one',
-              title: 'One',
-              slug: 'one',
-              date: '2026-01-01T00:00:00Z',
-              content: 'One body',
-            },
-          ],
-        }),
-    };
-    const builder = createDevBuilder({ root, contentSource: source });
-    await builder.prepare({ installDependencies: false });
-    await builder.fetchContent();
-    const output = join(root, 'public');
-    await buildFromVibelog({
-      vibelogDir: join(root, '.vibelog'),
-      outDir: output,
-      site: 'https://writer.example.com',
-    });
-    const home = await readFile(join(output, 'index.html'), 'utf8');
-    const tagIndex = await readFile(join(output, 'tags', 'index.html'), 'utf8');
-    expect(home).not.toContain('>主題</a>');
-    expect(tagIndex).toContain('目前沒有文章主題。');
-    expect(await readdir(join(output, 'blog'))).not.toContain('2');
-  });
+  it(
+    'builds an empty tag index when no posts have tags, and a post with only a title',
+    { timeout: 20_000 },
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'vibelog-builder-no-tags-'));
+      roots.push(root);
+      const source: ContentSource = {
+        name: ContentSourceName.HACKMD,
+        getAuthor: () => Promise.resolve({ name: 'Writer', bio: '' }),
+        getPosts: () =>
+          Promise.resolve({
+            posts: [
+              {
+                id: 'one',
+                title: 'One',
+                slug: 'one',
+                date: '2026-01-01T00:00:00Z',
+                content: 'One body',
+              },
+              // A note with only a title has an empty body; it must not stop the build.
+              {
+                id: 'title-only',
+                title: 'Title only',
+                slug: 'title-only',
+                date: '2026-01-02T00:00:00Z',
+                content: '',
+              },
+            ],
+          }),
+      };
+      const builder = createDevBuilder({ root, contentSource: source });
+      await builder.prepare({ installDependencies: false });
+      await builder.fetchContent();
+      const output = join(root, 'public');
+      await buildFromVibelog({
+        vibelogDir: join(root, '.vibelog'),
+        outDir: output,
+        site: 'https://writer.example.com',
+      });
+      expect(await readFile(join(output, 'blog', 'title-only', 'index.md'), 'utf8')).toContain(
+        '# Title only',
+      );
+      const home = await readFile(join(output, 'index.html'), 'utf8');
+      const tagIndex = await readFile(join(output, 'tags', 'index.html'), 'utf8');
+      expect(home).not.toContain('>主題</a>');
+      expect(tagIndex).toContain('目前沒有文章主題。');
+      expect(await readdir(join(output, 'blog'))).not.toContain('2');
+    },
+  );
 
   it(
     'paginates only the post archive at 10 posts and removes stale pages on rebuild',
