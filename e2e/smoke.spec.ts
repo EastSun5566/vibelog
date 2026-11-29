@@ -155,8 +155,22 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.clientWidth + 1);
 }
 
+/** Shows one inspector tab (Content, Design or Publish) in the editor. */
+async function openTab(page: Page, name: 'Content' | 'Design' | 'Publish'): Promise<void> {
+  const tab = page.getByRole('tab', { name, exact: true });
+  if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
 async function openDisclosure(page: Page, key: string): Promise<void> {
   const details = page.locator(`details[data-disclosure-key="${key}"]`);
+  // A section in another inspector tab is hidden until that tab is shown.
+  const panel = await details.evaluate(
+    (node) => node.closest<HTMLElement>('[data-tab-panel]')?.dataset.tabPanel ?? '',
+  );
+  const tab = page.locator(`[role="tab"][aria-controls="${panel}"]`);
+  if (panel && (await tab.isVisible()) && (await tab.getAttribute('aria-selected')) !== 'true')
+    await tab.click();
   if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open)))
     await details.locator(':scope > summary').click();
 }
@@ -301,13 +315,20 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
 
   await expect(page).toHaveURL(/\/editor(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('heading', { name: "Alice Writer's blog" })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Content', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Publish', exact: true })).toBeVisible();
+  // The inspector shows one workflow at a time; the tab names them, and headings stay for screen readers.
+  for (const name of ['Content', 'Design', 'Publish'] as const)
+    await expect(page.getByRole('tab', { name, exact: true })).toBeVisible();
+  for (const [id, name] of [
+    ['content-title', 'Content'],
+    ['appearance-title', 'Design'],
+    ['publish-title', 'Publish'],
+  ])
+    await expect(page.locator(`#${id}`)).toHaveText(name);
   await expect(page.locator('.workflow-heading p')).toHaveCount(0);
   await expect(page.locator('#prompt-help')).toHaveCount(0);
   await expect(page.locator('.auth-kicker')).toHaveCount(0);
   await expect(page.getByText('Current draft design', { exact: true })).toHaveCount(0);
+  await openTab(page, 'Content');
   await expect(page.getByRole('link', { name: '@alice-hackmd on HackMD' })).toHaveAttribute(
     'href',
     'https://hackmd.io/@alice-hackmd',
@@ -344,6 +365,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   );
   await markPage(page);
 
+  await openTab(page, 'Design');
   const instantStyles = page.getByRole('group', { name: 'Instant styles' });
   await expect(instantStyles.getByRole('button')).toHaveText([
     'A restrained independent magazine',
@@ -500,6 +522,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
     });
   });
   const syncBefore = await iframe.getAttribute('src');
+  await openTab(page, 'Content');
   await page.getByRole('button', { name: 'Sync now' }).click();
   const progress = page.locator('[data-operation-progress]:visible');
   await expect(progress).toHaveAttribute('value', '2');
@@ -622,6 +645,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   expect(previewBox?.y).toBeLessThan(controlsBox?.y ?? 0);
   await page.setViewportSize({ width: 1280, height: 720 });
 
+  await openTab(page, 'Publish');
   await expectPartialRefresh(page, page.getByRole('button', { name: 'Publish first release' }));
   await expect(page.getByText('Live version is current')).toBeVisible();
   await expect(page.getByRole('link', { name: 'View live site' })).toHaveAttribute(
@@ -656,10 +680,36 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   }
   await expectNoPageReload(page);
 
+  // The panel hides so the preview gets the full width, and the editor remembers that.
+  await openTab(page, 'Design');
+  await page.screenshot({ path: test.info().outputPath('editor-desktop.png') });
+  const controls = page.locator('#blog-controls');
+  await page.getByRole('button', { name: 'Hide panel' }).click();
+  await expect(controls).toBeHidden();
+  const previewWidth = (await page.locator('.preview-panel').boundingBox())?.width ?? 0;
+  expect(previewWidth).toBeGreaterThan(1100);
+  await page.screenshot({ path: test.info().outputPath('editor-panel-hidden.png') });
+  await page.reload();
+  await expect(controls).toBeHidden();
+  await page.keyboard.press('\\');
+  await expect(controls).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Design', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: test.info().outputPath('editor-mobile.png'), fullPage: true });
+  // The toggle is hidden on narrow screens, so its shortcut must not hide the panel for later.
+  await page.keyboard.press('\\');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(controls).toBeVisible();
+  await markPage(page);
+
   await openDisclosure(page, 'fine-tune');
   await page.getByLabel('Notebook').check();
   await expect(page.getByText('Visual preview updated; changes are not saved')).toBeVisible();
   await expectPartialRefresh(page, page.getByRole('button', { name: 'Save design version' }));
+  await openTab(page, 'Publish');
   await expectPartialRefresh(page, page.getByRole('button', { name: 'Publish changes' }));
   await openDisclosure(page, 'release-history');
   const restoreLive = page.getByRole('button', { name: 'Restore live' }).first();
@@ -802,6 +852,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(
     chinesePreview.locator('pagefind-results a[href="/blog/hello-vibelog/"]'),
   ).toBeVisible({ timeout: 30_000 });
+  await openTab(page, 'Publish');
   await expectPartialRefresh(page, page.getByRole('button', { name: 'Publish first release' }));
   const secondPublicUrl = new URL(appUrl.origin);
   secondPublicUrl.hostname = `alice-zh.${secondPublicUrl.hostname}`;
@@ -1175,18 +1226,22 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   publicUrl.hostname = `${username}.${publicUrl.hostname}`;
   expect((await request.get(publicUrl.href)).status()).toBe(404);
   await page.goto(context.editorUrl);
+  await openTab(page, 'Design');
   await expect(
     page.getByText('Agent-designed private draft', { exact: true }).first(),
   ).toBeVisible();
   await expect(page.locator('iframe[data-preview-url]')).toBeVisible();
+  await openTab(page, 'Content');
   await expect(page.locator('.controls > details[data-agent-prompt]')).toBeVisible();
   await expect(page.locator('.controls [data-agent-prompt] details')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('agent-editor-desktop.png'), fullPage: true });
   await openDisclosure(page, 'agent');
   await expect(page.getByLabel('Agent prompt')).toContainText('@vibelog/cli@0.5.0');
   await markPage(page);
+  await openTab(page, 'Publish');
   await expectPartialRefresh(page, page.getByRole('button', { name: 'Publish first release' }));
   await expect(page.locator('details[data-disclosure-key="agent"]')).toHaveAttribute('open', '');
+  await openTab(page, 'Content');
   await page.getByRole('button', { name: 'Copy agent prompt' }).click();
   await expect(page.locator('[data-agent-copy-status]')).toHaveText(/Copied\.|Select and copy/u);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1234,6 +1289,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
     .toBe('succeeded');
   expect(await (await request.get(new URL('/design.css', publicUrl).href)).text()).toBe(liveStyle);
   await page.goto('/editor');
+  await openTab(page, 'Design');
   await expect(
     page.getByText('Updated existing private draft', { exact: true }).first(),
   ).toBeVisible();
