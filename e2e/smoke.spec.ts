@@ -171,8 +171,12 @@ async function openDisclosure(page: Page, key: string): Promise<void> {
   const tab = page.locator(`[role="tab"][aria-controls="${panel}"]`);
   if (panel && (await tab.isVisible()) && (await tab.getAttribute('aria-selected')) !== 'true')
     await tab.click();
-  if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open)))
-    await details.locator(':scope > summary').click();
+  // A partial refresh can restore remembered disclosures at the same moment, so retry until open.
+  await expect(async () => {
+    if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open)))
+      await details.locator(':scope > summary').click();
+    expect(await details.evaluate((node) => (node as HTMLDetailsElement).open)).toBe(true);
+  }).toPass({ timeout: 10_000 });
 }
 
 test('publishes a fixture HackMD blog through the complete local stack', async ({
@@ -444,9 +448,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(aiFeedback.getByText('AI is shaping your design…')).toBeVisible();
   await expect(aiFeedback.locator('[data-operation-progress]')).toBeHidden();
   await expect(aiFeedback.locator('.operation-indicator')).toHaveCSS('animation-name', 'none');
-  await expect(
-    page.locator('details[data-disclosure-key="fine-tune"] [data-feedback-slot="ai"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('.fine-tune [data-feedback-slot="ai"]')).toHaveCount(0);
   await expect(page.locator('html')).toHaveAttribute('data-ai-success-feedback', 'ai');
   await expect.poll(() => iframe.getAttribute('src'), { timeout: 30_000 }).not.toBe(aiBefore);
   await expectNoPageReload(page);
@@ -484,7 +486,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.unroute('**/actions/design/generate');
   await page.unroute('**/api/operations/mock-ai-failed');
 
-  await page.locator('details[data-disclosure-key="fine-tune"] > summary').click();
+  await openDisclosure(page, 'fine-type');
   await page.locator('input[name="bodyFont"][value="system-serif"]').check();
   await page.getByLabel('Describe the reading experience').fill('Keep the saved design simple');
   await page.getByRole('button', { name: 'Generate with AI' }).click();
@@ -556,7 +558,9 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.unroute('**/actions/blog/sync');
   await page.unroute('**/api/operations/mock-failed');
 
-  await openDisclosure(page, 'fine-tune');
+  // Fine-tune is split into groups; each opens on its own and stays open across reloads.
+  await openDisclosure(page, 'fine-layout');
+  await openDisclosure(page, 'fine-type');
   await openDisclosure(page, 'advanced-styles');
   const articleStyle = page
     .locator('fieldset.style-rule-controls')
@@ -570,9 +574,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(footerStyle.getByLabel('Surface')).toHaveCount(1);
   await page.getByRole('group', { name: 'Layout preset' }).getByLabel('Editorial').check();
   await page.getByRole('group', { name: 'Body font' }).getByLabel('Mono').check();
-  const fineTuneFeedback = page.locator(
-    'details[data-disclosure-key="fine-tune"] [data-feedback-slot="fine-tune"]',
-  );
+  const fineTuneFeedback = page.locator('.fine-tune-actions [data-feedback-slot="fine-tune"]');
   await expect(fineTuneFeedback).toContainText('Visual preview updated; changes are not saved');
   const fineTuneFeedbackBox = await fineTuneFeedback.boundingBox();
   const saveThemeButtonBox = await page
@@ -616,7 +618,8 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expectPreviewPath(page, '/blog/hello-vibelog/');
 
   // Section actions only work if the clicked button's name/value reaches the server.
-  await openDisclosure(page, 'fine-tune');
+  await openDisclosure(page, 'fine-home');
+  await expect(page.getByRole('group', { name: 'Homepage sections' })).toBeVisible();
   const homeSections = page.getByRole('group', { name: 'Homepage sections' }).locator('ol > li');
   const sectionCount = await homeSections.count();
   await page.getByLabel('Add section').selectOption('author');
@@ -683,6 +686,21 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   // The panel hides so the preview gets the full width, and the editor remembers that.
   await openTab(page, 'Design');
   await page.screenshot({ path: test.info().outputPath('editor-desktop.png') });
+  // Fine-tune is a short list of groups until one is opened.
+  await page.evaluate(() => {
+    for (const group of document.querySelectorAll<HTMLDetailsElement>('.fine-tune details'))
+      group.open = false;
+  });
+  await expect(page.locator('.fine-tune > details > summary')).toHaveText([
+    'Layout',
+    'Homepage',
+    'Article pages',
+    'Colors & type',
+    'Presentation details',
+  ]);
+  await page
+    .locator('.fine-tune')
+    .screenshot({ path: test.info().outputPath('editor-fine-tune.png') });
   const controls = page.locator('#blog-controls');
   await page.getByRole('button', { name: 'Hide panel' }).click();
   await expect(controls).toBeHidden();
@@ -705,7 +723,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(controls).toBeVisible();
   await markPage(page);
 
-  await openDisclosure(page, 'fine-tune');
+  await openDisclosure(page, 'fine-layout');
   await page.getByLabel('Notebook').check();
   await expect(page.getByText('Visual preview updated; changes are not saved')).toBeVisible();
   await expectPartialRefresh(page, page.getByRole('button', { name: 'Save design version' }));
