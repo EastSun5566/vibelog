@@ -699,7 +699,10 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: test.info().outputPath('editor-mobile.png'), fullPage: true });
+  // The toggle is hidden on narrow screens, so its shortcut must not hide the panel for later.
+  await page.keyboard.press('\\');
   await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(controls).toBeVisible();
   await markPage(page);
 
   await openDisclosure(page, 'fine-tune');

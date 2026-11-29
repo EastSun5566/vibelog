@@ -66,6 +66,16 @@ export function initializeInspector(root: ClientRoot = document): void {
   tablist.hidden = false;
   editor.dataset.tabs = 'ready';
   selectTab(TABS.includes(initialTab) ? initialTab : 'appearance');
+  // A link or URL to a section (#content, #appearance, #publish) shows that section's tab.
+  const hashTab = location.hash.slice(1) as Tab;
+  if (TABS.includes(hashTab)) selectTab(hashTab);
+  editor.addEventListener('click', (event) => {
+    const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="#"]');
+    const tab = link?.getAttribute('href')?.slice(1) as Tab | undefined;
+    if (!tab || !TABS.includes(tab)) return;
+    selectTab(tab);
+    writeState({ tab });
+  });
   tablist.addEventListener('click', (event) => {
     const button = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-tab]');
     const tab = button?.dataset.tab as Tab | undefined;
@@ -160,7 +170,8 @@ export function bindInspectorShortcut(): void {
     const toggle = document.querySelector<HTMLButtonElement>(
       '[data-inspector-toggle]:not([hidden])',
     );
-    if (!toggle) return;
+    // On narrow screens CSS hides the toggle; the shortcut must not change a state nobody sees.
+    if (!toggle || toggle.getClientRects().length === 0) return;
     event.preventDefault();
     toggle.click();
   });
