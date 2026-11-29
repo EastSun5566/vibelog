@@ -1223,6 +1223,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   publicUrl.hostname = `${username}.${publicUrl.hostname}`;
   expect((await request.get(publicUrl.href)).status()).toBe(404);
   await page.goto(context.editorUrl);
+  await openTab(page, 'Design');
   await expect(
     page.getByText('Agent-designed private draft', { exact: true }).first(),
   ).toBeVisible();
@@ -1285,6 +1286,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
     .toBe('succeeded');
   expect(await (await request.get(new URL('/design.css', publicUrl).href)).text()).toBe(liveStyle);
   await page.goto('/editor');
+  await openTab(page, 'Design');
   await expect(
     page.getByText('Updated existing private draft', { exact: true }).first(),
   ).toBeVisible();
