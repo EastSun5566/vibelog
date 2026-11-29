@@ -173,7 +173,12 @@ export function agentPromptEntry(prompt: string, placement: 'guide' | 'editor' |
     </>
   );
   return placement === 'editor' ? (
-    <details class="agent-prompt" data-agent-prompt data-disclosure-key="agent">
+    <details
+      class="agent-prompt"
+      data-agent-prompt
+      data-disclosure-key="agent"
+      data-tab-panel="content"
+    >
       <summary>Continue with your agent</summary>
       <div class="agent-prompt-body">{content}</div>
     </details>
@@ -1209,28 +1214,71 @@ export function editorPage(input: EditorPageInput) {
     'Edit blog',
     <>
       <p class="visually-hidden" aria-live="polite" data-page-status></p>
-      <div class="editor" data-editor-root>
-        <header class="workspace-summary">
-          <div>
-            <div class="workspace-title-row">
-              <h1 class="workspace-title">{blog.title ?? blog.username}</h1>
-              <span class="badge" data-variant={publication.variant}>
-                {publication.label}
-              </span>
-            </div>
+      <div class="editor" data-editor-root data-inspector="open">
+        <header class="editor-bar">
+          <div class="workspace-title-row">
+            <h1 class="workspace-title">{blog.title ?? blog.username}</h1>
+            <span class="badge" data-variant={publication.variant}>
+              {publication.label}
+            </span>
+            <span class="preview-address" aria-hidden="true">
+              {blog.username}.{input.appHostname}
+            </span>
           </div>
-          {published ? (
-            <a
-              class="btn"
+          <div class="editor-bar-actions">
+            <div
+              class="preview-widths"
+              role="group"
+              aria-label="Preview width"
+              data-preview-widths
+              hidden
+            >
+              {(
+                [
+                  ['desktop', 'Desktop'],
+                  ['tablet', 'Tablet'],
+                  ['mobile', 'Mobile'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  class="btn"
+                  data-variant="ghost"
+                  data-size="compact"
+                  type="button"
+                  data-preview-width={value}
+                  aria-pressed={value === 'desktop' ? 'true' : 'false'}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {published ? (
+              <a
+                class="btn"
+                data-variant="outline"
+                data-size="compact"
+                href={input.publicUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                View live site <span aria-hidden="true">↗</span>
+              </a>
+            ) : null}
+            <button
+              class="btn inspector-toggle"
               data-variant="outline"
               data-size="compact"
-              href={input.publicUrl}
-              target="_blank"
-              rel="noreferrer"
+              type="button"
+              aria-controls="blog-controls"
+              aria-expanded="true"
+              aria-keyshortcuts={'\\'}
+              title={'Show or hide the panel (\\)'}
+              data-inspector-toggle
+              hidden
             >
-              View live site <span aria-hidden="true">↗</span>
-            </a>
-          ) : null}
+              Hide panel
+            </button>
+          </div>
           {blog.lastError ? (
             <div class="alert" data-variant="destructive" role="alert">
               <section>{blog.lastError}</section>
@@ -1239,12 +1287,7 @@ export function editorPage(input: EditorPageInput) {
         </header>
 
         <section class="preview-panel" aria-label="Blog preview">
-          <div class="preview-heading" aria-hidden="true">
-            <span class="preview-address">
-              {blog.username}.{input.appHostname}
-            </span>
-          </div>
-          <div class="preview-frame">
+          <div class="preview-frame" data-preview-frame>
             {input.previewUrl ? (
               <iframe
                 class="preview"
@@ -1263,9 +1306,46 @@ export function editorPage(input: EditorPageInput) {
           </div>
         </section>
 
-        <section class="controls" aria-label="Blog controls">
+        <section
+          class="controls"
+          id="blog-controls"
+          aria-label="Blog controls"
+          data-default-tab={blog.draftArtifactId ? 'appearance' : 'content'}
+        >
+          <div
+            class="inspector-tabs"
+            role="tablist"
+            aria-label="Blog controls"
+            data-inspector-tabs
+            hidden
+          >
+            {(
+              [
+                ['content', 'Content'],
+                ['appearance', 'Design'],
+                ['publish', 'Publish'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                class="inspector-tab"
+                type="button"
+                role="tab"
+                id={`${id}-tab`}
+                aria-controls={id}
+                aria-selected="false"
+                data-tab={id}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           {input.agentPrompt ? agentPromptEntry(input.agentPrompt, 'editor') : null}
-          <section class="workflow-section" id="content" aria-labelledby="content-title">
+          <section
+            class="workflow-section"
+            id="content"
+            aria-labelledby="content-title"
+            data-tab-panel="content"
+          >
             <header class="workflow-heading">
               <div>
                 <h2 id="content-title">Content</h2>
@@ -1434,7 +1514,12 @@ export function editorPage(input: EditorPageInput) {
             </div>
           </section>
 
-          <section class="workflow-section" id="appearance" aria-labelledby="appearance-title">
+          <section
+            class="workflow-section"
+            id="appearance"
+            aria-labelledby="appearance-title"
+            data-tab-panel="appearance"
+          >
             <header class="workflow-heading">
               <div>
                 <h2 id="appearance-title">Design</h2>
@@ -1947,7 +2032,12 @@ export function editorPage(input: EditorPageInput) {
             </div>
           </section>
 
-          <section class="workflow-section" id="publish" aria-labelledby="publish-title">
+          <section
+            class="workflow-section"
+            id="publish"
+            aria-labelledby="publish-title"
+            data-tab-panel="publish"
+          >
             <header class="workflow-heading">
               <div>
                 <h2 id="publish-title">Publish</h2>
@@ -2079,6 +2169,7 @@ export function editorPage(input: EditorPageInput) {
           <details
             class="editor-disclosure danger-zone"
             data-disclosure-key="danger-zone"
+            data-tab-panel="publish"
             open={Boolean(input.deletionError)}
           >
             <summary>

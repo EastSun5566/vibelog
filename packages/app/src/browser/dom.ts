@@ -7,6 +7,7 @@ export type InitializeEditor = (root: ClientRoot) => void;
 interface EditorState {
   scrollX: number;
   scrollY: number;
+  controlsScrollTop: number;
   disclosures: string[];
   focusKey?: string;
   sectionId?: string;
@@ -105,6 +106,8 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
   const captureEditorState = (trigger?: HTMLElement | null): EditorState => ({
     scrollX: window.scrollX,
     scrollY: window.scrollY,
+    // The inspector scrolls on its own, so its position is kept separately from the page's.
+    controlsScrollTop: document.querySelector<HTMLElement>('#blog-controls')?.scrollTop ?? 0,
     disclosures: [...document.querySelectorAll<HTMLElement>('details[data-disclosure-key][open]')]
       .map((item) => item.dataset.disclosureKey)
       .filter((key): key is string => Boolean(key)),
@@ -124,6 +127,8 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
     initializeEditor(incoming);
     requestAnimationFrame(() => {
       window.scrollTo(state.scrollX, state.scrollY);
+      const controls = incoming.querySelector<HTMLElement>('#blog-controls');
+      if (controls) controls.scrollTop = state.controlsScrollTop;
       const preferred = state.focusKey
         ? incoming.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(state.focusKey)}"]`)
         : null;
