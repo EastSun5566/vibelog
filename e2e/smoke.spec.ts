@@ -318,11 +318,17 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   // The inspector shows one workflow at a time; the tab names them, and headings stay for screen readers.
   for (const name of ['Content', 'Design', 'Publish'] as const)
     await expect(page.getByRole('tab', { name, exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Content', exact: true })).toHaveCount(1);
+  for (const [id, name] of [
+    ['content-title', 'Content'],
+    ['appearance-title', 'Design'],
+    ['publish-title', 'Publish'],
+  ])
+    await expect(page.locator(`#${id}`)).toHaveText(name);
   await expect(page.locator('.workflow-heading p')).toHaveCount(0);
   await expect(page.locator('#prompt-help')).toHaveCount(0);
   await expect(page.locator('.auth-kicker')).toHaveCount(0);
   await expect(page.getByText('Current draft design', { exact: true })).toHaveCount(0);
+  await openTab(page, 'Content');
   await expect(page.getByRole('link', { name: '@alice-hackmd on HackMD' })).toHaveAttribute(
     'href',
     'https://hackmd.io/@alice-hackmd',
@@ -673,6 +679,28 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
     expect(exportedZip.includes(Buffer.from(path))).toBe(true);
   }
   await expectNoPageReload(page);
+
+  // The panel hides so the preview gets the full width, and the editor remembers that.
+  await openTab(page, 'Design');
+  await page.screenshot({ path: test.info().outputPath('editor-desktop.png') });
+  const controls = page.locator('#blog-controls');
+  await page.getByRole('button', { name: 'Hide panel' }).click();
+  await expect(controls).toBeHidden();
+  const previewWidth = (await page.locator('.preview-panel').boundingBox())?.width ?? 0;
+  expect(previewWidth).toBeGreaterThan(1100);
+  await page.screenshot({ path: test.info().outputPath('editor-panel-hidden.png') });
+  await page.reload();
+  await expect(controls).toBeHidden();
+  await page.keyboard.press('\\');
+  await expect(controls).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Design', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: test.info().outputPath('editor-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await markPage(page);
 
   await openDisclosure(page, 'fine-tune');
   await page.getByLabel('Notebook').check();
