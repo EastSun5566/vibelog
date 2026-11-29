@@ -76,6 +76,11 @@ export interface ThemeConfig {
 export interface AiGenerationContext {
   sessionId: string;
   signal?: AbortSignal;
+  /**
+   * Called while the AI is still writing, each time its theme (colors, fonts, scale, spacing)
+   * becomes a valid change. For display only: the returned design is the source of truth.
+   */
+  onPartialTheme?: (theme: BlogDesignSpecV2['theme']) => void;
 }
 
 export interface AiProvider {

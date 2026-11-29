@@ -177,6 +177,12 @@ async function openDisclosure(page: Page, key: string): Promise<void> {
       await details.locator(':scope > summary').click();
     expect(await details.evaluate((node) => (node as HTMLDetailsElement).open)).toBe(true);
   }).toPass({ timeout: 10_000 });
+  // The body then expands for 150 ms (basecoat transitions ::details-content). A click during it
+  // can press on a control and release once the layout has moved, which fires no click at all.
+  // getAnimations() does not report that pseudo-element's transition, so read its style instead.
+  await expect
+    .poll(() => details.evaluate((node) => getComputedStyle(node, '::details-content').opacity))
+    .toBe('1');
 }
 
 test('publishes a fixture HackMD blog through the complete local stack', async ({
@@ -485,6 +491,63 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expectNoPageReload(page);
   await page.unroute('**/actions/design/generate');
   await page.unroute('**/api/operations/mock-ai-failed');
+
+  // While the AI is still writing, its theme restyles the preview in place, without a reload;
+  // if the generation then fails, the saved design comes back.
+  const previewFrame = page.frameLocator('iframe[data-preview-url]');
+  let streamPolls = 0;
+  let finishAi = false;
+  await page.route('**/actions/design/generate', (route) =>
+    route.fulfill({
+      status: 202,
+      contentType: 'application/json',
+      body: JSON.stringify({ pollUrl: '/api/operations/mock-ai-stream', successUrl: '/editor' }),
+    }),
+  );
+  await page.route('**/api/operations/mock-ai-stream', (route) => {
+    streamPolls += 1;
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify(
+        finishAi
+          ? { status: 'failed', message: 'AI stopped', progress: { kind: 'indeterminate' } }
+          : {
+              status: 'running',
+              message: 'Applying colors and fonts…',
+              progress: { kind: 'indeterminate' },
+              previewSeq: Math.min(streamPolls, 2),
+            },
+      ),
+    });
+  });
+  await page.route('**/design.css?ai=*', (route) =>
+    route.fulfill({
+      contentType: 'text/css',
+      body: 'body { background: rgb(1, 2, 3) !important; }',
+    }),
+  );
+  await previewFrame.locator('html').evaluate(() => {
+    (window as typeof window & { notReloaded?: boolean }).notReloaded = true;
+  });
+  await page.getByLabel('Describe the reading experience').fill('A dark design for night reading');
+  await page.getByRole('button', { name: 'Generate with AI' }).click();
+  await expect(previewFrame.locator('link[rel="stylesheet"][href="/design.css?ai=2"]')).toHaveCount(
+    1,
+  );
+  await expect(previewFrame.locator('body')).toHaveCSS('background-color', 'rgb(1, 2, 3)');
+  await expect(previewFrame.locator('link[rel="stylesheet"][href="/design.css"]')).toHaveCount(0);
+  expect(
+    await previewFrame
+      .locator('html')
+      .evaluate(() => (window as typeof window & { notReloaded?: boolean }).notReloaded),
+  ).toBe(true);
+  finishAi = true;
+  await expect(previewFrame.locator('link[rel="stylesheet"][href="/design.css"]')).toHaveCount(1);
+  await expect(previewFrame.locator('body')).not.toHaveCSS('background-color', 'rgb(1, 2, 3)');
+  await expectNoPageReload(page);
+  await page.unroute('**/actions/design/generate');
+  await page.unroute('**/api/operations/mock-ai-stream');
+  await page.unroute('**/design.css?ai=*');
 
   await openDisclosure(page, 'fine-type');
   await page.locator('input[name="bodyFont"][value="system-serif"]').check();
