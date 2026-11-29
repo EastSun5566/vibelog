@@ -137,6 +137,12 @@ export type HackMdNoteCache = Record<
 >;
 /** Cached bodies older than this are downloaded again, in case HackMD missed an edit time. */
 const NOTE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Bump when the processing of a downloaded body changes (sanitizing, title removal), so bodies
+ * processed by older code are downloaded again on the next sync.
+ */
+const NOTE_PROCESSING_VERSION = 1;
+const cacheVersion = (lastchangeAt: string) => `${String(NOTE_PROCESSING_VERSION)}:${lastchangeAt}`;
 
 interface PreparedNote {
   id: string;
@@ -506,7 +512,7 @@ export class HackMdSource implements ContentSource {
         if (
           cached &&
           note.version &&
-          cached.version === note.version &&
+          cached.version === cacheVersion(note.version) &&
           cached.title === note.title &&
           this.now() - Date.parse(cached.fetchedAt) < NOTE_CACHE_MAX_AGE_MS
         ) {
@@ -542,7 +548,7 @@ export class HackMdSource implements ContentSource {
         const content = sanitizeMarkdown(removeFirstH1IfMatchesTitle(result.text, note.title));
         if (note.version)
           latest[note.id] = {
-            version: note.version,
+            version: cacheVersion(note.version),
             title: note.title,
             content,
             fetchedAt: new Date(this.now()).toISOString(),

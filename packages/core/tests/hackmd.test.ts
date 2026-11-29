@@ -199,13 +199,14 @@ describe('HackMdSource', () => {
             note('renamed', { title: 'New title', lastchangeAt: '2026-11-01T00:00:00Z' }),
             note('old', { lastchangeAt: '2026-11-01T00:00:00Z' }),
             note('new', { lastchangeAt: '2026-11-01T00:00:00Z' }),
+            note('legacy', { lastchangeAt: '2026-11-01T00:00:00Z' }),
           ]),
         );
       return Promise.resolve(new Response(`Fresh ${url.split('/').at(-2) ?? ''}`));
     });
     vi.stubGlobal('fetch', fetchMock);
-    const entry = (title: string, fetchedAt = '2026-11-28T00:00:00Z') => ({
-      version: '2026-11-01T00:00:00Z',
+    const entry = (title: string, fetchedAt = '2026-11-28T00:00:00Z', version = '1:') => ({
+      version: `${version}2026-11-01T00:00:00Z`,
       title,
       content: 'Cached',
       fetchedAt,
@@ -218,6 +219,8 @@ describe('HackMdSource', () => {
         renamed: entry('Post renamed'),
         // Older than seven days: downloaded again even though the edit time matches.
         old: entry('Post old', '2026-11-01T00:00:00Z'),
+        // Processed by an older version of the import code: downloaded again.
+        legacy: entry('Post legacy', undefined, '0:'),
       },
     });
     const { posts } = await source.getPosts();
@@ -227,12 +230,13 @@ describe('HackMdSource', () => {
       renamed: 'Fresh renamed',
       old: 'Fresh old',
       new: 'Fresh new',
+      legacy: 'Fresh legacy',
     });
     const downloads = fetchMock.mock.calls
       .map(([input]) => fetchUrl(input))
       .filter((url) => url.endsWith('/download'));
     expect(downloads.some((url) => url.includes('/same/'))).toBe(false);
-    expect(downloads).toHaveLength(4);
+    expect(downloads).toHaveLength(5);
     // The next sync gets every body, keeping the original download time of reused ones.
     expect(source.noteCache().same?.fetchedAt).toBe('2026-11-28T00:00:00Z');
     expect(source.noteCache().new).toMatchObject({
