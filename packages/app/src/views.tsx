@@ -1601,352 +1601,397 @@ export function editorPage(input: EditorPageInput) {
                   </div>
                 </section>
 
-                <details class="editor-disclosure" data-disclosure-key="fine-tune">
-                  <summary>
-                    <span>Fine-tune design</span>
-                  </summary>
-                  <div class="disclosure-body theme-control-stack">
-                    <fieldset class="fieldset">
-                      <legend>Homepage sections</legend>
-                      <SelectField
-                        label="Page layout"
-                        name="homeLayout"
-                        value={home.layout}
-                        options={[
-                          ['stack', 'Stack'],
-                          ['sidebar', 'Sidebar'],
-                          ['magazine', 'Magazine'],
-                        ]}
+                <section class="fine-tune" aria-labelledby="fine-tune-title">
+                  <h3 id="fine-tune-title" class="fine-tune-title">
+                    Fine-tune
+                  </h3>
+                  <details
+                    class="editor-disclosure fine-tune-group"
+                    data-disclosure-key="fine-layout"
+                  >
+                    <summary>
+                      <span>Layout</span>
+                    </summary>
+                    <div class="disclosure-body theme-control-stack">
+                      <ChoiceGroup
+                        legend="Layout preset"
+                        name="preset"
+                        options={CONTROL_OPTIONS.preset}
+                        value={controls.preset}
+                        previewKind="visual"
                       />
-                      <ol class="composition-list">
-                        {homeEntries.map(
-                          ({ id, index, region, count, section }) =>
-                            section && (
-                              <li class="composition-item">
-                                <div class="composition-head">
-                                  <strong>
-                                    {section.type} · {id}
-                                  </strong>
-                                  <span class="composition-actions">
-                                    <button
-                                      class="btn"
-                                      data-variant="ghost"
-                                      data-size="compact"
-                                      type="submit"
-                                      formnovalidate
-                                      name="compositionAction"
-                                      value={`up:${id}`}
-                                      title="Move up"
-                                      data-operation-submit
-                                      data-feedback-target="fine-tune"
-                                      disabled={busy || index === 0}
-                                    >
-                                      <span aria-hidden="true">↑</span>
-                                      <span class="visually-hidden">Move up</span>
-                                    </button>
-                                    <button
-                                      class="btn"
-                                      data-variant="ghost"
-                                      data-size="compact"
-                                      type="submit"
-                                      formnovalidate
-                                      name="compositionAction"
-                                      value={`down:${id}`}
-                                      title="Move down"
-                                      data-operation-submit
-                                      data-feedback-target="fine-tune"
-                                      disabled={busy || index === count - 1}
-                                    >
-                                      <span aria-hidden="true">↓</span>
-                                      <span class="visually-hidden">Move down</span>
-                                    </button>
-                                    <button
-                                      class="btn"
-                                      data-variant="ghost"
-                                      data-size="compact"
-                                      type="submit"
-                                      formnovalidate
-                                      name="compositionAction"
-                                      value={`remove:${id}`}
-                                      title="Remove"
-                                      data-operation-submit
-                                      data-feedback-target="fine-tune"
-                                      disabled={busy}
-                                    >
-                                      <span aria-hidden="true">✕</span>
-                                      <span class="visually-hidden">Remove</span>
-                                    </button>
-                                  </span>
-                                </div>
-                                <HomeSectionControls
-                                  id={id}
-                                  section={section}
-                                  region={region}
-                                  regions={Object.keys(home.regions)}
-                                />
-                              </li>
-                            ),
-                        )}
-                      </ol>
-                      <div class="field">
-                        <label for="addSectionType">Add section</label>
-                        <select id="addSectionType" name="addSectionType">
-                          <option value="intro">Intro</option>
-                          <option value="posts">Posts</option>
-                          <option value="topics">Topics</option>
-                          <option value="author">Author</option>
-                        </select>
-                      </div>
-                      <button
-                        class="btn"
-                        data-variant="outline"
-                        type="submit"
-                        formnovalidate
-                        name="compositionAction"
-                        value="add"
-                        data-operation-submit
-                        data-feedback-target="fine-tune"
-                        disabled={busy || homeEntries.length >= 8}
-                      >
-                        Add section
-                      </button>
-                    </fieldset>
-                    <ChoiceGroup
-                      legend="Layout preset"
-                      name="preset"
-                      options={CONTROL_OPTIONS.preset}
-                      value={controls.preset}
-                      previewKind="visual"
-                    />
-                    <ChoiceGroup
-                      legend="Header"
-                      name="headerStyle"
-                      options={CONTROL_OPTIONS.headerStyle}
-                      value={controls.headerStyle}
-                    />
-                    <ChoiceGroup
-                      legend="Footer"
-                      name="footerStyle"
-                      options={CONTROL_OPTIONS.footerStyle}
-                      value={controls.footerStyle}
-                    />
-                    <ChoiceGroup
-                      legend="Posts page"
-                      name="indexLayout"
-                      options={CONTROL_OPTIONS.indexLayout}
-                      value={controls.indexLayout}
-                    />
-                    <ChoiceGroup
-                      legend="Article list"
-                      name="postListStyle"
-                      options={CONTROL_OPTIONS.postListStyle}
-                      value={controls.postListStyle}
-                    />
-                    <fieldset class="fieldset">
-                      <legend>Posts page metadata</legend>
-                      <div class="composition-fields">
+                      <ChoiceGroup
+                        legend="Header"
+                        name="headerStyle"
+                        options={CONTROL_OPTIONS.headerStyle}
+                        value={controls.headerStyle}
+                      />
+                      <ChoiceGroup
+                        legend="Footer"
+                        name="footerStyle"
+                        options={CONTROL_OPTIONS.footerStyle}
+                        value={controls.footerStyle}
+                      />
+                      <ChoiceGroup
+                        legend="Posts page"
+                        name="indexLayout"
+                        options={CONTROL_OPTIONS.indexLayout}
+                        value={controls.indexLayout}
+                      />
+                      <ChoiceGroup
+                        legend="Article list"
+                        name="postListStyle"
+                        options={CONTROL_OPTIONS.postListStyle}
+                        value={controls.postListStyle}
+                      />
+                      <fieldset class="fieldset">
+                        <legend>Posts page metadata</legend>
+                        <div class="composition-fields">
+                          <SelectField
+                            label="Columns"
+                            name="indexColumns"
+                            value={activeDesign.config.pages.index.columns ?? 1}
+                            options={[
+                              [1, '1'],
+                              [2, '2'],
+                              [3, '3'],
+                            ]}
+                          />
+                          <SelectField
+                            label="Descriptions"
+                            name="indexShowDescription"
+                            value={String(activeDesign.config.pages.index.item.showDescription)}
+                            options={[
+                              ['true', 'Show'],
+                              ['false', 'Hide'],
+                            ]}
+                          />
+                          <SelectField
+                            label="Topics"
+                            name="indexShowTags"
+                            value={String(activeDesign.config.pages.index.item.showTags)}
+                            options={[
+                              ['true', 'Show'],
+                              ['false', 'Hide'],
+                            ]}
+                          />
+                        </div>
+                      </fieldset>
+                    </div>
+                  </details>
+
+                  <details
+                    class="editor-disclosure fine-tune-group"
+                    data-disclosure-key="fine-home"
+                  >
+                    <summary>
+                      <span>Homepage</span>
+                    </summary>
+                    <div class="disclosure-body theme-control-stack">
+                      <fieldset class="fieldset">
+                        <legend>Homepage sections</legend>
                         <SelectField
-                          label="Columns"
-                          name="indexColumns"
-                          value={activeDesign.config.pages.index.columns ?? 1}
+                          label="Page layout"
+                          name="homeLayout"
+                          value={home.layout}
                           options={[
-                            [1, '1'],
-                            [2, '2'],
-                            [3, '3'],
+                            ['stack', 'Stack'],
+                            ['sidebar', 'Sidebar'],
+                            ['magazine', 'Magazine'],
                           ]}
                         />
-                        <SelectField
-                          label="Descriptions"
-                          name="indexShowDescription"
-                          value={String(activeDesign.config.pages.index.item.showDescription)}
-                          options={[
-                            ['true', 'Show'],
-                            ['false', 'Hide'],
-                          ]}
-                        />
-                        <SelectField
-                          label="Topics"
-                          name="indexShowTags"
-                          value={String(activeDesign.config.pages.index.item.showTags)}
-                          options={[
-                            ['true', 'Show'],
-                            ['false', 'Hide'],
-                          ]}
-                        />
-                      </div>
-                    </fieldset>
-                    <ChoiceGroup
-                      legend="Article layout"
-                      name="articleLayout"
-                      options={CONTROL_OPTIONS.articleLayout}
-                      value={controls.articleLayout}
-                    />
-                    <ChoiceGroup
-                      legend="Article header"
-                      name="articleHeader"
-                      options={CONTROL_OPTIONS.articleHeader}
-                      value={controls.articleHeader}
-                    />
-                    <ChoiceGroup
-                      legend="Table of contents"
-                      name="articleToc"
-                      options={CONTROL_OPTIONS.articleToc}
-                      value={controls.articleToc}
-                    />
-                    <ChoiceGroup
-                      legend="Article metadata"
-                      name="articleMetadata"
-                      options={CONTROL_OPTIONS.articleMetadata}
-                      value={controls.articleMetadata}
-                    />
-                    <ChoiceGroup
-                      legend="Article navigation"
-                      name="articleNavigation"
-                      options={CONTROL_OPTIONS.articleNavigation}
-                      value={controls.articleNavigation}
-                    />
-                    <ChoiceGroup
-                      legend="Code blocks"
-                      name="codeBlockStyle"
-                      options={CONTROL_OPTIONS.codeBlockStyle}
-                      value={controls.codeBlockStyle}
-                    />
-                    <fieldset class="fieldset">
-                      <legend>Color palette</legend>
-                      <div class="choice-grid">
-                        {Object.entries(THEME_PALETTES).map(([name, palette]) => (
-                          <label class={`choice palette-choice palette-${name}`}>
-                            <span class="palette-label">
-                              <input
-                                type="radio"
-                                name="palette"
-                                value={name}
-                                checked={controls.palette === name}
-                                data-theme-control
-                                data-preview-kind="visual"
-                              />{' '}
-                              {palette.label}
-                            </span>
-                            <span class="swatches" aria-hidden="true">
-                              <span class="swatch"></span>
-                              <span class="swatch"></span>
-                              <span class="swatch"></span>
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    </fieldset>
-                    <ChoiceGroup
-                      legend="Body font"
-                      name="bodyFont"
-                      options={CONTROL_OPTIONS.bodyFont}
-                      value={controls.bodyFont}
-                      previewKind="visual"
-                    />
-                    <ChoiceGroup
-                      legend="Heading font"
-                      name="headingFont"
-                      options={CONTROL_OPTIONS.headingFont}
-                      value={controls.headingFont}
-                      previewKind="visual"
-                    />
-                    <ChoiceGroup
-                      legend="Type scale"
-                      name="scale"
-                      options={CONTROL_OPTIONS.scale}
-                      value={controls.scale}
-                      previewKind="visual"
-                    />
-                    <ChoiceGroup
-                      legend="Content width"
-                      name="contentWidth"
-                      options={CONTROL_OPTIONS.contentWidth}
-                      value={controls.contentWidth}
-                      previewKind="visual"
-                    />
-                    <ChoiceGroup
-                      legend="Spacing"
-                      name="density"
-                      options={CONTROL_OPTIONS.density}
-                      value={controls.density}
-                      previewKind="visual"
-                    />
-                    <ChoiceGroup
-                      legend="Corners"
-                      name="radius"
-                      options={CONTROL_OPTIONS.radius}
-                      value={controls.radius}
-                      previewKind="visual"
-                    />
-                    <details
-                      class="editor-disclosure advanced-styles"
-                      data-disclosure-key="advanced-styles"
-                    >
-                      <summary>
-                        <span>Presentation details</span>
-                      </summary>
-                      <div class="disclosure-body style-rule-list">
-                        <PresentationControls
-                          label="Site header"
-                          path="chrome.header"
-                          presentation={activeDesign.config.chrome.header.presentation}
-                        />
-                        <PresentationControls
-                          label="Site footer"
-                          path="chrome.footer"
-                          presentation={activeDesign.config.chrome.footer.presentation}
-                        />
-                        <PresentationControls
-                          label="Homepage"
-                          path="home"
-                          presentation={home.presentation}
-                        />
-                        {homeEntries.map(
-                          ({ id, section }) =>
-                            section && (
-                              <PresentationControls
-                                label={`Homepage: ${id}`}
-                                path={`home.${id}`}
-                                presentation={section.presentation}
-                              />
-                            ),
-                        )}
-                        <PresentationControls
-                          label="Posts page"
-                          path="index"
-                          presentation={activeDesign.config.pages.index.presentation}
-                        />
-                        <PresentationControls
-                          label="Post items"
-                          path="index.item"
-                          presentation={activeDesign.config.pages.index.item.presentation}
-                        />
-                        <PresentationControls
-                          label="Article page"
-                          path="article"
-                          presentation={activeDesign.config.pages.article.presentation}
-                        />
-                        <PresentationControls
-                          label="Article header"
-                          path="article.header"
-                          presentation={activeDesign.config.pages.article.header.presentation}
-                        />
-                        <PresentationControls
-                          label="Article body"
-                          path="article.prose"
-                          presentation={activeDesign.config.pages.article.prose.presentation}
-                        />
-                        {Object.entries(activeDesign.config.pages.article.modules).map(
-                          ([id, module]) => (
+                        <ol class="composition-list">
+                          {homeEntries.map(
+                            ({ id, index, region, count, section }) =>
+                              section && (
+                                <li class="composition-item">
+                                  <div class="composition-head">
+                                    <strong>
+                                      {section.type} · {id}
+                                    </strong>
+                                    <span class="composition-actions">
+                                      <button
+                                        class="btn"
+                                        data-variant="ghost"
+                                        data-size="compact"
+                                        type="submit"
+                                        formnovalidate
+                                        name="compositionAction"
+                                        value={`up:${id}`}
+                                        title="Move up"
+                                        data-operation-submit
+                                        data-feedback-target="fine-tune"
+                                        disabled={busy || index === 0}
+                                      >
+                                        <span aria-hidden="true">↑</span>
+                                        <span class="visually-hidden">Move up</span>
+                                      </button>
+                                      <button
+                                        class="btn"
+                                        data-variant="ghost"
+                                        data-size="compact"
+                                        type="submit"
+                                        formnovalidate
+                                        name="compositionAction"
+                                        value={`down:${id}`}
+                                        title="Move down"
+                                        data-operation-submit
+                                        data-feedback-target="fine-tune"
+                                        disabled={busy || index === count - 1}
+                                      >
+                                        <span aria-hidden="true">↓</span>
+                                        <span class="visually-hidden">Move down</span>
+                                      </button>
+                                      <button
+                                        class="btn"
+                                        data-variant="ghost"
+                                        data-size="compact"
+                                        type="submit"
+                                        formnovalidate
+                                        name="compositionAction"
+                                        value={`remove:${id}`}
+                                        title="Remove"
+                                        data-operation-submit
+                                        data-feedback-target="fine-tune"
+                                        disabled={busy}
+                                      >
+                                        <span aria-hidden="true">✕</span>
+                                        <span class="visually-hidden">Remove</span>
+                                      </button>
+                                    </span>
+                                  </div>
+                                  <HomeSectionControls
+                                    id={id}
+                                    section={section}
+                                    region={region}
+                                    regions={Object.keys(home.regions)}
+                                  />
+                                </li>
+                              ),
+                          )}
+                        </ol>
+                        <div class="field">
+                          <label for="addSectionType">Add section</label>
+                          <select id="addSectionType" name="addSectionType">
+                            <option value="intro">Intro</option>
+                            <option value="posts">Posts</option>
+                            <option value="topics">Topics</option>
+                            <option value="author">Author</option>
+                          </select>
+                        </div>
+                        <button
+                          class="btn"
+                          data-variant="outline"
+                          type="submit"
+                          formnovalidate
+                          name="compositionAction"
+                          value="add"
+                          data-operation-submit
+                          data-feedback-target="fine-tune"
+                          disabled={busy || homeEntries.length >= 8}
+                        >
+                          Add section
+                        </button>
+                      </fieldset>
+                    </div>
+                  </details>
+
+                  <details
+                    class="editor-disclosure fine-tune-group"
+                    data-disclosure-key="fine-article"
+                  >
+                    <summary>
+                      <span>Article pages</span>
+                    </summary>
+                    <div class="disclosure-body theme-control-stack">
+                      <ChoiceGroup
+                        legend="Article layout"
+                        name="articleLayout"
+                        options={CONTROL_OPTIONS.articleLayout}
+                        value={controls.articleLayout}
+                      />
+                      <ChoiceGroup
+                        legend="Article header"
+                        name="articleHeader"
+                        options={CONTROL_OPTIONS.articleHeader}
+                        value={controls.articleHeader}
+                      />
+                      <ChoiceGroup
+                        legend="Table of contents"
+                        name="articleToc"
+                        options={CONTROL_OPTIONS.articleToc}
+                        value={controls.articleToc}
+                      />
+                      <ChoiceGroup
+                        legend="Article metadata"
+                        name="articleMetadata"
+                        options={CONTROL_OPTIONS.articleMetadata}
+                        value={controls.articleMetadata}
+                      />
+                      <ChoiceGroup
+                        legend="Article navigation"
+                        name="articleNavigation"
+                        options={CONTROL_OPTIONS.articleNavigation}
+                        value={controls.articleNavigation}
+                      />
+                      <ChoiceGroup
+                        legend="Code blocks"
+                        name="codeBlockStyle"
+                        options={CONTROL_OPTIONS.codeBlockStyle}
+                        value={controls.codeBlockStyle}
+                      />
+                    </div>
+                  </details>
+
+                  <details
+                    class="editor-disclosure fine-tune-group"
+                    data-disclosure-key="fine-type"
+                  >
+                    <summary>
+                      <span>Colors &amp; type</span>
+                    </summary>
+                    <div class="disclosure-body theme-control-stack">
+                      <fieldset class="fieldset">
+                        <legend>Color palette</legend>
+                        <div class="choice-grid">
+                          {Object.entries(THEME_PALETTES).map(([name, palette]) => (
+                            <label class={`choice palette-choice palette-${name}`}>
+                              <span class="palette-label">
+                                <input
+                                  type="radio"
+                                  name="palette"
+                                  value={name}
+                                  checked={controls.palette === name}
+                                  data-theme-control
+                                  data-preview-kind="visual"
+                                />{' '}
+                                {palette.label}
+                              </span>
+                              <span class="swatches" aria-hidden="true">
+                                <span class="swatch"></span>
+                                <span class="swatch"></span>
+                                <span class="swatch"></span>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                      <ChoiceGroup
+                        legend="Body font"
+                        name="bodyFont"
+                        options={CONTROL_OPTIONS.bodyFont}
+                        value={controls.bodyFont}
+                        previewKind="visual"
+                      />
+                      <ChoiceGroup
+                        legend="Heading font"
+                        name="headingFont"
+                        options={CONTROL_OPTIONS.headingFont}
+                        value={controls.headingFont}
+                        previewKind="visual"
+                      />
+                      <ChoiceGroup
+                        legend="Type scale"
+                        name="scale"
+                        options={CONTROL_OPTIONS.scale}
+                        value={controls.scale}
+                        previewKind="visual"
+                      />
+                      <ChoiceGroup
+                        legend="Content width"
+                        name="contentWidth"
+                        options={CONTROL_OPTIONS.contentWidth}
+                        value={controls.contentWidth}
+                        previewKind="visual"
+                      />
+                      <ChoiceGroup
+                        legend="Spacing"
+                        name="density"
+                        options={CONTROL_OPTIONS.density}
+                        value={controls.density}
+                        previewKind="visual"
+                      />
+                      <ChoiceGroup
+                        legend="Corners"
+                        name="radius"
+                        options={CONTROL_OPTIONS.radius}
+                        value={controls.radius}
+                        previewKind="visual"
+                      />
+                    </div>
+                  </details>
+
+                  <details
+                    class="editor-disclosure fine-tune-group"
+                    data-disclosure-key="advanced-styles"
+                  >
+                    <summary>
+                      <span>Presentation details</span>
+                    </summary>
+                    <div class="disclosure-body style-rule-list">
+                      <PresentationControls
+                        label="Site header"
+                        path="chrome.header"
+                        presentation={activeDesign.config.chrome.header.presentation}
+                      />
+                      <PresentationControls
+                        label="Site footer"
+                        path="chrome.footer"
+                        presentation={activeDesign.config.chrome.footer.presentation}
+                      />
+                      <PresentationControls
+                        label="Homepage"
+                        path="home"
+                        presentation={home.presentation}
+                      />
+                      {homeEntries.map(
+                        ({ id, section }) =>
+                          section && (
                             <PresentationControls
-                              label={`Article: ${id}`}
-                              path={`article.${id}`}
-                              presentation={module.presentation}
+                              label={`Homepage: ${id}`}
+                              path={`home.${id}`}
+                              presentation={section.presentation}
                             />
                           ),
-                        )}
-                      </div>
-                    </details>
+                      )}
+                      <PresentationControls
+                        label="Posts page"
+                        path="index"
+                        presentation={activeDesign.config.pages.index.presentation}
+                      />
+                      <PresentationControls
+                        label="Post items"
+                        path="index.item"
+                        presentation={activeDesign.config.pages.index.item.presentation}
+                      />
+                      <PresentationControls
+                        label="Article page"
+                        path="article"
+                        presentation={activeDesign.config.pages.article.presentation}
+                      />
+                      <PresentationControls
+                        label="Article header"
+                        path="article.header"
+                        presentation={activeDesign.config.pages.article.header.presentation}
+                      />
+                      <PresentationControls
+                        label="Article body"
+                        path="article.prose"
+                        presentation={activeDesign.config.pages.article.prose.presentation}
+                      />
+                      {Object.entries(activeDesign.config.pages.article.modules).map(
+                        ([id, module]) => (
+                          <PresentationControls
+                            label={`Article: ${id}`}
+                            path={`article.${id}`}
+                            presentation={module.presentation}
+                          />
+                        ),
+                      )}
+                    </div>
+                  </details>
+
+                  <div class="fine-tune-actions">
                     <button
                       class="btn"
                       type="submit"
@@ -1968,7 +2013,7 @@ export function editorPage(input: EditorPageInput) {
                       feedbackKey="fine-tune"
                     />
                   </div>
-                </details>
+                </section>
                 <p class="unsaved-note" data-unsaved-note hidden>
                   Build these design changes before publishing.
                 </p>

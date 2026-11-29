@@ -331,7 +331,11 @@ body:has(.editor) .app-main { padding-block-start: 0.25rem; }
 .composition-fields .field { font-size: 0.78rem; }
 .composition-actions { display: flex; flex: none; gap: 0.15rem; }
 .composition-actions .btn { width: 2.15rem; padding: 0; }
-.advanced-styles { margin-inline: -1rem; }
+/* Fine-tune: a small label, then one collapsible group per area, with the save action below. */
+.fine-tune { display: grid; border-block-start: 1px solid var(--border); }
+.fine-tune-title { margin: 0; padding: 0.85rem 1rem 0.3rem; color: var(--muted-foreground); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.fine-tune-group + .fine-tune-group { border-block-start: 1px solid var(--border); }
+.fine-tune-actions { display: grid; gap: 0.6rem; padding: 0.75rem 1rem 1rem; border-block-start: 1px solid var(--border); }
 .style-rule-list { gap: 0; }
 .style-rule-controls { min-width: 0; margin: 0; padding: 0.85rem 0; border: 0; }
 .style-rule-controls .composition-fields { margin-block-start: 0.45rem; }
