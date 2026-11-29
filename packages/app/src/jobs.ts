@@ -151,10 +151,12 @@ function syncChangesNothing(
 /**
  * Passes the AI's partial themes on at most every 700 ms, keeping only the latest, and stops once
  * the AI is done so a late write can't follow the final design. A failed write only skips a frame.
+ * Numbering continues from `startSeq`: the editor only moves forward, so a retried operation must
+ * not count from 1 again.
  */
 const PREVIEW_INTERVAL_MS = 700;
-function throttledPreview(write: (theme: unknown, seq: number) => Promise<void>) {
-  let seq = 0;
+function throttledPreview(write: (theme: unknown, seq: number) => Promise<void>, startSeq = 0) {
+  let seq = startSeq;
   let lastWrite = 0;
   let pending: unknown;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -445,13 +447,18 @@ export class AppOperationExecutor implements OperationExecutor {
         )
           throw new Error('Active design changed before generation');
         const baseDesign = validateBlogDesignSpecV2(operation.payload.baseDesign);
-        const preview = throttledPreview((theme, seq) =>
-          this.database.updateOperationPreview(
-            operation,
-            theme,
-            seq,
-            seq === 1 ? 'Applying colors and fonts…' : undefined,
-          ),
+        // A retry after a worker crash continues the previous attempt's numbering.
+        const previousSeq = operation.result?.previewSeq;
+        const startSeq = typeof previousSeq === 'number' ? previousSeq : 0;
+        const preview = throttledPreview(
+          (theme, seq) =>
+            this.database.updateOperationPreview(
+              operation,
+              theme,
+              seq,
+              seq === startSeq + 1 ? 'Applying colors and fonts…' : undefined,
+            ),
+          startSeq,
         );
         design = await measure(operation.id, 'ai', () =>
           (

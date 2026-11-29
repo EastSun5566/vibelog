@@ -202,6 +202,38 @@ describe('AI operation execution', () => {
     ]);
   });
 
+  it('continues the preview numbering when a crashed operation is retried', async () => {
+    const generate = vi.fn<AiProvider['generate']>(async (_input, context) => {
+      context?.onPartialTheme?.({ ...DEFAULT_DESIGN_V2.theme, appearance: 'dark' });
+      await Promise.resolve();
+      return historicalTheme.config;
+    });
+    const updateOperationPreview = vi.fn(() => Promise.resolve());
+    const database = {
+      // The first attempt had shown five partial themes before its worker died.
+      claimOperation: vi.fn((id: string) =>
+        Promise.resolve({ ...operation(id), result: { previewSeq: 5 } }),
+      ),
+      getBlog: vi.fn(() => Promise.resolve(blog)),
+      updateOperationProgress: vi.fn(() => Promise.resolve()),
+      updateOperationPreview,
+      getActiveDesign: vi.fn(() => Promise.resolve(theme)),
+      listBuildCacheCandidates: vi.fn(() => Promise.resolve([])),
+      createArtifact: vi.fn(() => Promise.resolve({ id: 'new-draft' })),
+      completeDesignOperation: vi.fn(() => Promise.resolve(theme)),
+      markArtifactCleanup: vi.fn(() => Promise.resolve()),
+    } as unknown as AppDatabase;
+    await new AppOperationExecutor(
+      database,
+      { materializeArtifact: vi.fn(), uploadDirectory: vi.fn() } as unknown as ArtifactStore,
+      config,
+      { aiProvider: () => ({ name: 'test', modelId: 'model', generate }) },
+    ).execute('33333333-3333-4333-8333-333333333333');
+    expect(updateOperationPreview.mock.calls.map((call) => call.slice(2))).toEqual([
+      [6, 'Applying colors and fonts…'],
+    ]);
+  });
+
   it('keeps concurrent direct-mode operations and their cleanup scoped to each blog', async () => {
     const fixtures = ['alpha', 'bravo'].map((name) => {
       const currentBlog = {

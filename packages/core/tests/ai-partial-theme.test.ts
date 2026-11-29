@@ -92,6 +92,22 @@ describe('partial themes while the AI writes', () => {
     });
   });
 
+  it('shows a single-patch tweak once the tool call is complete', () => {
+    const report = vi.fn<(theme: DesignTheme) => void>();
+    const watch = createPartialThemeWatcher(DEFAULT_DESIGN_V2, report);
+    const args = { patches: [{ op: 'replace', path: '/theme/colors/accent', value: '#9f1239' }] };
+    for (const event of deltas('refine_design', args)) watch(event);
+    // The only patch could still be half written while streaming, so nothing shows yet.
+    expect(report).not.toHaveBeenCalled();
+    watch({
+      type: 'toolcall_end',
+      contentIndex: 0,
+      toolCall: { type: 'toolCall', id: 'call', name: 'refine_design', arguments: args },
+      partial: { role: 'assistant', content: [] },
+    } as unknown as AssistantMessageEvent);
+    expect(report.mock.calls.at(-1)?.[0].colors.accent).toBe('#9f1239');
+  });
+
   it('keeps generating when showing a theme fails', () => {
     const watch = createPartialThemeWatcher(DEFAULT_DESIGN_V2, () => {
       throw new Error('preview store is down');

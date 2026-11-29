@@ -48,16 +48,15 @@ export function createPartialThemeWatcher(
       // Showing a preview must never break the generation itself.
     }
   };
-  return (event) => {
-    if (event.type !== 'toolcall_delta') return;
-    const text = (buffers.get(event.contentIndex) ?? '') + event.delta;
-    buffers.set(event.contentIndex, text);
-    const block = event.partial.content[event.contentIndex];
-    const name = block?.type === 'toolCall' ? block.name : undefined;
-    const args = parseStreamingJson(text);
+  const show = (name: string | undefined, args: Record<string, unknown>, complete: boolean) => {
     if (name === refineDesignToolV2.name) {
-      // The last patch may still be half written; earlier ones are complete.
-      const patches = Array.isArray(args.patches) ? args.patches.slice(0, -1) : [];
+      // While streaming, the last patch may still be half written; once the call is complete,
+      // every patch is, so a single-patch tweak (one color) shows too.
+      const patches = Array.isArray(args.patches)
+        ? complete
+          ? args.patches
+          : args.patches.slice(0, -1)
+        : [];
       const themePatches = patches.filter(
         (patch) =>
           isRecord(patch) && typeof patch.path === 'string' && patch.path.startsWith('/theme/'),
@@ -71,5 +70,16 @@ export function createPartialThemeWatcher(
       return;
     }
     if (isRecord(args.theme)) consider(args.theme);
+  };
+  return (event) => {
+    if (event.type === 'toolcall_end') {
+      show(event.toolCall.name, event.toolCall.arguments, true);
+      return;
+    }
+    if (event.type !== 'toolcall_delta') return;
+    const text = (buffers.get(event.contentIndex) ?? '') + event.delta;
+    buffers.set(event.contentIndex, text);
+    const block = event.partial.content[event.contentIndex];
+    show(block?.type === 'toolCall' ? block.name : undefined, parseStreamingJson(text), false);
   };
 }
