@@ -100,7 +100,12 @@ function publicOrigin(config: OperationRuntimeConfig, username: string): string 
   const app = new URL(config.appOrigin);
   return `${app.protocol}//${username}.${app.hostname}${app.port ? `:${app.port}` : ''}`;
 }
-async function measure<T>(operationId: string, stage: string, work: () => Promise<T>): Promise<T> {
+/** Logs how long one stage of an operation or preview build took. */
+export async function measure<T>(
+  operationId: string,
+  stage: string,
+  work: () => Promise<T>,
+): Promise<T> {
   const started = performance.now();
   try {
     return await work();
@@ -115,7 +120,7 @@ async function measure<T>(operationId: string, stage: string, work: () => Promis
     );
   }
 }
-function reportBuildStage(operationId: string): (stage: string, durationMs: number) => void {
+export function reportBuildStage(operationId: string): (stage: string, durationMs: number) => void {
   return (stage, durationMs) => {
     console.info(JSON.stringify({ event: 'operation_stage', operationId, stage, durationMs }));
   };

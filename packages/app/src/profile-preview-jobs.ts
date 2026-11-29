@@ -17,7 +17,7 @@ import {
 import type { AiProvider, BlogDesignSpecV2, ContentSource, Post } from '@vibelog/core';
 import type { OperationRuntimeConfig } from './config.js';
 import { applyDesignPreset } from './design-presets.js';
-import { operationPublicError } from './jobs.js';
+import { measure, operationPublicError, reportBuildStage } from './jobs.js';
 import type { ArtifactStore } from './ports/artifact-store.js';
 import type {
   OperationDispatcher,
@@ -95,7 +95,10 @@ export class ProfilePreviewExecutor implements OperationExecutor {
     const source =
       this.dependencies.contentSource?.(lease.hackmdUsername) ??
       new HackMdSource(lease.hackmdUsername, { baseUrl: this.config.hackmdBaseUrl });
-    const [{ posts }, author] = await Promise.all([source.getPosts(), source.getAuthor()]);
+    const id = `preview:${lease.id}`;
+    const [{ posts }, author] = await measure(id, 'content-fetch', () =>
+      Promise.all([source.getPosts(), source.getAuthor()]),
+    );
     const site = {
       title: `${author.name}'s blog`,
       description: author.bio,
@@ -110,23 +113,24 @@ export class ProfilePreviewExecutor implements OperationExecutor {
         getAuthor: () => Promise.resolve(author),
       },
     });
-    await builder.prepare({ installDependencies: false });
-    const summary = await builder.fetchContent({ excludedSlugs: [] });
+    const summary = await measure(id, 'source-snapshot', async () => {
+      await builder.prepare({ installDependencies: false });
+      return builder.fetchContent({ excludedSlugs: [] });
+    });
     await this.previews.setStage(lease, 'Building your blog');
     const sourceDirectory = join(work, 'source');
     await writeSourceSnapshot(builder.vibelogDir, sourceDirectory, summary);
-    await this.artifacts.uploadDirectory(sourceArtifactId, sourceDirectory);
-    const { design, designSource } = await this.chooseDesign(
-      lease,
-      site,
-      author.name,
-      posts,
-      summary.contentProfile,
+    await measure(id, 'upload-source', () =>
+      this.artifacts.uploadDirectory(sourceArtifactId, sourceDirectory),
+    );
+    const { design, designSource } = await measure(id, 'design', () =>
+      this.chooseDesign(lease, site, author.name, posts, summary.contentProfile),
     );
     const siteOrigin = previewSiteOrigin(this.config.appOrigin, lease.label);
     const compileRoot = join(work, 'compile');
     const output = join(compileRoot, 'dist');
     await buildBlog({
+      onStageTiming: reportBuildStage(id),
       sourceDir: sourceDirectory,
       design,
       workDir: compileRoot,
@@ -136,7 +140,9 @@ export class ProfilePreviewExecutor implements OperationExecutor {
       buildIdentity: structuralBuildIdentity(sourceArtifactId, design, siteOrigin),
     });
     await this.previews.setStage(lease, 'Almost there');
-    await this.artifacts.uploadDirectory(draftArtifactId, output);
+    await measure(id, 'upload-draft', () =>
+      this.artifacts.uploadDirectory(draftArtifactId, output),
+    );
     return {
       sourceArtifactId,
       draftArtifactId,

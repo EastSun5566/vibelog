@@ -124,7 +124,9 @@ export class GcpContainerRuntime extends pulumi.ComponentResource {
         project: args.project,
         location: args.region,
         name: `vibelog-operations-${args.environment}`,
-        rateLimits: { maxConcurrentDispatches: 10, maxDispatchesPerSecond: 5 },
+        // One worker instance runs one task. Dispatching more than the worker can take makes the
+        // extra tasks fail and wait out the 30s retry backoff, so they queue here instead.
+        rateLimits: { maxConcurrentDispatches: args.maxInstances, maxDispatchesPerSecond: 5 },
         retryConfig: { maxAttempts: 100, maxBackoff: '300s', minBackoff: '30s', maxDoublings: 5 },
       },
       resourceOptions,

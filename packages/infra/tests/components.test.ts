@@ -158,6 +158,9 @@ describe('Pulumi components', () => {
       registrations.find((item) => item.type.includes('cloudtasks/queue:Queue'))?.inputs
         .retryConfig,
     ).toMatchObject({ maxAttempts: 100, minBackoff: '30s', maxBackoff: '300s' });
+    expect(
+      registrations.find((item) => item.type.includes('cloudtasks/queue:Queue'))?.inputs.rateLimits,
+    ).toMatchObject({ maxConcurrentDispatches: 3 });
     expect(services).toHaveLength(2);
     const web = services.find((item) => item.name.endsWith('-web'));
     const worker = services.find((item) => item.name.endsWith('-worker'));

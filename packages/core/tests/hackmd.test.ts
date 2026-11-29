@@ -270,7 +270,7 @@ describe('HackMdSource', () => {
     });
   });
 
-  it('downloads at most four articles concurrently and preserves overview order', async () => {
+  it('downloads at most eight articles concurrently and preserves overview order', async () => {
     let active = 0;
     let maxActive = 0;
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
@@ -288,7 +288,7 @@ describe('HackMdSource', () => {
 
     const result = await new HackMdSource('writer').getPosts();
 
-    expect(maxActive).toBe(4);
+    expect(maxActive).toBe(8);
     expect(result.posts.map((post) => post.id)).toEqual([
       '0',
       '1',
@@ -561,7 +561,7 @@ describe('HackMdSource', () => {
       const url = fetchUrl(input);
       if (url.endsWith('/overview'))
         return Promise.resolve(
-          overview(Array.from({ length: 6 }, (_, index) => note(String(index)))),
+          overview(Array.from({ length: 10 }, (_, index) => note(String(index)))),
         );
       if (url.endsWith('/0/download')) return Promise.resolve(new Response(null, { status: 403 }));
       return new Promise<Response>((_resolve, reject) => {
@@ -582,10 +582,10 @@ describe('HackMdSource', () => {
     });
     expect(aborted).toBeGreaterThan(0);
     expect(
-      fetchMock.mock.calls.some(([input]) => fetchUrl(input as string).endsWith('/4/download')),
+      fetchMock.mock.calls.some(([input]) => fetchUrl(input as string).endsWith('/8/download')),
     ).toBe(false);
     expect(
-      fetchMock.mock.calls.some(([input]) => fetchUrl(input as string).endsWith('/5/download')),
+      fetchMock.mock.calls.some(([input]) => fetchUrl(input as string).endsWith('/9/download')),
     ).toBe(false);
   });
 

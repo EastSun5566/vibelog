@@ -11,6 +11,7 @@ import {
 } from '@aws-sdk/client-s3';
 import type { ObjectStoreConfig } from '../config.js';
 import type { ArtifactStore, StoredObject } from '../ports/artifact-store.js';
+import { forEachLimit } from '../concurrency.js';
 
 const MIME_TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -43,29 +44,6 @@ function key(artifactId: string, path?: string): string {
 function contentType(path: string): string {
   return MIME_TYPES[path.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'application/octet-stream';
 }
-// Runs at most `limit` tasks at once. After the first failure no new tasks start; in-flight
-// tasks are awaited so nothing keeps writing after the call rejects with that first error.
-async function forEachLimit<T>(
-  items: readonly T[],
-  limit: number,
-  task: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0;
-  let failure: { error: unknown } | undefined;
-  const worker = async () => {
-    while (!failure && next < items.length) {
-      const item = items[next++];
-      try {
-        await task(item);
-      } catch (error) {
-        failure ??= { error };
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  if (failure) throw failure.error;
-}
-
 export class S3ArtifactStore implements ArtifactStore {
   private readonly client: S3Client;
   private readonly concurrency: number;
@@ -73,7 +51,7 @@ export class S3ArtifactStore implements ArtifactStore {
     private readonly config: ObjectStoreConfig,
     options: { concurrency?: number } = {},
   ) {
-    this.concurrency = Math.max(1, options.concurrency ?? 16);
+    this.concurrency = Math.max(1, options.concurrency ?? 48);
     this.client = new S3Client({
       endpoint: config.endpoint,
       region: config.region,

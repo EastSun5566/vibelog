@@ -3,7 +3,7 @@ import { HackmdTokenError, hackmdTokenIdentity } from '../src/hackmd-identity.js
 
 const apiUrl = 'https://api.hackmd.example/v1/';
 
-describe('HackMD token owner', () => {
+describe('HackMD token identity', () => {
   it('asks /me with the token as a bearer and returns the profile path and teams', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(() =>
       Promise.resolve(

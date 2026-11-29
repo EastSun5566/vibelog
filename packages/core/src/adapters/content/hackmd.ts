@@ -12,7 +12,7 @@ import { slugify } from '../../core/utils.js';
 const BASE_URL = 'https://hackmd.io';
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_ATTEMPTS = 3;
-const DOWNLOAD_CONCURRENCY = 4;
+const DOWNLOAD_CONCURRENCY = 8;
 const MAX_PUBLIC_POSTS = 1000;
 const MAX_ARTICLE_BYTES = 2 * 1024 * 1024;
 const MAX_SYNC_BYTES = 32 * 1024 * 1024;
