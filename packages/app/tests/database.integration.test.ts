@@ -425,6 +425,56 @@ describe.skipIf(!url)('operation crash recovery', () => {
     await database.markArtifactCleanup(draftArtifact.id);
     expect((await database.getArtifact(draftArtifact.id))?.state).toBe('ready');
   });
+  it('finishes a sync that found nothing new without replacing the draft', async () => {
+    const { operation, blog } = await fixture();
+    const first = await database.claimOperation(operation.id);
+    if (!first) throw new Error('Missing claim');
+    const sourceArtifact = await database.createArtifact(blog.id, 'source');
+    const draftArtifact = await database.createArtifact(blog.id, 'draft');
+    const design = await database.getActiveDesign(blog.id);
+    if (!design) throw new Error('Missing initial design');
+    await database.completeSyncOperation(
+      first,
+      {
+        title: 'Writer',
+        description: '',
+        author: 'Writer',
+        sourceArtifactId: sourceArtifact.id,
+        draftArtifactId: draftArtifact.id,
+        designRevisionId: design.id,
+        contentProfile: {
+          postCount: 0,
+          tagCount: 0,
+          averageLength: 'short',
+          codeUsage: 'none',
+          imageUsage: 'none',
+          mathUsage: 'none',
+        },
+        lastSyncedAt: '2026-01-01T00:00:00.000Z',
+      },
+      { message: 'done' },
+    );
+    const again = await database.createSyncOperation(blog.userId, blog.id, {});
+    const lease = await database.claimOperation(again.id);
+    if (!lease) throw new Error('Missing second claim');
+    const current = { sourceArtifactId: sourceArtifact.id, draftArtifactId: draftArtifact.id };
+    // A draft that changed meanwhile is not silently kept.
+    await expect(
+      database.completeUnchangedSyncOperation(
+        lease,
+        { ...current, draftArtifactId: randomUUID() },
+        {},
+      ),
+    ).rejects.toThrow('Draft changed');
+    await database.completeUnchangedSyncOperation(lease, current, {
+      message: 'Already up to date',
+    });
+    const after = await database.getBlog(blog.id);
+    expect(after).toMatchObject({ ...current, contentVersion: 1, state: 'ready' });
+    expect(Date.parse(after?.lastSyncedAt ?? '')).toBeGreaterThan(Date.parse('2026-01-02'));
+    expect((await database.getOperation(again.id))?.status).toBe('succeeded');
+    expect((await database.getArtifact(draftArtifact.id))?.state).toBe('ready');
+  });
   it('recovers stranded queued tasks and terminates after the execution retry budget', async () => {
     const { operation, blog } = await fixture();
     const [event] = await pendingOutbox(database, operation.id);

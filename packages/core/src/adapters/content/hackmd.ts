@@ -127,8 +127,21 @@ interface LimitedText {
   text: string;
   bytes: number;
 }
+/**
+ * Bodies from an earlier sync, by note id. A note whose HackMD edit time and title still match
+ * reuses its body instead of being downloaded again; `fetchedAt` bounds how long that lasts.
+ */
+export type HackMdNoteCache = Record<
+  string,
+  { version: string; title: string; content: string; fetchedAt: string }
+>;
+/** Cached bodies older than this are downloaded again, in case HackMD missed an edit time. */
+const NOTE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
 interface PreparedNote {
   id: string;
+  /** HackMD's last edit time, used as the cache version. */
+  version: string;
   title: string;
   slug: string;
   date: string;
@@ -411,6 +424,7 @@ function prepareNotes(notes: z.infer<typeof noteSchema>[]): PreparedNote[] {
     const updatedAt = modified > date.getTime() ? new Date(modified).toISOString() : undefined;
     return {
       id: note.id,
+      version: note.lastchangeAt,
       title: note.title,
       slug: slugs.get(note.id) ?? note.id,
       date: date.toISOString(),
@@ -424,13 +438,23 @@ function prepareNotes(notes: z.infer<typeof noteSchema>[]): PreparedNote[] {
 export class HackMdSource implements ContentSource {
   readonly name = ContentSourceName.HACKMD;
   private readonly baseUrl: string;
+  private readonly previous: HackMdNoteCache;
+  private readonly now: () => number;
+  private latest: HackMdNoteCache = {};
   constructor(
     readonly username: string,
-    options: { baseUrl?: string } = {},
+    options: { baseUrl?: string; cache?: HackMdNoteCache; now?: () => number } = {},
   ) {
     logger.info(`Content source: HackMD (${username})`);
     assert(username, 'HackMD username is required');
     this.baseUrl = new URL(options.baseUrl ?? BASE_URL).origin;
+    this.previous = options.cache ?? {};
+    this.now = options.now ?? Date.now;
+  }
+
+  /** The note bodies of the last getPosts call, to pass as `cache` to the next sync. */
+  noteCache(): HackMdNoteCache {
+    return this.latest;
   }
 
   async getPosts() {
@@ -453,11 +477,44 @@ export class HackMdSource implements ContentSource {
       );
     }
     const notes = prepareNotes(overview.notes);
+    const latest: HackMdNoteCache = {};
     let totalBytes = 0;
+    let reused = 0;
+    const toPost = (note: PreparedNote, content: string): Post => ({
+      id: note.id,
+      title: note.title,
+      content,
+      ...(note.description ? { description: note.description } : {}),
+      slug: note.slug,
+      date: note.date,
+      tags: note.tags,
+      ...(note.updatedAt ? { updatedAt: note.updatedAt } : {}),
+    });
+    const addBytes = (bytes: number) => {
+      totalBytes += bytes;
+      if (totalBytes > MAX_SYNC_BYTES)
+        throw new HackMdSourceError(
+          'sync_too_large',
+          'HackMD articles exceed the 32 MiB sync limit',
+        );
+    };
     const posts = await mapConcurrent(
       notes,
       DOWNLOAD_CONCURRENCY,
       async (note, signal): Promise<Post | undefined> => {
+        const cached = this.previous[note.id];
+        if (
+          cached &&
+          note.version &&
+          cached.version === note.version &&
+          cached.title === note.title &&
+          this.now() - Date.parse(cached.fetchedAt) < NOTE_CACHE_MAX_AGE_MS
+        ) {
+          addBytes(Buffer.byteLength(cached.content));
+          latest[note.id] = cached;
+          reused += 1;
+          return toPost(note, cached.content);
+        }
         const result = await requestText(
           `${this.baseUrl}/${note.id}/download`,
           'article',
@@ -481,24 +538,20 @@ export class HackMdSource implements ContentSource {
           logger.warn(`Skipping HackMD note ${note.id}: HackMD returned an empty download`);
           return undefined;
         }
-        totalBytes += result.bytes;
-        if (totalBytes > MAX_SYNC_BYTES)
-          throw new HackMdSourceError(
-            'sync_too_large',
-            'HackMD articles exceed the 32 MiB sync limit',
-          );
-        return {
-          id: note.id,
-          title: note.title,
-          content: sanitizeMarkdown(removeFirstH1IfMatchesTitle(result.text, note.title)),
-          ...(note.description ? { description: note.description } : {}),
-          slug: note.slug,
-          date: note.date,
-          tags: note.tags,
-          ...(note.updatedAt ? { updatedAt: note.updatedAt } : {}),
-        };
+        addBytes(result.bytes);
+        const content = sanitizeMarkdown(removeFirstH1IfMatchesTitle(result.text, note.title));
+        if (note.version)
+          latest[note.id] = {
+            version: note.version,
+            title: note.title,
+            content,
+            fetchedAt: new Date(this.now()).toISOString(),
+          };
+        return toPost(note, content);
       },
     );
+    this.latest = latest;
+    if (reused > 0) logger.info(`Reused ${String(reused)} unchanged HackMD notes`);
     const available = posts.filter((post): post is Post => post !== undefined);
     if (available.length === 0)
       throw new HackMdSourceError(

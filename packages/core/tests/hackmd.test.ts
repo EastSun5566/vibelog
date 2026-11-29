@@ -187,6 +187,60 @@ describe('HackMdSource', () => {
     );
   });
 
+  it('reuses unchanged note bodies from the last sync and downloads the rest', async () => {
+    const now = Date.parse('2026-11-29T00:00:00Z');
+    const fetchMock = vi.fn((input: string | URL | Request) => {
+      const url = fetchUrl(input);
+      if (url.endsWith('/overview'))
+        return Promise.resolve(
+          overview([
+            note('same', { lastchangeAt: '2026-11-01T00:00:00Z' }),
+            note('edited', { lastchangeAt: '2026-11-20T00:00:00Z' }),
+            note('renamed', { title: 'New title', lastchangeAt: '2026-11-01T00:00:00Z' }),
+            note('old', { lastchangeAt: '2026-11-01T00:00:00Z' }),
+            note('new', { lastchangeAt: '2026-11-01T00:00:00Z' }),
+          ]),
+        );
+      return Promise.resolve(new Response(`Fresh ${url.split('/').at(-2) ?? ''}`));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const entry = (title: string, fetchedAt = '2026-11-28T00:00:00Z') => ({
+      version: '2026-11-01T00:00:00Z',
+      title,
+      content: 'Cached',
+      fetchedAt,
+    });
+    const source = new HackMdSource('writer', {
+      now: () => now,
+      cache: {
+        same: entry('Post same'),
+        edited: entry('Post edited'),
+        renamed: entry('Post renamed'),
+        // Older than seven days: downloaded again even though the edit time matches.
+        old: entry('Post old', '2026-11-01T00:00:00Z'),
+      },
+    });
+    const { posts } = await source.getPosts();
+    expect(Object.fromEntries(posts.map((post) => [post.id, post.content]))).toEqual({
+      same: 'Cached',
+      edited: 'Fresh edited',
+      renamed: 'Fresh renamed',
+      old: 'Fresh old',
+      new: 'Fresh new',
+    });
+    const downloads = fetchMock.mock.calls
+      .map(([input]) => fetchUrl(input))
+      .filter((url) => url.endsWith('/download'));
+    expect(downloads.some((url) => url.includes('/same/'))).toBe(false);
+    expect(downloads).toHaveLength(4);
+    // The next sync gets every body, keeping the original download time of reused ones.
+    expect(source.noteCache().same?.fetchedAt).toBe('2026-11-28T00:00:00Z');
+    expect(source.noteCache().new).toMatchObject({
+      content: 'Fresh new',
+      fetchedAt: new Date(now).toISOString(),
+    });
+  });
+
   it('leaves out a note whose HackMD download comes back empty', async () => {
     vi.stubGlobal(
       'fetch',

@@ -693,6 +693,98 @@ describe('AI operation execution', () => {
     expect(validationMessage).toContain('valid design');
   });
 
+  it('keeps the current draft when a sync finds nothing new, and rebuilds when a post changes', async () => {
+    let body = 'Body one';
+    const contentSource = () => ({
+      name: ContentSourceName.HACKMD,
+      getAuthor: () => Promise.resolve({ name: 'Writer', bio: 'Bio' }),
+      getPosts: () =>
+        Promise.resolve({
+          posts: [
+            {
+              id: 'one',
+              title: 'One',
+              slug: 'one',
+              date: '2026-01-01T00:00:00.000Z',
+              content: body,
+            },
+          ],
+        }),
+    });
+    const run = async (current: BlogRecord) => {
+      const sync = { ...operation('sync'), type: 'sync' as const, payload: { intent: 'content' } };
+      const completeSyncOperation = vi.fn<AppDatabase['completeSyncOperation']>(() =>
+        Promise.resolve(),
+      );
+      const completeUnchangedSyncOperation = vi.fn(() => Promise.resolve());
+      const markArtifactCleanup = vi.fn<AppDatabase['markArtifactCleanup']>(() =>
+        Promise.resolve(),
+      );
+      const database = {
+        claimOperation: vi.fn(() => Promise.resolve(sync)),
+        getBlog: vi.fn(() => Promise.resolve(current)),
+        createArtifact: vi
+          .fn()
+          .mockResolvedValueOnce({ id: 'new-source' })
+          .mockResolvedValueOnce({ id: 'new-draft' }),
+        updateOperationProgress: vi.fn(),
+        getActiveDesign: vi.fn(() => Promise.resolve(theme)),
+        completeSyncOperation,
+        completeUnchangedSyncOperation,
+        markArtifactCleanup,
+      } as unknown as AppDatabase;
+      const uploadDirectory = vi.fn(() => Promise.resolve());
+      const executor = new AppOperationExecutor(
+        database,
+        { uploadDirectory } as unknown as ArtifactStore,
+        config,
+        { contentSource },
+      );
+      vi.mocked(buildBlog).mockClear();
+      const result = await executor.execute(sync.id);
+      return {
+        result,
+        completeSyncOperation,
+        completeUnchangedSyncOperation,
+        markArtifactCleanup,
+        uploadDirectory,
+      };
+    };
+    // First sync builds and records the manifest the next sync compares against.
+    const first = await run({ ...blog, contentManifest: null });
+    const synced = first.completeSyncOperation.mock.calls[0]?.[1];
+    if (!synced) throw new Error('First sync did not complete');
+    expect(buildBlog).toHaveBeenCalledOnce();
+    const current: BlogRecord = {
+      ...blog,
+      title: synced.title,
+      description: synced.description,
+      author: synced.author,
+      contentManifest: synced.contentManifest ?? null,
+    };
+
+    const unchanged = await run(current);
+    expect(unchanged.result).toMatchObject({ message: 'Already up to date' });
+    expect(buildBlog).not.toHaveBeenCalled();
+    expect(unchanged.uploadDirectory).not.toHaveBeenCalled();
+    expect(unchanged.completeSyncOperation).not.toHaveBeenCalled();
+    expect(unchanged.completeUnchangedSyncOperation).toHaveBeenCalledWith(
+      expect.anything(),
+      { sourceArtifactId: 'source', draftArtifactId: 'draft' },
+      { message: 'Already up to date' },
+    );
+    expect(unchanged.markArtifactCleanup.mock.calls.map(([id]) => id)).toEqual([
+      'new-source',
+      'new-draft',
+    ]);
+
+    body = 'Body one, edited';
+    const changed = await run(current);
+    expect(buildBlog).toHaveBeenCalledOnce();
+    expect(changed.completeSyncOperation).toHaveBeenCalledOnce();
+    expect(changed.completeUnchangedSyncOperation).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['sync_too_large', '32 MiB'],
     ['metadata_too_large', 'metadata'],

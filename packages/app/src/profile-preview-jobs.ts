@@ -17,6 +17,7 @@ import {
 import type { AiProvider, BlogDesignSpecV2, ContentSource, Post } from '@vibelog/core';
 import type { OperationRuntimeConfig } from './config.js';
 import { applyDesignPreset } from './design-presets.js';
+import { readNoteCache, writeNoteCache } from './hackmd-note-cache.js';
 import { measure, operationPublicError, reportBuildStage } from './jobs.js';
 import type { ArtifactStore } from './ports/artifact-store.js';
 import type {
@@ -92,10 +93,14 @@ export class ProfilePreviewExecutor implements OperationExecutor {
     sourceArtifactId: string,
     draftArtifactId: string,
   ) {
-    const source =
-      this.dependencies.contentSource?.(lease.hackmdUsername) ??
-      new HackMdSource(lease.hackmdUsername, { baseUrl: this.config.hackmdBaseUrl });
     const id = `preview:${lease.id}`;
+    // A refresh reuses the bodies of notes that HackMD reports as unchanged since the last build.
+    const source: ContentSource =
+      this.dependencies.contentSource?.(lease.hackmdUsername) ??
+      new HackMdSource(lease.hackmdUsername, {
+        baseUrl: this.config.hackmdBaseUrl,
+        cache: await readNoteCache(this.artifacts, lease.sourceArtifactId, lease.hackmdUsername),
+      });
     const [{ posts }, author] = await measure(id, 'content-fetch', () =>
       Promise.all([source.getPosts(), source.getAuthor()]),
     );
@@ -120,6 +125,8 @@ export class ProfilePreviewExecutor implements OperationExecutor {
     await this.previews.setStage(lease, 'Building your blog');
     const sourceDirectory = join(work, 'source');
     await writeSourceSnapshot(builder.vibelogDir, sourceDirectory, summary);
+    if (source instanceof HackMdSource)
+      await writeNoteCache(sourceDirectory, lease.hackmdUsername, source.noteCache());
     await measure(id, 'upload-source', () =>
       this.artifacts.uploadDirectory(sourceArtifactId, sourceDirectory),
     );
