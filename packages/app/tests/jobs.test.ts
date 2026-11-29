@@ -155,9 +155,50 @@ describe('AI operation execution', () => {
     await executor.execute('11111111-1111-4111-8111-111111111111');
     await executor.execute('22222222-2222-4222-8222-222222222222');
 
-    expect(generate.mock.calls.map((call) => call[1])).toEqual([
-      { sessionId: '11111111-1111-4111-8111-111111111111' },
-      { sessionId: '22222222-2222-4222-8222-222222222222' },
+    expect(generate.mock.calls.map((call) => call[1]?.sessionId)).toEqual([
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+    ]);
+  });
+
+  it('stores the AI partial theme at most every 700 ms and stops when the AI is done', async () => {
+    vi.useFakeTimers();
+    const dark = { ...DEFAULT_DESIGN_V2.theme, appearance: 'dark' as const };
+    const darker = { ...dark, typography: { ...dark.typography, scale: 'large' as const } };
+    const generate = vi.fn<AiProvider['generate']>(async (_input, context) => {
+      context?.onPartialTheme?.(dark);
+      context?.onPartialTheme?.(darker); // Within 700 ms: held back, then dropped once done.
+      await Promise.resolve();
+      return historicalTheme.config;
+    });
+    const updateOperationPreview = vi.fn(() => Promise.resolve());
+    const database = {
+      claimOperation: vi.fn((id: string) => Promise.resolve(operation(id))),
+      getBlog: vi.fn(() => Promise.resolve(blog)),
+      updateOperationProgress: vi.fn(() => Promise.resolve()),
+      updateOperationPreview,
+      getActiveDesign: vi.fn(() => Promise.resolve(theme)),
+      listBuildCacheCandidates: vi.fn(() => Promise.resolve([])),
+      createArtifact: vi.fn(() => Promise.resolve({ id: 'new-draft' })),
+      completeDesignOperation: vi.fn(() => Promise.resolve(theme)),
+      markArtifactCleanup: vi.fn(() => Promise.resolve()),
+    } as unknown as AppDatabase;
+    const artifacts = {
+      materializeArtifact: vi.fn(),
+      uploadDirectory: vi.fn(),
+    } as unknown as ArtifactStore;
+    await new AppOperationExecutor(database, artifacts, config, {
+      aiProvider: () => ({ name: 'test', modelId: 'model', generate }),
+    }).execute('33333333-3333-4333-8333-333333333333');
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    expect(updateOperationPreview.mock.calls).toEqual([
+      [
+        expect.objectContaining({ id: '33333333-3333-4333-8333-333333333333' }),
+        dark,
+        1,
+        'Applying colors and fonts…',
+      ],
     ]);
   });
 

@@ -13,6 +13,7 @@ import {
   type ProviderStreams,
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
+import { createPartialThemeWatcher } from './partial-theme.js';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import { builtinModels, getBuiltinProviders } from '@earendil-works/pi-ai/providers/all';
 import type { AiGenerationContext, AiProvider } from '../../types.js';
@@ -175,7 +176,10 @@ function designSystemPrompt(tools: DesignTool[], previousError?: string): string
     canRefine
       ? `For ${REFINE_TOOL_NAME}, return only necessary JSON Patch operations; use move only for homepage region reordering.`
       : '',
-    canPropose ? `For ${DESIGN_TOOL_NAME}, create a complete version 2 VibeLog design.` : '',
+    canPropose
+      ? `For ${DESIGN_TOOL_NAME}, create a complete version 2 VibeLog design. Write theme first, before chrome and pages.`
+      : '',
+    canRefine ? `For ${REFINE_TOOL_NAME}, put theme changes before other patches.` : '',
     DESIGN_CATALOG_V2_INSTRUCTIONS,
     'Ensure text and accent colors each have WCAG AA contrast against the background.',
     previousError
@@ -297,6 +301,7 @@ export class PiAiProvider implements AiProvider {
     signal: AbortSignal,
     tools: DesignTool[],
     previousError?: string,
+    onPartialTheme?: AiGenerationContext['onPartialTheme'],
   ): Promise<BlogDesignSpecV2> {
     const selectedTool = tools.length === 1 ? tools[0]?.name : undefined;
     const context: Context = {
@@ -308,20 +313,39 @@ export class PiAiProvider implements AiProvider {
     let response;
     const openCode = OPENCODE_PROVIDERS.has(this.name);
     const requestMetadata: ProviderRequestMetadata = { networkFailure: false };
+    const options = {
+      temperature: 0.2,
+      signal,
+      env: requestEnv(this.name),
+      ...(openCode
+        ? {
+            fetch: requestMetadataFetch(requestMetadata),
+            maxRetries: 0,
+            sessionId,
+            headers: { 'user-agent': VIBELOG_USER_AGENT },
+          }
+        : {}),
+    };
     try {
-      response = await this.models.complete(this.model, context, {
-        temperature: 0.2,
-        signal,
-        env: requestEnv(this.name),
-        ...(openCode
-          ? {
-              fetch: requestMetadataFetch(requestMetadata),
-              maxRetries: 0,
-              sessionId,
-              headers: { 'user-agent': VIBELOG_USER_AGENT },
-            }
-          : {}),
-      });
+      if (onPartialTheme) {
+        // Same request as complete(), read as it arrives so the theme can be shown early.
+        const stream = this.models.stream(this.model, context, options);
+        const watch = createPartialThemeWatcher(input.currentDesign, (theme) => {
+          logger.info(
+            JSON.stringify({
+              event: 'ai_partial_theme',
+              operationId: sessionId,
+              model: this.modelId,
+              durationMs: Date.now() - startedAt,
+            }),
+          );
+          onPartialTheme(theme);
+        });
+        for await (const event of stream) watch(event);
+        response = await stream.result();
+      } else {
+        response = await this.models.complete(this.model, context, options);
+      }
     } catch (error) {
       throw providerRequestError(error, requestMetadata, signal);
     }
@@ -400,8 +424,9 @@ export class PiAiProvider implements AiProvider {
     const signal = context?.signal ?? AbortSignal.timeout(AI_GENERATION_TIMEOUT_MS);
     // Offering both tools on every request benchmarked faster and more reliable than refine-only.
     const tools: DesignTool[] = [designToolV2, refineDesignToolV2];
+    const onPartialTheme = context?.onPartialTheme;
     try {
-      return await this.generateOnce(input, sessionId, signal, tools);
+      return await this.generateOnce(input, sessionId, signal, tools, undefined, onPartialTheme);
     } catch (firstError) {
       if (firstError instanceof AiProviderRequestError) throw firstError;
       const selectedTool =
@@ -413,6 +438,7 @@ export class PiAiProvider implements AiProvider {
           signal,
           selectedTool ? tools.filter((tool) => tool.name === selectedTool) : tools,
           safeProviderError(firstError),
+          onPartialTheme,
         );
       } catch (secondError) {
         if (secondError instanceof AiProviderRequestError) throw secondError;
@@ -465,6 +491,9 @@ export class FallbackAiProvider implements AiProvider {
     let settled = false;
     let stopLaunching = false;
     let permanentFailure: unknown;
+    // Two hedged models writing at once would make the preview flicker between them, so only the
+    // first one to show a theme is shown until it fails; the winning design replaces it anyway.
+    let leader: number | undefined;
     let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
     const log = (level: 'info' | 'warn' | 'error', event: string, fields: object) => {
       logger[level](
@@ -524,7 +553,19 @@ export class FallbackAiProvider implements AiProvider {
           AbortSignal.timeout(this.candidateTimeoutMs),
           ...(context?.signal ? [context.signal] : []),
         ]);
-        const request = async () => candidate.generate(input, { sessionId: operationId, signal });
+        const onPartialTheme = context?.onPartialTheme
+          ? (theme: BlogDesignSpecV2['theme']) => {
+              if (settled) return;
+              leader ??= index;
+              if (leader === index) context.onPartialTheme?.(theme);
+            }
+          : undefined;
+        const request = async () =>
+          candidate.generate(input, {
+            sessionId: operationId,
+            signal,
+            ...(onPartialTheme ? { onPartialTheme } : {}),
+          });
         request().then(
           (design) => {
             if (settled) return;
@@ -539,6 +580,7 @@ export class FallbackAiProvider implements AiProvider {
           (error: unknown) => {
             if (settled) return;
             running.delete(index);
+            if (leader === index) leader = undefined;
             const failure = error instanceof AiProviderRequestError ? error : undefined;
             // A configuration error or caller cancellation would fail every candidate the same way.
             if (failure?.kind === 'configuration' || context?.signal?.aborted) {

@@ -148,6 +148,41 @@ function syncChangesNothing(
   return key(blog.contentManifest) === key(summary.posts);
 }
 
+/**
+ * Passes the AI's partial themes on at most every 700 ms, keeping only the latest, and stops once
+ * the AI is done so a late write can't follow the final design. A failed write only skips a frame.
+ */
+const PREVIEW_INTERVAL_MS = 700;
+function throttledPreview(write: (theme: unknown, seq: number) => Promise<void>) {
+  let seq = 0;
+  let lastWrite = 0;
+  let pending: unknown;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const flush = () => {
+    timer = undefined;
+    if (stopped || pending === undefined) return;
+    const theme = pending;
+    pending = undefined;
+    seq += 1;
+    lastWrite = Date.now();
+    void write(theme, seq).catch(() => undefined);
+  };
+  return {
+    report: (theme: unknown) => {
+      if (stopped) return;
+      pending = theme;
+      const wait = PREVIEW_INTERVAL_MS - (Date.now() - lastWrite);
+      if (wait <= 0) flush();
+      else timer ??= setTimeout(flush, wait);
+    },
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
 /** Logs how long one stage of an operation or preview build took. */
 export async function measure<T>(
   operationId: string,
@@ -410,6 +445,14 @@ export class AppOperationExecutor implements OperationExecutor {
         )
           throw new Error('Active design changed before generation');
         const baseDesign = validateBlogDesignSpecV2(operation.payload.baseDesign);
+        const preview = throttledPreview((theme, seq) =>
+          this.database.updateOperationPreview(
+            operation,
+            theme,
+            seq,
+            seq === 1 ? 'Applying colors and fonts…' : undefined,
+          ),
+        );
         design = await measure(operation.id, 'ai', () =>
           (
             this.dependencies.aiProvider?.() ??
@@ -429,9 +472,9 @@ export class AppOperationExecutor implements OperationExecutor {
               currentDesign: baseDesign,
               prompt,
             },
-            { sessionId: operation.id },
+            { sessionId: operation.id, onPartialTheme: preview.report },
           ),
-        );
+        ).finally(preview.stop);
       } else if (operation.type === 'apply_design') {
         design = validateBlogDesignSpecV2(operation.payload.design);
       } else {

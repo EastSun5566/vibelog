@@ -220,7 +220,7 @@ async function artifactResponse(
 }
 function previewBridge(appOrigin: string, nonce: string): string {
   const parentOrigin = JSON.stringify(new URL(appOrigin).origin).replaceAll('<', '\\u003c');
-  return `<script nonce="${nonce}">(()=>{const parentOrigin=${parentOrigin};const report=()=>parent.postMessage({type:'vibelog-preview-location',path:location.pathname+location.search+location.hash},parentOrigin);addEventListener('hashchange',report);addEventListener('message',(event)=>{if(event.origin!==parentOrigin||event.source!==parent||event.data?.type!=='vibelog-preview-refresh')return;location.reload()});report()})()</script>`;
+  return `<script nonce="${nonce}">(()=>{const parentOrigin=${parentOrigin};const report=()=>parent.postMessage({type:'vibelog-preview-location',path:location.pathname+location.search+location.hash},parentOrigin);addEventListener('hashchange',report);addEventListener('message',(event)=>{if(event.origin!==parentOrigin||event.source!==parent)return;if(event.data?.type==='vibelog-preview-refresh'){location.reload();return}if(event.data?.type!=='vibelog-preview-css'||typeof event.data.href!=='string'||!/^\\/design\\.css(\\?ai=\\d+)?$/.test(event.data.href))return;const current=[...document.querySelectorAll('link[rel="stylesheet"]')].filter((link)=>new URL(link.href).pathname==='/design.css');const next=document.createElement('link');next.rel='stylesheet';next.href=event.data.href;next.addEventListener('load',()=>{for(const link of current)link.remove()});(current.at(-1)??document.head.lastChild).after(next)});report()})()</script>`;
 }
 function injectPreviewBridge(html: string, script: string): string {
   return html.includes('</body>')
@@ -304,6 +304,18 @@ export function createApp(options: CreateAppOptions) {
         if (!design) throw new AppError('design_not_found', 'Design not found', 404);
         c.header('Content-Type', 'text/css; charset=utf-8');
         c.header('Cache-Control', 'private, no-store');
+        // ?ai=N asks for the theme a running AI generation has written so far. It is shown on
+        // top of the saved design and never stored in the preview session.
+        if (c.req.query('ai') !== undefined) {
+          const theme = await database.getRunningPreviewTheme(blog.id);
+          if (theme !== undefined) {
+            try {
+              return c.body(compileDesignCss({ ...design.config, theme } as typeof design.config));
+            } catch {
+              // An unusable partial theme falls back to the saved design.
+            }
+          }
+        }
         return c.body(compileDesignCss(preview.designConfig ?? design.config));
       }
       const nonce = randomBytes(18).toString('base64');
@@ -1478,10 +1490,12 @@ export function createApp(options: CreateAppOptions) {
       c.get('session').user.id,
     );
     if (!operation) throw new AppError('operation_not_found', 'Operation not found.', 404);
+    const previewSeq = (operation.result as { previewSeq?: unknown } | null)?.previewSeq;
     return c.json({
       status: operation.status,
       message: operationMessage(operation),
       progress: operationProgress(operation),
+      ...(operation.status === 'running' && typeof previewSeq === 'number' ? { previewSeq } : {}),
     });
   });
   app.get('/preview-access/:token', async (c) => {

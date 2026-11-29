@@ -425,6 +425,36 @@ describe.skipIf(!url)('operation crash recovery', () => {
     await database.markArtifactCleanup(draftArtifact.id);
     expect((await database.getArtifact(draftArtifact.id))?.state).toBe('ready');
   });
+  it('keeps progress while storing a partial AI theme, and serves it only while running', async () => {
+    const { operation, blog } = await fixture();
+    // Any running operation can carry a preview theme; the preview host reads design generations.
+    await database.db
+      .update(operations)
+      .set({ type: 'generate_design' })
+      .where(eq(operations.id, operation.id));
+    const lease = await database.claimOperation(operation.id);
+    if (!lease) throw new Error('Missing claim');
+    await database.updateOperationProgress(
+      lease,
+      { kind: 'indeterminate' },
+      'AI is shaping your design…',
+    );
+    const theme = { ...DEFAULT_DESIGN_V2.theme, appearance: 'dark' };
+    await database.updateOperationPreview(lease, theme, 1, 'Applying colors and fonts…');
+    expect((await database.getOperation(operation.id))?.result).toMatchObject({
+      progress: { kind: 'indeterminate' },
+      progressMessage: 'Applying colors and fonts…',
+      previewTheme: theme,
+      previewSeq: 1,
+    });
+    expect(await database.getRunningPreviewTheme(blog.id)).toEqual(theme);
+    await database.failOperation(lease, 'AI is unavailable');
+    expect(await database.getRunningPreviewTheme(blog.id)).toBeUndefined();
+    // A worker that lost its lease can't write a late preview.
+    await expect(database.updateOperationPreview(lease, theme, 2)).rejects.toBeInstanceOf(
+      OperationLeaseLostError,
+    );
+  });
   it('finishes a sync that found nothing new without replacing the draft', async () => {
     const { operation, blog } = await fixture();
     const first = await database.claimOperation(operation.id);

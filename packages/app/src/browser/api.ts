@@ -12,6 +12,8 @@ export interface ApiPayload {
   };
   status?: string;
   successUrl?: string;
+  /** Increases each time a running AI generation has a new partial theme to show. */
+  previewSeq?: number;
 }
 
 export async function readPayload(response: Response): Promise<ApiPayload> {

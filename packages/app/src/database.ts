@@ -1389,6 +1389,44 @@ export class AppDatabase {
       .returning({ id: schema.operations.id });
     if (!row) throw new OperationLeaseLostError();
   }
+  /**
+   * Stores the theme the AI has written so far beside the progress (merged, not replaced), so the
+   * editor preview can show it before the design is done. It is display-only.
+   */
+  async updateOperationPreview(
+    lease: OperationLease,
+    previewTheme: unknown,
+    previewSeq: number,
+    progressMessage?: string,
+  ): Promise<void> {
+    const patch = { previewTheme, previewSeq, ...(progressMessage ? { progressMessage } : {}) };
+    const [row] = await this.db
+      .update(schema.operations)
+      .set({
+        result: sql`coalesce(${schema.operations.result}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(ownedLease(lease))
+      .returning({ id: schema.operations.id });
+    if (!row) throw new OperationLeaseLostError();
+  }
+  /** The theme a running AI design generation has written so far for this blog, if any. */
+  async getRunningPreviewTheme(blogId: string): Promise<unknown> {
+    const [row] = await this.db
+      .select({ result: schema.operations.result })
+      .from(schema.operations)
+      .where(
+        and(
+          eq(schema.operations.blogId, blogId),
+          eq(schema.operations.type, 'generate_design'),
+          eq(schema.operations.status, 'running'),
+        ),
+      )
+      .orderBy(desc(schema.operations.createdAt))
+      .limit(1);
+    const result = row?.result as { previewTheme?: unknown } | null | undefined;
+    return result?.previewTheme;
+  }
   async failOperation(lease: OperationLease, message: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       const [operation] = await tx
