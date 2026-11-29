@@ -27,7 +27,7 @@ export { Logger, logger, createLogger } from './core/logger.js';
 export { generateSlug, slugify } from './core/utils.js';
 
 export { HackMdSource, HackMdSourceError, isHackMdSourceError } from './adapters/content/index.js';
-export type { HackMdSourceErrorCode } from './adapters/content/index.js';
+export type { HackMdNoteCache, HackMdSourceErrorCode } from './adapters/content/index.js';
 
 export {
   AiProviderRequestError,

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -16,10 +16,15 @@ import {
   validateBlogDesignSpecV2,
   writeSourceSnapshot,
 } from '@vibelog/core';
-import type { AiProvider, BlogDesignSpecV2, ContentSource } from '@vibelog/core';
+import type {
+  AiProvider,
+  BlogDesignSpecV2,
+  BuildContentSummary,
+  ContentSource,
+} from '@vibelog/core';
 import { parseSyncOperationPayload } from './blog-sync.js';
 import type { OperationRuntimeConfig } from './config.js';
-import type { AppDatabase, OperationRecord } from './database.js';
+import type { AppDatabase, BlogRecord, OperationRecord } from './database.js';
 import { OperationLeaseLostError } from './database.js';
 import type { ArtifactStore } from './ports/artifact-store.js';
 import type {
@@ -32,6 +37,7 @@ import { createReleaseSnapshot } from './publication-diff.js';
 import { copyPresentationDraft, draftHasContent, writeContentIdentity } from './design-draft.js';
 import { materializeSearchCache } from './search-cache.js';
 import { findReusableBuild } from './build-cache.js';
+import { readNoteCache, writeNoteCache } from './hackmd-note-cache.js';
 
 function safeTechnicalError(error: unknown): string {
   const message = error instanceof Error ? (error.stack ?? error.message) : 'Operation failed';
@@ -100,7 +106,54 @@ function publicOrigin(config: OperationRuntimeConfig, username: string): string 
   const app = new URL(config.appOrigin);
   return `${app.protocol}//${username}.${app.hostname}${app.port ? `:${app.port}` : ''}`;
 }
-async function measure<T>(operationId: string, stage: string, work: () => Promise<T>): Promise<T> {
+/**
+ * True when a sync produced exactly what the current draft was built from: same posts (by content
+ * hash), selection, site details and author, with the active design. Anything unknown rebuilds.
+ */
+function syncChangesNothing(
+  blog: BlogRecord,
+  site: { title: string; description: string; language: string },
+  summary: BuildContentSummary,
+  activeDesignId: string,
+): boolean {
+  if (!blog.contentManifest || blog.draftDesignRevisionId !== activeDesignId) return false;
+  if (
+    blog.title !== site.title ||
+    blog.description !== site.description ||
+    blog.language !== site.language ||
+    blog.author !== summary.author.name
+  )
+    return false;
+  const key = (
+    posts: readonly (Omit<BuildContentSummary['posts'][number], 'tags'> & {
+      tags?: readonly { name: string; slug: string }[];
+    })[],
+  ) =>
+    JSON.stringify(
+      posts
+        .map((post) => [
+          post.slug,
+          post.title,
+          post.description ?? null,
+          post.publishedAt,
+          post.updatedAt ?? null,
+          post.included,
+          post.contentHash ?? null,
+          (post.tags ?? []).map((tag) => [tag.name, tag.slug]),
+        ])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    );
+  // A post without a content hash can't be compared, so it always rebuilds.
+  if (summary.posts.some((post) => !post.contentHash)) return false;
+  return key(blog.contentManifest) === key(summary.posts);
+}
+
+/** Logs how long one stage of an operation or preview build took. */
+export async function measure<T>(
+  operationId: string,
+  stage: string,
+  work: () => Promise<T>,
+): Promise<T> {
   const started = performance.now();
   try {
     return await work();
@@ -115,7 +168,7 @@ async function measure<T>(operationId: string, stage: string, work: () => Promis
     );
   }
 }
-function reportBuildStage(operationId: string): (stage: string, durationMs: number) => void {
+export function reportBuildStage(operationId: string): (stage: string, durationMs: number) => void {
   return (stage, durationMs) => {
     console.info(JSON.stringify({ event: 'operation_stage', operationId, stage, durationMs }));
   };
@@ -183,9 +236,14 @@ export class AppOperationExecutor implements OperationExecutor {
           { kind: 'determinate', value: 0, max: 4 },
           'Reading HackMD',
         );
-        const source =
+        const source: ContentSource =
           this.dependencies.contentSource?.(blog.hackmdUsername) ??
-          new HackMdSource(blog.hackmdUsername, { baseUrl: this.config.hackmdBaseUrl });
+          new HackMdSource(blog.hackmdUsername, {
+            baseUrl: this.config.hackmdBaseUrl,
+            cache: await measure(operation.id, 'note-cache-read', () =>
+              readNoteCache(this.artifacts, blog.sourceArtifactId, blog.hackmdUsername),
+            ),
+          });
         const [{ posts }, author] = await measure(operation.id, 'content-fetch', () =>
           Promise.all([source.getPosts(), source.getAuthor()]),
         );
@@ -219,6 +277,41 @@ export class AppOperationExecutor implements OperationExecutor {
         );
         const activeDesign = await this.database.getActiveDesign(blog.id);
         if (!activeDesign) throw new Error('Active design not found');
+        const current = {
+          sourceArtifactId: blog.sourceArtifactId,
+          draftArtifactId: blog.draftArtifactId,
+        };
+        if (
+          payload.intent === 'content' &&
+          current.sourceArtifactId &&
+          current.draftArtifactId &&
+          syncChangesNothing(blog, site, summary, activeDesign.id)
+        ) {
+          // Nothing new in HackMD: keep the current draft instead of rebuilding the same site.
+          // The note cache still refreshes, so cached bodies don't age out on unchanged syncs.
+          if (source instanceof HackMdSource) {
+            const cacheDirectory = join(work, 'note-cache');
+            await mkdir(cacheDirectory);
+            await writeNoteCache(cacheDirectory, blog.hackmdUsername, source.noteCache());
+            await this.artifacts.uploadDirectory(current.sourceArtifactId, cacheDirectory);
+          }
+          await Promise.all([
+            this.database.markArtifactCleanup(sourceArtifact.id),
+            this.database.markArtifactCleanup(draftArtifact.id),
+          ]);
+          const message = 'Already up to date';
+          await measure(operation.id, 'commit-unchanged', () =>
+            this.database.completeUnchangedSyncOperation(
+              operation,
+              {
+                sourceArtifactId: current.sourceArtifactId ?? '',
+                draftArtifactId: current.draftArtifactId ?? '',
+              },
+              { message },
+            ),
+          );
+          return { message };
+        }
         await this.database.updateOperationProgress(
           operation,
           { kind: 'determinate', value: 2, max: 4 },
@@ -226,6 +319,8 @@ export class AppOperationExecutor implements OperationExecutor {
         );
         const sourceDirectory = join(work, 'source');
         await writeSourceSnapshot(builder.vibelogDir, sourceDirectory, summary);
+        if (source instanceof HackMdSource)
+          await writeNoteCache(sourceDirectory, blog.hackmdUsername, source.noteCache());
         await measure(operation.id, 'upload-source', () =>
           this.artifacts.uploadDirectory(sourceArtifact.id, sourceDirectory),
         );

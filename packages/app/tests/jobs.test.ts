@@ -3,6 +3,7 @@ import {
   AiProviderTimeoutError,
   ContentSourceName,
   DEFAULT_DESIGN_V2,
+  HackMdSource,
   HackMdSourceError,
   buildBlog,
   contentBuildIdentity,
@@ -127,6 +128,7 @@ const config: OperationRuntimeConfig = {
 describe('AI operation execution', () => {
   afterEach(() => {
     vi.mocked(buildBlog).mockResolvedValue(undefined);
+    vi.unstubAllGlobals();
   });
 
   it('uses the operation ID as the provider session ID', async () => {
@@ -691,6 +693,174 @@ describe('AI operation execution', () => {
     expect(providerMessage).toContain('AI is unavailable');
     expect(timeoutMessage).toContain('AI took too long');
     expect(validationMessage).toContain('valid design');
+  });
+
+  it('keeps the current draft when a sync finds nothing new, and rebuilds when a post changes', async () => {
+    let body = 'Body one';
+    const contentSource = () => ({
+      name: ContentSourceName.HACKMD,
+      getAuthor: () => Promise.resolve({ name: 'Writer', bio: 'Bio' }),
+      getPosts: () =>
+        Promise.resolve({
+          posts: [
+            {
+              id: 'one',
+              title: 'One',
+              slug: 'one',
+              date: '2026-01-01T00:00:00.000Z',
+              content: body,
+            },
+          ],
+        }),
+    });
+    const run = async (current: BlogRecord) => {
+      const sync = { ...operation('sync'), type: 'sync' as const, payload: { intent: 'content' } };
+      const completeSyncOperation = vi.fn<AppDatabase['completeSyncOperation']>(() =>
+        Promise.resolve(),
+      );
+      const completeUnchangedSyncOperation = vi.fn(() => Promise.resolve());
+      const markArtifactCleanup = vi.fn<AppDatabase['markArtifactCleanup']>(() =>
+        Promise.resolve(),
+      );
+      const database = {
+        claimOperation: vi.fn(() => Promise.resolve(sync)),
+        getBlog: vi.fn(() => Promise.resolve(current)),
+        createArtifact: vi
+          .fn()
+          .mockResolvedValueOnce({ id: 'new-source' })
+          .mockResolvedValueOnce({ id: 'new-draft' }),
+        updateOperationProgress: vi.fn(),
+        getActiveDesign: vi.fn(() => Promise.resolve(theme)),
+        completeSyncOperation,
+        completeUnchangedSyncOperation,
+        markArtifactCleanup,
+      } as unknown as AppDatabase;
+      const uploadDirectory = vi.fn(() => Promise.resolve());
+      const executor = new AppOperationExecutor(
+        database,
+        { uploadDirectory } as unknown as ArtifactStore,
+        config,
+        { contentSource },
+      );
+      vi.mocked(buildBlog).mockClear();
+      const result = await executor.execute(sync.id);
+      return {
+        result,
+        completeSyncOperation,
+        completeUnchangedSyncOperation,
+        markArtifactCleanup,
+        uploadDirectory,
+      };
+    };
+    // First sync builds and records the manifest the next sync compares against.
+    const first = await run({ ...blog, contentManifest: null });
+    const synced = first.completeSyncOperation.mock.calls[0]?.[1];
+    if (!synced) throw new Error('First sync did not complete');
+    expect(buildBlog).toHaveBeenCalledOnce();
+    const current: BlogRecord = {
+      ...blog,
+      title: synced.title,
+      description: synced.description,
+      author: synced.author,
+      contentManifest: synced.contentManifest ?? null,
+    };
+
+    const unchanged = await run(current);
+    expect(unchanged.result).toMatchObject({ message: 'Already up to date' });
+    expect(buildBlog).not.toHaveBeenCalled();
+    expect(unchanged.uploadDirectory).not.toHaveBeenCalled();
+    expect(unchanged.completeSyncOperation).not.toHaveBeenCalled();
+    expect(unchanged.completeUnchangedSyncOperation).toHaveBeenCalledWith(
+      expect.anything(),
+      { sourceArtifactId: 'source', draftArtifactId: 'draft' },
+      { message: 'Already up to date' },
+    );
+    expect(unchanged.markArtifactCleanup.mock.calls.map(([id]) => id)).toEqual([
+      'new-source',
+      'new-draft',
+    ]);
+
+    body = 'Body one, edited';
+    const changed = await run(current);
+    expect(buildBlog).toHaveBeenCalledOnce();
+    expect(changed.completeSyncOperation).toHaveBeenCalledOnce();
+    expect(changed.completeUnchangedSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the HackMD note cache inside the current source when a sync finds nothing new', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.endsWith('/overview'))
+          return Promise.resolve(
+            Response.json({
+              notes: [
+                {
+                  id: 'one',
+                  title: 'One',
+                  publishType: 'view',
+                  publishedAt: '2026-01-01T00:00:00Z',
+                  lastchangeAt: '2026-01-01T00:00:00Z',
+                  permalink: 'one',
+                },
+              ],
+            }),
+          );
+        if (url.includes('/info/@'))
+          return Promise.resolve(
+            Response.json({ user: { displayName: 'Writer', biography: 'Bio' } }),
+          );
+        return Promise.resolve(new Response('Body one'));
+      }),
+    );
+    const uploads: { id: string; cache: string | null }[] = [];
+    const uploadDirectory = vi.fn(async (id: string, directory: string) => {
+      const cache = await readFile(join(directory, 'hackmd-cache.json'), 'utf8').catch(() => null);
+      uploads.push({ id, cache });
+    });
+    const run = async (current: BlogRecord) => {
+      const sync = { ...operation('sync'), type: 'sync' as const, payload: { intent: 'content' } };
+      const completeSyncOperation = vi.fn<AppDatabase['completeSyncOperation']>(() =>
+        Promise.resolve(),
+      );
+      const database = {
+        claimOperation: vi.fn(() => Promise.resolve(sync)),
+        getBlog: vi.fn(() => Promise.resolve(current)),
+        createArtifact: vi
+          .fn()
+          .mockResolvedValueOnce({ id: 'new-source' })
+          .mockResolvedValueOnce({ id: 'new-draft' }),
+        updateOperationProgress: vi.fn(),
+        getActiveDesign: vi.fn(() => Promise.resolve(theme)),
+        completeSyncOperation,
+        completeUnchangedSyncOperation: vi.fn(() => Promise.resolve()),
+        markArtifactCleanup: vi.fn(() => Promise.resolve()),
+      } as unknown as AppDatabase;
+      uploads.length = 0;
+      await new AppOperationExecutor(
+        database,
+        { uploadDirectory } as unknown as ArtifactStore,
+        config,
+        { contentSource: (name) => new HackMdSource(name, { baseUrl: 'https://hackmd.example' }) },
+      ).execute(sync.id);
+      return completeSyncOperation.mock.calls[0]?.[1];
+    };
+    const synced = await run({ ...blog, contentManifest: null });
+    if (!synced) throw new Error('First sync did not complete');
+    // A full sync stores the cache with its new source snapshot.
+    expect(uploads.find((upload) => upload.id === 'new-source')?.cache).toContain('Body one');
+
+    await run({
+      ...blog,
+      title: synced.title,
+      description: synced.description,
+      author: synced.author,
+      contentManifest: synced.contentManifest ?? null,
+    });
+    // Nothing new: only the cache is written, into the source the current draft was built from.
+    expect(uploads.map((upload) => upload.id)).toEqual(['source']);
+    expect(uploads[0]?.cache).toContain('Body one');
   });
 
   it.each([

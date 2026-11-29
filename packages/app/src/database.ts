@@ -722,6 +722,48 @@ export class AppDatabase {
         .where(eq(schema.operations.id, lease.id));
     });
   }
+  /**
+   * Finishes a sync that found nothing new: the current source and draft stay, only the sync time
+   * moves. Fails if another operation replaced the draft meanwhile, so the caller can rebuild.
+   */
+  async completeUnchangedSyncOperation(
+    lease: OperationLease,
+    current: { sourceArtifactId: string; draftArtifactId: string },
+    result: Record<string, unknown>,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const [operation] = await tx
+        .select()
+        .from(schema.operations)
+        .where(and(ownedLease(lease), eq(schema.operations.type, 'sync')))
+        .for('update');
+      if (!operation) throw new OperationLeaseLostError();
+      const now = new Date();
+      const updated = await tx
+        .update(schema.blogs)
+        .set({ lastSyncedAt: now, state: 'ready', lastError: null, updatedAt: now })
+        .where(
+          and(
+            eq(schema.blogs.id, operation.blogId),
+            eq(schema.blogs.userId, operation.userId),
+            eq(schema.blogs.sourceArtifactId, current.sourceArtifactId),
+            eq(schema.blogs.draftArtifactId, current.draftArtifactId),
+          ),
+        )
+        .returning({ id: schema.blogs.id });
+      if (updated.length !== 1) throw new Error('Draft changed before the sync finished');
+      await tx
+        .update(schema.operations)
+        .set({
+          status: 'succeeded',
+          result,
+          errorMessage: null,
+          leaseExpiresAt: null,
+          updatedAt: now,
+        })
+        .where(eq(schema.operations.id, lease.id));
+    });
+  }
   async failSync(blogId: string, message: string): Promise<void> {
     const blog = await this.getBlog(blogId);
     await this.db

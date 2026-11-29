@@ -91,9 +91,9 @@ describe('S3ArtifactStore bounded concurrency', () => {
     expect(css?.input.ContentType).toBe('text/css; charset=utf-8');
   });
 
-  it('defaults to 16 concurrent requests', async () => {
+  it('defaults to 48 concurrent requests', async () => {
     await Promise.all(
-      Array.from({ length: 40 }, (_, index) =>
+      Array.from({ length: 100 }, (_, index) =>
         writeFile(join(directory, `${String(index)}.txt`), 'x'),
       ),
     );
@@ -102,8 +102,8 @@ describe('S3ArtifactStore bounded concurrency', () => {
 
     await new S3ArtifactStore(config).uploadDirectory('site', directory);
 
-    expect(tracker.state.calls).toHaveLength(40);
-    expect(tracker.state.peak).toBe(16);
+    expect(tracker.state.calls).toHaveLength(100);
+    expect(tracker.state.peak).toBe(48);
   });
 
   it('rejects with the first upload failure, starts no new uploads and waits for in-flight ones', async () => {

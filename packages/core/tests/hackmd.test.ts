@@ -187,6 +187,64 @@ describe('HackMdSource', () => {
     );
   });
 
+  it('reuses unchanged note bodies from the last sync and downloads the rest', async () => {
+    const now = Date.parse('2026-11-29T00:00:00Z');
+    const fetchMock = vi.fn((input: string | URL | Request) => {
+      const url = fetchUrl(input);
+      if (url.endsWith('/overview'))
+        return Promise.resolve(
+          overview([
+            note('same', { lastchangeAt: '2026-11-01T00:00:00Z' }),
+            note('edited', { lastchangeAt: '2026-11-20T00:00:00Z' }),
+            note('renamed', { title: 'New title', lastchangeAt: '2026-11-01T00:00:00Z' }),
+            note('old', { lastchangeAt: '2026-11-01T00:00:00Z' }),
+            note('new', { lastchangeAt: '2026-11-01T00:00:00Z' }),
+            note('legacy', { lastchangeAt: '2026-11-01T00:00:00Z' }),
+          ]),
+        );
+      return Promise.resolve(new Response(`Fresh ${url.split('/').at(-2) ?? ''}`));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const entry = (title: string, fetchedAt = '2026-11-28T00:00:00Z', version = '1:') => ({
+      version: `${version}2026-11-01T00:00:00Z`,
+      title,
+      content: 'Cached',
+      fetchedAt,
+    });
+    const source = new HackMdSource('writer', {
+      now: () => now,
+      cache: {
+        same: entry('Post same'),
+        edited: entry('Post edited'),
+        renamed: entry('Post renamed'),
+        // Older than seven days: downloaded again even though the edit time matches.
+        old: entry('Post old', '2026-11-01T00:00:00Z'),
+        // Processed by an older version of the import code: downloaded again.
+        legacy: entry('Post legacy', undefined, '0:'),
+      },
+    });
+    const { posts } = await source.getPosts();
+    expect(Object.fromEntries(posts.map((post) => [post.id, post.content]))).toEqual({
+      same: 'Cached',
+      edited: 'Fresh edited',
+      renamed: 'Fresh renamed',
+      old: 'Fresh old',
+      new: 'Fresh new',
+      legacy: 'Fresh legacy',
+    });
+    const downloads = fetchMock.mock.calls
+      .map(([input]) => fetchUrl(input))
+      .filter((url) => url.endsWith('/download'));
+    expect(downloads.some((url) => url.includes('/same/'))).toBe(false);
+    expect(downloads).toHaveLength(5);
+    // The next sync gets every body, keeping the original download time of reused ones.
+    expect(source.noteCache().same?.fetchedAt).toBe('2026-11-28T00:00:00Z');
+    expect(source.noteCache().new).toMatchObject({
+      content: 'Fresh new',
+      fetchedAt: new Date(now).toISOString(),
+    });
+  });
+
   it('leaves out a note whose HackMD download comes back empty', async () => {
     vi.stubGlobal(
       'fetch',
@@ -270,7 +328,7 @@ describe('HackMdSource', () => {
     });
   });
 
-  it('downloads at most four articles concurrently and preserves overview order', async () => {
+  it('downloads at most eight articles concurrently and preserves overview order', async () => {
     let active = 0;
     let maxActive = 0;
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
@@ -288,7 +346,7 @@ describe('HackMdSource', () => {
 
     const result = await new HackMdSource('writer').getPosts();
 
-    expect(maxActive).toBe(4);
+    expect(maxActive).toBe(8);
     expect(result.posts.map((post) => post.id)).toEqual([
       '0',
       '1',
@@ -561,7 +619,7 @@ describe('HackMdSource', () => {
       const url = fetchUrl(input);
       if (url.endsWith('/overview'))
         return Promise.resolve(
-          overview(Array.from({ length: 6 }, (_, index) => note(String(index)))),
+          overview(Array.from({ length: 10 }, (_, index) => note(String(index)))),
         );
       if (url.endsWith('/0/download')) return Promise.resolve(new Response(null, { status: 403 }));
       return new Promise<Response>((_resolve, reject) => {
@@ -582,10 +640,10 @@ describe('HackMdSource', () => {
     });
     expect(aborted).toBeGreaterThan(0);
     expect(
-      fetchMock.mock.calls.some(([input]) => fetchUrl(input as string).endsWith('/4/download')),
+      fetchMock.mock.calls.some(([input]) => fetchUrl(input as string).endsWith('/8/download')),
     ).toBe(false);
     expect(
-      fetchMock.mock.calls.some(([input]) => fetchUrl(input as string).endsWith('/5/download')),
+      fetchMock.mock.calls.some(([input]) => fetchUrl(input as string).endsWith('/9/download')),
     ).toBe(false);
   });
 
