@@ -74,11 +74,29 @@ describe('public blog edge cache', () => {
     ['a missing page', new Response('missing', { status: 404 })],
     ['a redirect', new Response(null, { status: 302, headers: { Location: '/' } })],
     ['a response setting a cookie', new Response('ok', { headers: { 'Set-Cookie': 'a=1' } })],
+    ['a private response', new Response('ok', { headers: { 'Cache-Control': 'private' } })],
+    ['a no-store response', new Response('ok', { headers: { 'Cache-Control': 'no-store' } })],
   ])('does not store %s', async (_name, response) => {
     const { cache, entries } = sharedCache();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
     await handleRequest(new Request('https://writer.example.com/'), env, undefined, cache);
     expect(entries.size).toBe(0);
+  });
+
+  it('falls back to the origin when the cache cannot answer', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('fresh'));
+    const broken = {
+      match: () => Promise.reject(new Error('cache unavailable')),
+      put: () => Promise.reject(new Error('cache unavailable')),
+    } as unknown as Cache;
+    const response = await handleRequest(
+      new Request('https://writer.example.com/'),
+      env,
+      undefined,
+      broken,
+    );
+    expect(await response.text()).toBe('fresh');
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it('stores the copy after responding when the runtime allows it', async () => {

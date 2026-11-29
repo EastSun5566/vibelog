@@ -27,7 +27,9 @@ function shareable(response: Response): boolean {
     response.status >= 200 &&
     response.status < 300 &&
     response.status !== 206 &&
-    !response.headers.has('set-cookie')
+    !response.headers.has('set-cookie') &&
+    // A response the origin marks as personal or uncacheable is never shared, whatever its status.
+    !/\b(?:private|no-store)\b/iu.test(response.headers.get('Cache-Control') ?? '')
   );
 }
 export async function handleRequest(
@@ -112,7 +114,8 @@ export async function handleRequest(
   // blog's pages on every other blog. The Cache API keys by the visitor's full URL, host included,
   // and the origin fetch bypasses Cloudflare's cache entirely.
   const cacheKey = new Request(incoming.toString(), { method: 'GET' });
-  const cached = await cache?.match(cacheKey);
+  // A cache that fails to answer is a miss: the origin still serves the page.
+  const cached = await cache?.match(cacheKey).catch(() => undefined);
   if (cached) {
     const response = new Response(cached.body, cached);
     const original = response.headers.get(ORIGIN_CACHE_CONTROL);
