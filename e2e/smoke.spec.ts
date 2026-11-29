@@ -177,6 +177,12 @@ async function openDisclosure(page: Page, key: string): Promise<void> {
       await details.locator(':scope > summary').click();
     expect(await details.evaluate((node) => (node as HTMLDetailsElement).open)).toBe(true);
   }).toPass({ timeout: 10_000 });
+  // The body then expands for 150 ms (basecoat transitions ::details-content). A click during it
+  // can press on a control and release once the layout has moved, which fires no click at all.
+  // getAnimations() does not report that pseudo-element's transition, so read its style instead.
+  await expect
+    .poll(() => details.evaluate((node) => getComputedStyle(node, '::details-content').opacity))
+    .toBe('1');
 }
 
 test('publishes a fixture HackMD blog through the complete local stack', async ({
