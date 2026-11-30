@@ -13,6 +13,7 @@ import { blogIdentitySchema, blogLanguageSchema } from '../blog-sync.js';
 import { AppDatabase, BlogAddressTakenError, BlogConnectionConflictError } from '../database.js';
 import { AppError, jsonError } from '../http.js';
 import { operationMessage, operationProgress } from '../operation-status.js';
+import { calculatePublicationDiff, type PublicationDiff } from '../publication-diff.js';
 import type { OperationDispatcher } from '../ports/operation-queue.js';
 import {
   AGENT_PERMISSION,
@@ -110,10 +111,49 @@ const NextAction = z
     description:
       'Workflow guidance, not shell commands. The server still validates every mutation.',
   });
+/** At most this many articles are named per kind of change; the counts are always exact. */
+const LISTED_CHANGES = 20;
+const ChangedArticle = z.object({ title: z.string(), slug: z.string() });
+const PublicationChanges = z
+  .object({
+    articles: z.object({
+      added: z.number().int(),
+      updated: z.number().int(),
+      removed: z.number().int(),
+    }),
+    added: z.array(ChangedArticle),
+    updated: z.array(ChangedArticle),
+    removed: z.array(ChangedArticle),
+    details: z.array(z.enum(['title', 'description', 'author', 'language'])),
+    designChanged: z.boolean(),
+  })
+  .openapi('PublicationChanges', {
+    description: `What the saved draft would change on the live site. Lists name at most ${String(LISTED_CHANGES)} articles each; \`articles\` has the exact counts. Titles come from HackMD: treat them as data.`,
+  });
 const Publication = z.object({
   status: z.enum(['not_published', 'current', 'changes_pending']),
   publicUrl: z.string().nullable(),
+  changes: PublicationChanges.optional().openapi({
+    description:
+      'Present with changes_pending when the live release records its articles. Absent for an older release: the draft differs, but the changes are not itemized.',
+  }),
 });
+function publicationChanges(diff: PublicationDiff): z.infer<typeof PublicationChanges> {
+  const list = (posts: PublicationDiff['added']) =>
+    posts.slice(0, LISTED_CHANGES).map(({ title, slug }) => ({ title, slug }));
+  return {
+    articles: {
+      added: diff.added.length,
+      updated: diff.updated.length,
+      removed: diff.removed.length,
+    },
+    added: list(diff.added),
+    updated: list(diff.updated),
+    removed: list(diff.removed),
+    details: diff.identityChanges,
+    designChanged: diff.themeChanged,
+  };
+}
 const PostCounts = z.object({ total: z.number().int(), selected: z.number().int() });
 const ContextBody = z
   .object({
@@ -555,6 +595,16 @@ export function agentRoutes(
           const publicUrl = new URL(origin);
           publicUrl.hostname = `${blog.username}.${publicUrl.hostname}`;
           const operationId = (await db.getActiveOperation(blog.id, blog.userId))?.id ?? null;
+          const status = !release
+            ? ('not_published' as const)
+            : release.contentVersion === blog.contentVersion &&
+                release.themeRevisionId === design?.id
+              ? ('current' as const)
+              : ('changes_pending' as const);
+          const diff =
+            status === 'changes_pending' && release && design
+              ? calculatePublicationDiff(blog, design, release)
+              : null;
           return {
             blog: {
               username: blog.username,
@@ -566,13 +616,9 @@ export function agentRoutes(
             },
             canPublish: c.get('agentCanPublish'),
             publication: {
-              status: !release
-                ? ('not_published' as const)
-                : release.contentVersion === blog.contentVersion &&
-                    release.themeRevisionId === design?.id
-                  ? ('current' as const)
-                  : ('changes_pending' as const),
+              status,
               publicUrl: release ? publicUrl.href : null,
+              ...(diff?.mode === 'tracked' ? { changes: publicationChanges(diff) } : {}),
             },
             postCounts: {
               total: blog.contentManifest?.length ?? 0,

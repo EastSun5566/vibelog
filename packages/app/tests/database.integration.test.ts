@@ -1907,6 +1907,45 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     expect(await f.context()).toHaveProperty('publication.status', 'current');
     expect(await database.listReleases(f.blog.id)).toHaveLength(2);
   });
+  it('tells agents which articles a sync changed since the live release', async () => {
+    const f = await publishFixture();
+    const first = (await (
+      await f.publish({ stateVersion: stateVersion(await f.read()) })
+    ).json()) as { operationId: string };
+    await f.finish(first.operationId);
+    expect(await f.context()).not.toHaveProperty('publication.changes');
+    // A sync that brings one new note and a retitled blog, as an agent would see it.
+    const blog = await f.read();
+    await database.db
+      .update(blogs)
+      .set({
+        title: 'Writer, renamed',
+        contentVersion: blog.contentVersion + 1,
+        contentManifest: [
+          ...(blog.contentManifest ?? []),
+          {
+            title: 'A brand new note',
+            slug: 'brand-new-note',
+            publishedAt: '2026-11-30',
+            included: true,
+            tags: [],
+          },
+        ],
+      })
+      .where(eq(blogs.id, f.blog.id));
+    expect(await f.context()).toHaveProperty('publication', {
+      status: 'changes_pending',
+      publicUrl: `https://${f.blog.username}.vibelog.org/`,
+      changes: {
+        articles: { added: 1, updated: 0, removed: 0 },
+        added: [{ title: 'A brand new note', slug: 'brand-new-note' }],
+        updated: [],
+        removed: [],
+        details: ['title'],
+        designChanged: false,
+      },
+    });
+  });
   it('sends agents to the browser claim and keeps unconfirmed accounts from publishing', async () => {
     const id = await owner();
     const approved = await grant(id);
