@@ -423,5 +423,8 @@ body:has(.editor) .app-main { padding-block-start: 0.25rem; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+  /* basecoat expands <details> by transitioning this pseudo-element. Kept apart from the list above:
+     a browser without ::details-content would otherwise drop the whole rule. */
+  ::details-content { transition-duration: 0.01ms !important; }
   .operation-feedback .operation-indicator { animation: none !important; }
 }

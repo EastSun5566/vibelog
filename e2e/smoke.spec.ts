@@ -454,6 +454,12 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(aiFeedback.getByText('AI is shaping your design…')).toBeVisible();
   await expect(aiFeedback.locator('[data-operation-progress]')).toBeHidden();
   await expect(aiFeedback.locator('.operation-indicator')).toHaveCSS('animation-name', 'none');
+  // Disclosures open at once too: basecoat's expansion is a transition on ::details-content.
+  const disclosureDuration = await page
+    .locator('details[data-disclosure-key]')
+    .first()
+    .evaluate((node) => getComputedStyle(node, '::details-content').transitionDuration);
+  expect(Number.parseFloat(disclosureDuration)).toBeLessThan(0.001);
   await expect(page.locator('.fine-tune [data-feedback-slot="ai"]')).toHaveCount(0);
   await expect(page.locator('html')).toHaveAttribute('data-ai-success-feedback', 'ai');
   await expect.poll(() => iframe.getAttribute('src'), { timeout: 30_000 }).not.toBe(aiBefore);
