@@ -31,7 +31,7 @@ import {
   type ProfilePreviewStore,
   guessLanguage,
   pickPreset,
-  previewSiteOrigin,
+  subdomainOrigin,
 } from './profile-preview.js';
 
 /** The request an anonymous preview sends to the designer instead of a writer's words. */
@@ -133,7 +133,7 @@ export class ProfilePreviewExecutor implements OperationExecutor {
     const { design, designSource } = await measure(id, 'design', () =>
       this.chooseDesign(lease, site, author.name, posts, summary.contentProfile),
     );
-    const siteOrigin = previewSiteOrigin(this.config.appOrigin, lease.label);
+    const siteOrigin = subdomainOrigin(this.config.appOrigin, lease.label);
     const compileRoot = join(work, 'compile');
     const output = join(compileRoot, 'dist');
     await buildBlog({

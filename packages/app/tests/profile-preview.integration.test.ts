@@ -190,6 +190,22 @@ describe.skipIf(!url)('anonymous profile previews', () => {
     const css = await visit('/design.css', host);
     expect(css.headers.get('content-type')).toContain('text/css');
 
+    // A writer who claimed and published gets their own blog, and no preview is built for them.
+    const published = name();
+    const lookup = vi
+      .spyOn(database, 'getPublishedHandleByHackmd')
+      .mockImplementation((hackmdUsername) =>
+        Promise.resolve(
+          previewNameKey(hackmdUsername) === previewNameKey(published) ? 'writer' : null,
+        ),
+      );
+    const live = await visit(`/@${published.toUpperCase()}`);
+    expect(live.status).toBe(302);
+    expect(live.headers.get('location')).toBe('http://writer.app.localtest.me:3000/');
+    expect(await store.get(previewNameKey(published))).toBeNull();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    lookup.mockRestore();
+
     expect((await visit('/@a%2Fb')).status).toBe(404);
     expect((await visit('/', 'try-000000000000.app.localtest.me:3000')).status).toBe(404);
   });

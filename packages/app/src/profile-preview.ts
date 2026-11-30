@@ -43,7 +43,8 @@ export function isPreviewLabel(label: string): boolean {
   return /^try-[0-9a-f]{12}$/u.test(label);
 }
 
-export function previewSiteOrigin(appOrigin: string, label: string): string {
+/** The origin of a label under the app domain: a preview host or a published blog. */
+export function subdomainOrigin(appOrigin: string, label: string): string {
   const app = new URL(appOrigin);
   return `${app.protocol}//${label}.${app.hostname}${app.port ? `:${app.port}` : ''}`;
 }

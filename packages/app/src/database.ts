@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import type { BlogDesignSpecV2, ContentProfile } from '@vibelog/core';
@@ -531,6 +531,30 @@ export class AppDatabase {
         ),
       );
     return row ? mapBlog(row) : null;
+  }
+  /**
+   * The public handle of the blog a HackMD account's owner has verified and published, if any.
+   * Only that writer's own live blog counts: an unverified or unpublished blog does not.
+   */
+  async getPublishedHandleByHackmd(hackmdUsername: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ username: schema.blogs.username })
+      .from(schema.blogs)
+      .innerJoin(
+        schema.publishedReleases,
+        and(
+          eq(schema.publishedReleases.blogId, schema.blogs.id),
+          eq(schema.publishedReleases.active, true),
+        ),
+      )
+      .where(
+        and(
+          sql`lower(${schema.blogs.hackmdUsername}) = lower(${hackmdUsername})`,
+          sql`${schema.blogs.hackmdVerifiedAt} is not null`,
+          ne(schema.blogs.state, 'deleting'),
+        ),
+      );
+    return row?.username ?? null;
   }
   async getBlogForUser(userId: string): Promise<BlogRecord | null> {
     const [row] = await this.db.select().from(schema.blogs).where(eq(schema.blogs.userId, userId));

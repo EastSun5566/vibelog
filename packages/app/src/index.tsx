@@ -53,7 +53,7 @@ import {
   isPreviewLabel,
   isReservedBlogHandle,
   previewNameKey,
-  previewSiteOrigin,
+  subdomainOrigin,
   previewVisitAction,
   type ProfilePreviewRecord,
 } from './profile-preview.js';
@@ -635,6 +635,10 @@ export function createApp(options: CreateAppOptions) {
     }
     c.header('X-Robots-Tag', 'noindex, nofollow');
     c.header('Cache-Control', 'private, no-store');
+    // Once the writer has claimed and published, their own blog is the page to show, not a
+    // preview "not published by the author" in a design they never chose.
+    const published = await database.getPublishedHandleByHackmd(name);
+    if (published) return c.redirect(`${subdomainOrigin(config.appOrigin, published)}/`, 302);
     let preview = await previews.get(previewNameKey(name));
     let limited = false;
     const action = previewVisitAction(preview);
@@ -646,7 +650,7 @@ export function createApp(options: CreateAppOptions) {
       } else limited = !preview;
     } else if (action === 'redispatch' && preview && (await previews.requeue(preview)))
       await enqueuePreview(preview);
-    const frameOrigin = preview ? previewSiteOrigin(config.appOrigin, preview.label) : undefined;
+    const frameOrigin = preview ? subdomainOrigin(config.appOrigin, preview.label) : undefined;
     const ready = Boolean(preview?.draftArtifactId);
     if (ready && frameOrigin) c.set('frameOrigin', frameOrigin);
     return c.html(
