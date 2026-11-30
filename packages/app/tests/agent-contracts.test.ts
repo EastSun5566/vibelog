@@ -126,6 +126,15 @@ describe('agent design contract', () => {
     expect(instructions).toContain('If an older server omits');
     expect(instructions).toContain('CLI 0.2.0 and later');
     expect(instructions).toContain('confirm the draft is ready with no active operation');
+    // Updating after new HackMD notes reports what changed; old CLIs leave publishing to the browser.
+    expect(instructions).toContain('## Update the blog after new HackMD notes');
+    expect(instructions).toContain('report publication.changes');
+    expect(instructions).toContain('must be public and published on HackMD');
+    expect(instructions).toContain('publishes in the browser editor');
+    expect(instructions).not.toContain('publish my new notes');
+    const publishing = agentInstructions('https://vibelog.org', '0.6.0');
+    expect(publishing).toContain('publish my new notes');
+    expect(publishing).toContain('A request only to sync or refresh stops at the draft handoff');
     expect(onboardingPrompt('https://vibelog.org', '0.1.0')).toContain(
       'if I have no blog, ask only for my public HackMD username and send me to https://vibelog.org/@<username>/edit',
     );
