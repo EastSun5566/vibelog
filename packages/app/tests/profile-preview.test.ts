@@ -15,7 +15,7 @@ import {
   pickPreset,
   previewLabel,
   previewNameKey,
-  previewSiteOrigin,
+  subdomainOrigin,
   previewVisitAction,
 } from '../src/profile-preview.js';
 
@@ -67,7 +67,7 @@ describe('preview naming', () => {
     expect(label).toBe(previewLabel('eastsun5566'));
     expect(isPreviewLabel(label)).toBe(true);
     expect(isPreviewLabel('try-alice')).toBe(false);
-    expect(previewSiteOrigin('http://app.localtest.me:3000', label)).toBe(
+    expect(subdomainOrigin('http://app.localtest.me:3000', label)).toBe(
       `http://${label}.app.localtest.me:3000`,
     );
   });

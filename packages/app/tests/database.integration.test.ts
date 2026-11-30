@@ -1847,6 +1847,24 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     };
     return { id, blog, initial, draftOnly, approved, read, context, publish, finish, router };
   }
+  it('finds the live blog behind a HackMD name only once its verified owner publishes', async () => {
+    const f = await publishFixture();
+    const hackmd = f.blog.hackmdUsername;
+    expect(await database.getPublishedHandleByHackmd(hackmd)).toBeNull();
+    const result = (await (
+      await f.publish({ stateVersion: stateVersion(await f.read()) })
+    ).json()) as { operationId: string };
+    await f.finish(result.operationId);
+    // HackMD names are case-insensitive.
+    expect(await database.getPublishedHandleByHackmd(hackmd.toUpperCase())).toBe(f.blog.username);
+    await database.db.update(blogs).set({ hackmdVerifiedAt: null }).where(eq(blogs.id, f.blog.id));
+    expect(await database.getPublishedHandleByHackmd(hackmd)).toBeNull();
+    await database.db
+      .update(blogs)
+      .set({ hackmdVerifiedAt: new Date(), state: 'deleting' })
+      .where(eq(blogs.id, f.blog.id));
+    expect(await database.getPublishedHandleByHackmd(hackmd)).toBeNull();
+  });
   it('reports exact counts and publication state, replays publish and never charges build quota', async () => {
     const f = await publishFixture();
     expect(await f.context()).toMatchObject({
