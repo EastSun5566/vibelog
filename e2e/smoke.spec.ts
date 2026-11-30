@@ -1673,7 +1673,14 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   test.setTimeout(240_000);
   const browserErrors: string[] = [];
   page.on('pageerror', (error) => browserErrors.push(error.message));
-  const first = await page.goto('/@alice-hackmd');
+  // Alice confirmed @alice-hackmd and published, so her /@name is her own blog, not a preview.
+  const published = await page.goto('/@alice-hackmd');
+  expect(published?.ok()).toBe(true);
+  expect(new URL(page.url()).hostname).toMatch(/^alice\./u);
+  await expect(page.getByRole('link', { name: 'Hello VibeLog' }).first()).toBeVisible();
+
+  // Nobody has claimed @preview-hackmd yet: its /@name builds the anonymous preview.
+  const first = await page.goto('/@preview-hackmd');
   expect(first?.headers()['x-robots-tag']).toBe('noindex, nofollow');
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex, nofollow');
   // The page refreshes itself until the shared preview build is ready.
@@ -1692,14 +1699,13 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   expect(site?.headers()['x-robots-tag']).toBe('noindex, nofollow');
   expect(site?.headers()['content-security-policy']).toContain('frame-ancestors');
 
-  // Make it yours: the first writer already confirmed @alice-hackmd, so another visitor who signs
-  // in through the button sees that it is claimed instead of a token form.
+  // Make it yours: a visitor who signs in through the button is asked to prove the HackMD account.
   const mailpitUrl = process.env.E2E_MAILPIT_URL;
   if (!mailpitUrl) throw new Error('E2E_MAILPIT_URL is required');
   await page.route('https://www.googletagmanager.com/gtag/js**', (route) =>
     route.fulfill({ contentType: 'text/javascript', body: '' }),
   );
-  await page.goto('/@alice-hackmd');
+  await page.goto('/@preview-hackmd');
   await page
     .getByRole('region', { name: 'Allow Google Analytics?' })
     .getByRole('button', { name: 'Allow', exact: true })
@@ -1714,7 +1720,7 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   await expect.poll(gaCommands).toContainEqual('["event","preview_ready"]');
   expect((await gaCommands()).join()).toContain('/@name');
   expect((await gaCommands()).join()).toContain('"page_title":"@name on VibeLog');
-  expect((await gaCommands()).join()).not.toContain('alice');
+  expect((await gaCommands()).join()).not.toContain('preview-hackmd');
   const claim = page.getByRole('link', { name: 'Make it yours' });
   await claim.evaluate((link) => {
     link.addEventListener(
@@ -1728,17 +1734,15 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   await claim.click();
   await expect.poll(gaCommands).toContainEqual('["event","claim_start"]');
   await claim.click();
-  await expect(page).toHaveURL(/\/auth\/login\?returnTo=%2F%40alice-hackmd%2Fedit$/u);
+  await expect(page).toHaveURL(/\/auth\/login\?returnTo=%2F%40preview-hackmd%2Fedit$/u);
   const magicLink = await requestMagicLink(
     page,
     request,
     mailpitUrl,
     'claimer@example.com',
-    '/@alice-hackmd/edit',
+    '/@preview-hackmd/edit',
   );
   await page.goto(magicLink);
-  await expect(
-    page.getByRole('heading', { name: '@alice-hackmd is already claimed' }),
-  ).toBeVisible();
-  await expect(page.getByLabel(/HackMD API token/u)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/@preview-hackmd\/edit$/u);
+  await expect(page.getByLabel('HackMD API token for @preview-hackmd')).toBeVisible();
 });
