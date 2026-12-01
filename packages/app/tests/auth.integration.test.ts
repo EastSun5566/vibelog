@@ -113,7 +113,9 @@ describe.skipIf(!url)('browser authentication', () => {
       .select()
       .from(verification)
       .where(like(verification.value, `%${address}%`));
-    expect(stored?.identifier).toBe(createHash('sha256').update(token).digest('base64url'));
+    expect(stored?.identifier).toBe(
+      `magic-link:${createHash('sha256').update(token).digest('base64url')}`,
+    );
     expect(stored?.identifier).not.toBe(token);
     const verified = await app.request(link, { headers });
     expect(verified.status).toBe(302);
