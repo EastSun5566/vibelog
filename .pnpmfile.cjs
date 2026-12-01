@@ -4,7 +4,7 @@ module.exports = {
      * @param {{ name?: string, version?: string, peerDependencies?: Record<string, string>, peerDependenciesMeta?: Record<string, { optional?: boolean }> }} pkg
      */
     readPackage(pkg) {
-      if (pkg.name !== 'better-auth' || pkg.version !== '1.6.23') {
+      if (pkg.name !== 'better-auth' || pkg.version !== '1.7.29') {
         return pkg;
       }
 
