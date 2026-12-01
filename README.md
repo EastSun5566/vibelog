@@ -4,19 +4,24 @@
 
 # VibeLog
 
+[![CI](https://github.com/EastSun5566/vibelog/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/EastSun5566/vibelog/actions/workflows/ci.yml?query=branch%3Amain)
+[![GHCR image release](https://img.shields.io/github/v/release/EastSun5566/vibelog?label=GHCR%20image&logo=docker)](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app)
+[![npm CLI version](https://img.shields.io/npm/v/%40vibelog/cli?label=npm%20CLI&logo=npm)](https://www.npmjs.com/package/@vibelog/cli)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+
 VibeLog turns public HackMD articles into a searchable blog with RSS, a sitemap, llms.txt, and per-post Markdown. Keep writing in HackMD while AI shapes the site's look through a validated design specification. VibeLog builds the blog, and you decide when to publish.
 
 ## How it works
 
-1. Connect a public HackMD profile.
-2. Choose articles and review the private preview.
+1. Enter a public HackMD profile to preview a blog.
+2. Verify ownership, choose articles, and review the private draft.
 3. Publish an immutable release to a personal subdomain.
 
 Content changes never update the live site until the writer publishes. Failed syncs keep the last working draft and release intact.
 
 ## Run locally
 
-Development requirements: Node.js 26.12.1 (see `.node-version`), pnpm 12.15.0, Docker, and Chromium for Playwright. The published `@vibelog/core` and `@vibelog/cli` packages still support Node.js 24+.
+Development requirements: Node.js 26.12.1 (see `.node-version`), pnpm 12.15.0, Docker, and Chromium for Playwright. The current [CLI](https://www.npmjs.com/package/@vibelog/cli) and [core beta](https://www.npmjs.com/package/@vibelog/core?activeTab=versions) support Node.js 24+.
 
 ```sh
 cp .env.example .env
@@ -58,7 +63,7 @@ The monorepo is split by responsibility:
 
 ## Deployment
 
-Copy the agent setup prompt from [vibelog.org](https://vibelog.org) to let your coding agent build a private draft through [`@vibelog/cli`](packages/cli/README.md). Browser approval grants access for 12 hours. CLI 0.5 requests draft and publishing access together by default, with a draft-only option; CLI 0.4 requests publishing access separately. The browser always shows the requested permissions. Agents must wait for your explicit publish request and only share a live URL after publication succeeds.
+Copy the agent setup prompt from [vibelog.org](https://vibelog.org) to let your coding agent work on a draft through [`@vibelog/cli`](packages/cli/README.md). You verify your HackMD account in the browser to claim a blog. Browser approval grants agent access for 12 hours, with a draft-only option. Agents publish only when you explicitly ask.
 
 Local development uses Compose. The cloud `prod` stack uses Neon PostgreSQL, Cloudflare R2 and Workers, GCP Cloud Run and Cloud Tasks, and Resend.
 
