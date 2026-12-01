@@ -50,6 +50,13 @@
       "when": 1795808603879,
       "tag": "0006_verified_hackmd_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796137944979,
+      "tag": "0007_better_auth_account_schema",
+      "breakpoints": true
     }
   ]
 }
