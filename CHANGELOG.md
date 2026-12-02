@@ -14,7 +14,7 @@ All notable changes to this project will be documented in this file. See [commit
 
 * Reuse unchanged HackMD notes during sync and keep empty or unusual notes from breaking the whole build ([#73](https://github.com/EastSun5566/vibelog/pull/73), [#74](https://github.com/EastSun5566/vibelog/pull/74), [#76](https://github.com/EastSun5566/vibelog/pull/76)).
 * Isolate the public cache by blog and redirect claimed profile URLs to the published site ([#83](https://github.com/EastSun5566/vibelog/pull/83), [#84](https://github.com/EastSun5566/vibelog/pull/84)).
-* Update Better Auth and cross-spawn to patched versions. After upgrading, request a new sign-in link if you still have an unused link from before the upgrade ([#87](https://github.com/EastSun5566/vibelog/pull/87)).
+* Update Better Auth, cross-spawn, and ws to patched versions. After upgrading, request a new sign-in link if you still have an unused link from before the upgrade ([#87](https://github.com/EastSun5566/vibelog/pull/87)).
 
 ## [0.12.0](https://github.com/EastSun5566/vibelog/compare/v0.11.2...v0.12.0) (2026-10-26)
 
