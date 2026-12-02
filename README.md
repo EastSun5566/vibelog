@@ -4,67 +4,77 @@
 
 # VibeLog
 
-VibeLog turns public HackMD articles into a searchable blog with RSS, a sitemap, llms.txt, and per-post Markdown. Keep writing in HackMD while AI shapes the site's look through a validated design specification. VibeLog builds the blog, and you decide when to publish.
+[![CI](https://github.com/EastSun5566/vibelog/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/EastSun5566/vibelog/actions/workflows/ci.yml?query=branch%3Amain)
+[![GHCR image release](https://img.shields.io/github/v/release/EastSun5566/vibelog?label=GHCR%20image&logo=docker)](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app)
+[![npm CLI version](https://img.shields.io/npm/v/%40vibelog/cli?label=npm%20CLI&logo=npm)](https://www.npmjs.com/package/@vibelog/cli)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
-## How it works
+Keep writing in HackMD. Publish a real blog.
 
-1. Connect a public HackMD profile.
-2. Choose articles and review the private preview.
-3. Publish an immutable release to a personal subdomain.
+VibeLog turns your public HackMD notes into a blog with full-text search, RSS,
+a sitemap, `llms.txt`, and a Markdown copy of each post.
 
-Content changes never update the live site until the writer publishes. Failed syncs keep the last working draft and release intact.
+## Publish a blog
 
-## Run locally
+1. Open [VibeLog](https://vibelog.org) and enter your public HackMD username to preview a blog.
+2. Sign in and verify ownership to claim the blog. Choose which notes to include.
+3. Review your draft in the editor, then select **Publish** to make it public.
 
-Development requirements: Node.js 26.12.1 (see `.node-version`), pnpm 12.15.0, Docker, and Chromium for Playwright. The published `@vibelog/core` and `@vibelog/cli` packages still support Node.js 24+.
+Sync to bring in changes from HackMD. Your live blog updates when you publish.
+See the [writer guide](https://vibelog.org/guide) for more on drafts, design, and publishing.
+
+Give the editor a design prompt to change the layout, fonts, and colors. AI proposes a design
+specification. VibeLog checks it and builds the pages, search index, and feeds.
+
+### Use a coding agent
+
+Select **Copy agent prompt** on [VibeLog](https://vibelog.org) and paste it into your coding agent.
+Approve the requested access in your browser. Your agent updates your draft and publishes only
+when you ask and have granted publishing access. See the [CLI guide](packages/cli/README.md).
+
+## Self-host VibeLog
+
+[Download a versioned image](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app)
+for `linux/amd64` or `linux/arm64`. The self-host Compose file runs VibeLog with PostgreSQL and MinIO.
+
+1. Copy [`.env.selfhost.example`](.env.selfhost.example) to `.env.selfhost` and fill in the settings.
+   Set `VIBELOG_IMAGE` to a published version tag or digest.
+2. Route the app, preview, and wildcard blog hosts to the local port over HTTPS. See the hostname
+   settings in the example file.
+3. Start the stack:
+
+   ```sh
+   docker compose --env-file .env.selfhost -f compose.selfhost.yml up -d
+   ```
+
+See the [infrastructure guide](packages/infra/README.md) for the hosted deployment and the
+[bootstrap runbook](packages/infra/RUNBOOK.md) for setting up a new production stack.
+
+## Develop locally
+
+Install the Node.js version in [`.node-version`](.node-version), pnpm 12.15.0, and Docker with Compose.
+From the repository root, run:
 
 ```sh
 cp .env.example .env
 pnpm install
-pnpm exec playwright install chromium
 docker compose up --build
 ```
 
-Open `http://app.localtest.me:3000`. Mailpit captures sign-in emails at `http://localhost:8025`.
+Open [the local app](http://app.localtest.me:3000). Read sign-in emails in
+[Mailpit](http://localhost:8025).
 
-Useful commands:
+Run `pnpm check` before submitting changes. To run the browser tests, install Chromium with
+`pnpm exec playwright install chromium`, then run `pnpm test:e2e`.
 
-```sh
-pnpm dev          # web process with direct background jobs
-pnpm db:migrate   # apply local database migrations
-pnpm format       # format authored TypeScript (100-column target)
-pnpm check        # formatting, lint, typecheck, tests, and schema checks
-pnpm test:e2e     # isolated Compose publish flow
-```
+## Packages
 
-## Architecture
-
-The production image contains three Node.js entrypoints:
-
-- `web-main.js` serves the management app, previews, and published artifacts.
-- `worker-main.js` executes durable background operations.
-- `migrate.js` applies checked-in PostgreSQL migrations before a release.
-
-PostgreSQL is the source of truth. Static artifacts live in S3-compatible storage. The web process writes operations to a transactional outbox; a separate worker executes them safely under duplicate delivery.
-
-The monorepo is split by responsibility:
-
-| Package | Purpose |
-| --- | --- |
-| [`packages/core`](packages/core) | HackMD import and static Astro site builder |
-| [`packages/app`](packages/app) | Web app, worker, database, and provider adapters |
-| [`packages/edge`](packages/edge) | Cloudflare hostname routing and origin signing |
-| [`packages/infra`](packages/infra) | Pulumi-managed production infrastructure |
-
-## Deployment
-
-Copy the agent setup prompt from [vibelog.org](https://vibelog.org) to let your coding agent build a private draft through [`@vibelog/cli`](packages/cli/README.md). Browser approval grants access for 12 hours. CLI 0.5 requests draft and publishing access together by default, with a draft-only option; CLI 0.4 requests publishing access separately. The browser always shows the requested permissions. Agents must wait for your explicit publish request and only share a live URL after publication succeeds.
-
-Local development uses Compose. The cloud `prod` stack uses Neon PostgreSQL, Cloudflare R2 and Workers, GCP Cloud Run and Cloud Tasks, and Resend.
-
-Production deploys are manual. The GitHub workflow checks the exact commit's CI result, runs a guarded Pulumi preview, then performs one `pulumi up`. See the [infrastructure guide](packages/infra/README.md) for normal operation and the [bootstrap runbook](packages/infra/RUNBOOK.md) for a new stack.
-
-For a single VPS, [`compose.selfhost.yml`](compose.selfhost.yml) runs the released image with private PostgreSQL and MinIO services. Copy [`.env.selfhost.example`](.env.selfhost.example), replace every placeholder, and pin `VIBELOG_IMAGE` to an immutable version.
+- [`@vibelog/cli`](packages/cli/README.md) connects coding agents to a VibeLog blog.
+- [`@vibelog/core`](packages/core/README.md) imports HackMD notes and builds static blogs.
+  The current public API is available under the npm `beta` tag.
+- [`app`](packages/app) serves the editor and runs background jobs.
+- [`edge`](packages/edge) routes requests to the right site.
+- [`infra`](packages/infra) defines the hosted stack.
 
 ## License
 

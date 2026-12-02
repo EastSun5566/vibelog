@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [0.13.0](https://github.com/EastSun5566/vibelog/compare/v0.12.0...v0.13.0) (2026-12-01)
+
+### Features
+
+* Preview a blog from a public HackMD profile before signing in. Verify HackMD ownership to claim and publish a personal or team blog ([#68](https://github.com/EastSun5566/vibelog/pull/68), [#70](https://github.com/EastSun5566/vibelog/pull/70), [#75](https://github.com/EastSun5566/vibelog/pull/75)).
+* Use a full-height editor preview with a collapsible inspector, grouped design controls, and early color and font previews during AI generation ([#77](https://github.com/EastSun5566/vibelog/pull/77), [#78](https://github.com/EastSun5566/vibelog/pull/78), [#79](https://github.com/EastSun5566/vibelog/pull/79)).
+* Discover the agent API through public docs and an OpenAPI spec, recover from required browser claims, and sync new notes into a draft in one step ([#66](https://github.com/EastSun5566/vibelog/pull/66), [#71](https://github.com/EastSun5566/vibelog/pull/71), [#85](https://github.com/EastSun5566/vibelog/pull/85)).
+
+### Fixes and performance
+
+* Reuse unchanged HackMD notes during sync and keep empty or unusual notes from breaking the whole build ([#73](https://github.com/EastSun5566/vibelog/pull/73), [#74](https://github.com/EastSun5566/vibelog/pull/74), [#76](https://github.com/EastSun5566/vibelog/pull/76)).
+* Isolate the public cache by blog and redirect claimed profile URLs to the published site ([#83](https://github.com/EastSun5566/vibelog/pull/83), [#84](https://github.com/EastSun5566/vibelog/pull/84)).
+* Update Better Auth and cross-spawn to patched versions. After upgrading, request a new sign-in link if you still have an unused link from before the upgrade ([#87](https://github.com/EastSun5566/vibelog/pull/87)).
+
 ## [0.12.0](https://github.com/EastSun5566/vibelog/compare/v0.11.2...v0.12.0) (2026-10-26)
 
 ### Runtime and tooling
