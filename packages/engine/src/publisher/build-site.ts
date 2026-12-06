@@ -3,9 +3,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ContentSnapshot } from '../content/types.js';
 import type { DesignWorkspace } from '../design/workspace.js';
 import { PLATFORM_CSS, PLATFORM_CSS_PATH, SYNTAX_CSS_PATH } from '../renderer/platform-css.js';
-import { renderPage, requireDesign } from '../renderer/render-page.js';
-import { createRouteManifest, routeOutputPath } from '../routes/manifest.js';
-import type { Diagnostic } from '../shared/diagnostics.js';
+import { createRenderer, type Renderer } from '../renderer/renderer.js';
+import { routeOutputPath } from '../routes/manifest.js';
+import { DiagnosticError, type Diagnostic } from '../shared/diagnostics.js';
 import {
   markdownExportPath,
   renderLlmsTxt,
@@ -26,6 +26,8 @@ export interface BuildSiteInput {
   concurrency?: number;
   /** Skip Pagefind, e.g. when a cached index for the same content is copied in. */
   search?: boolean;
+  /** Renders the pages; by default a process-isolated renderer is created and closed. */
+  renderer?: Renderer;
 }
 
 export interface BuildSiteResult {
@@ -67,18 +69,35 @@ async function mapLimit<T, R>(
  * database or network; the output needs only a static file server.
  */
 export async function buildSite(input: BuildSiteInput): Promise<BuildSiteResult> {
+  const renderer = input.renderer ?? createRenderer();
+  try {
+    return await publish(input, renderer);
+  } finally {
+    if (!input.renderer) await renderer.close();
+  }
+}
+
+async function publish(input: BuildSiteInput, renderer: Renderer): Promise<BuildSiteResult> {
   const { content, siteUrl } = input;
   const root = resolve(input.outputDir);
-  const design = requireDesign(input.design);
+  const compiled = await renderer.compile(input.design);
+  const design = compiled.design;
+  if (!design) throw new DiagnosticError(compiled.diagnostics);
   const files = new Map<string, string>();
   const warnings: Diagnostic[] = [...design.warnings];
   const timings = { render: 0, files: 0, search: 0 };
 
   let started = performance.now();
-  const { routes } = createRouteManifest(content);
+  const { routes } = renderer.routes(content);
   const pages = await mapLimit(routes, input.concurrency ?? 8, async (route) => ({
     path: routeOutputPath(route),
-    result: await renderPage({ content, design: input.design, route, siteUrl, mode: 'production' }),
+    result: await renderer.renderPage({
+      content,
+      design: input.design,
+      route,
+      siteUrl,
+      mode: 'production',
+    }),
   }));
   for (const page of pages) {
     files.set(page.path, page.result.html);

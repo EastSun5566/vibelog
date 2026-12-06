@@ -11,15 +11,37 @@ import {
   type DesignWorkspace,
 } from '../design/workspace.js';
 
-export interface CompiledDesign {
+/**
+ * What the trusted side needs of a checked design: plain data, so it can cross from a
+ * render process to the parent. The parsed templates stay in the render process.
+ */
+export interface DesignSummary {
   hash: string;
   manifest: DesignManifest;
-  templates: CompiledTemplates;
   /** Canonical CSS of every stylesheet in manifest order. */
   css: string;
   /** Content-addressed public path of the theme stylesheet. */
   cssPath: string;
   warnings: Diagnostic[];
+}
+
+export interface CompiledDesign extends DesignSummary {
+  templates: CompiledTemplates;
+}
+
+export interface CompileResult<T extends DesignSummary = CompiledDesign> {
+  design: T | null;
+  diagnostics: Diagnostic[];
+}
+
+export function summarize({
+  hash,
+  manifest,
+  css,
+  cssPath,
+  warnings,
+}: DesignSummary): DesignSummary {
+  return { hash, manifest, css, cssPath, warnings };
 }
 
 export type TemplateKey = keyof DesignManifest['templates'];
@@ -60,11 +82,12 @@ function checkBindings(
     );
 }
 
-/** Validates a workspace and prepares it for rendering. Pure: same files, same result. */
-export function compileDesignUncached(workspace: DesignWorkspace): {
-  design: CompiledDesign | null;
-  diagnostics: Diagnostic[];
-} {
+/**
+ * Validates a workspace and prepares it for rendering. Pure: same files, same result. Parses
+ * untrusted templates and CSS, so production code runs it inside a render process
+ * (`createRenderer`), which also caches the result by workspace hash.
+ */
+export function compileDesign(workspace: DesignWorkspace): CompileResult {
   const { manifest, diagnostics } = checkWorkspace(workspace);
   if (!manifest || hasErrors(diagnostics)) return { design: null, diagnostics };
 
@@ -109,24 +132,4 @@ export function compileDesignUncached(workspace: DesignWorkspace): {
       warnings: unique,
     },
   };
-}
-
-const CACHE_SIZE = 32;
-const cache = new Map<string, ReturnType<typeof compileDesignUncached>>();
-
-/** Cached by workspace hash; parsed templates and checked CSS are reused across renders. */
-export function compileDesign(
-  workspace: DesignWorkspace,
-): ReturnType<typeof compileDesignUncached> {
-  const hash = workspaceHash(workspace);
-  const cached = cache.get(hash);
-  if (cached) {
-    cache.delete(hash);
-    cache.set(hash, cached);
-    return cached;
-  }
-  const result = compileDesignUncached(workspace);
-  cache.set(hash, result);
-  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value ?? hash);
-  return result;
 }

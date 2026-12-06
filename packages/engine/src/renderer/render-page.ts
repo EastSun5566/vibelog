@@ -19,11 +19,16 @@ import {
   type ParentNode,
 } from '../security/html.js';
 import { isSitePath } from '../security/url.js';
-import { DiagnosticError, error, hasErrors, type Diagnostic } from '../shared/diagnostics.js';
+import {
+  DiagnosticError,
+  error,
+  hasErrors,
+  onRoute,
+  type Diagnostic,
+} from '../shared/diagnostics.js';
 import { escapeHtml } from '../shared/escape.js';
 import { platformText } from '../shared/localization.js';
-import { compileDesign, templateKey, type CompiledDesign } from './compile-design.js';
-import { createTemplateContext } from './context.js';
+import { templateKey, type DesignSummary } from './compile-design.js';
 import { renderHead, type RenderMode } from './head.js';
 import { PLATFORM_CSS_PATH, SEARCH_ASSETS, SYNTAX_CSS_PATH } from './platform-css.js';
 
@@ -98,40 +103,51 @@ function isStable(body: string): boolean {
   return serialize(parseFragment(body)) === body;
 }
 
-export function requireDesign(design: DesignWorkspace): CompiledDesign {
-  const compiled = compileDesign(design);
-  if (!compiled.design) throw new DiagnosticError(compiled.diagnostics);
-  return compiled.design;
+/** Output of a design's route template and layout, as rendered in a render process. Untrusted. */
+export interface RenderedTemplates {
+  route: string;
+  layout: string;
+}
+
+/** Workspace path of the template a route renders. */
+export function routeTemplatePath(design: DesignSummary, route: SiteRoute): string {
+  return design.manifest.templates[templateKey(route.kind)];
 }
 
 /**
- * Renders one route to a complete HTML document. The only renderer: previews and published
- * sites both come from here, from the same content, design and route.
+ * The trusted half of rendering, on the main thread: checks the untrusted template output,
+ * composes route and layout, inserts platform components, adds the platform head and checks the
+ * finished document. Throws a DiagnosticError when the design output breaks a rule.
  */
-export async function renderPage(input: RenderPageInput): Promise<RenderPageResult> {
+export function assemblePage(
+  input: RenderPageInput,
+  design: DesignSummary,
+  rendered: RenderedTemplates,
+): RenderPageResult {
+  try {
+    return assemble(input, design, rendered);
+  } catch (cause) {
+    if (cause instanceof DiagnosticError)
+      throw new DiagnosticError(onRoute(cause.diagnostics, input.route.path));
+    throw cause;
+  }
+}
+
+function assemble(
+  input: RenderPageInput,
+  design: DesignSummary,
+  rendered: RenderedTemplates,
+): RenderPageResult {
   const { content, route, mode } = input;
-  const design = requireDesign(input.design);
-  const { globals, scope } = createTemplateContext(content, route);
   const diagnostics: Diagnostic[] = [];
-  const routeTemplate = design.manifest.templates[templateKey(route.kind)];
+  const routeTemplate = routeTemplatePath(design, route);
   const allowed = componentsFor(route.kind);
 
-  const render = async (path: string, locals: Record<string, unknown>) => {
-    try {
-      return await design.templates.render(path, locals, globals);
-    } catch (cause) {
-      const message =
-        cause instanceof Error
-          ? (cause.message.split('\n')[0] ?? 'Render failed')
-          : 'Render failed';
-      throw new DiagnosticError([error('template.render', message, path)]);
-    }
-  };
-  const routeFragment = parseDesignFragment(await render(routeTemplate, scope));
+  const routeFragment = parseDesignFragment(rendered.route);
   diagnostics.push(
     ...checkDesignMarkup(routeFragment, { components: allowed, path: routeTemplate }),
   );
-  const layout = parseDesignFragment(await render(design.manifest.layout, {}));
+  const layout = parseDesignFragment(rendered.layout);
   diagnostics.push(
     ...checkDesignMarkup(layout, {
       components: new Set([...allowed, OUTLET]),
@@ -240,7 +256,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageResu
 
   return {
     html,
-    diagnostics: [...design.warnings, ...diagnostics],
+    diagnostics: onRoute([...design.warnings, ...diagnostics], route.path),
     assets: [
       { path: PLATFORM_CSS_PATH, kind: 'platform-css' },
       { path: SYNTAX_CSS_PATH, kind: 'syntax-css' },

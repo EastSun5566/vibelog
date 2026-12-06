@@ -10,12 +10,12 @@ import { join } from 'node:path';
 import {
   buildSite,
   closeSearch,
-  compileDesign,
   createContentSnapshot,
-  createRouteManifest,
+  createRenderer,
   loadBundledDesign,
   readSourceArtifact,
-  renderPage,
+  type Renderer,
+  type RenderPageInput,
 } from '../src/index.js';
 import { syntheticContent, syntheticPost } from './synthetic.js';
 
@@ -28,10 +28,15 @@ interface Row {
   routes: number;
   contentMs: number;
   compileMs: number;
+  processStartMs: number;
   postP50: number;
   postP95: number;
   homeP50: number;
   homeP95: number;
+  inlinePostP50: number;
+  inlinePostP95: number;
+  cachedP50: number;
+  cachedP95: number;
   buildMs: number;
   renderMs: number;
   filesMs: number;
@@ -51,6 +56,15 @@ async function time<T>(work: () => T | Promise<T>): Promise<{ value: T; ms: numb
   return { value, ms: performance.now() - started };
 }
 
+/** p50 and p95 of RENDER_SAMPLES renders, after 20 discarded warm-up renders (JIT, first loads). */
+async function sample(renderer: Renderer, input: RenderPageInput): Promise<[number, number]> {
+  for (let index = 0; index < 20; index++) await renderer.renderPage(input);
+  const samples: number[] = [];
+  for (let index = 0; index < RENDER_SAMPLES; index++)
+    samples.push((await time(() => renderer.renderPage(input))).ms);
+  return [percentile(samples, 0.5), percentile(samples, 0.95)];
+}
+
 async function measure(size: number): Promise<Row> {
   const fixture = await readSourceArtifact(join(import.meta.dirname, '..', 'fixtures', 'source'));
   const raw = syntheticContent(fixture, size);
@@ -58,63 +72,72 @@ async function measure(size: number): Promise<Row> {
     createContentSnapshot(raw, { createdAt: '2026-01-01T00:00:00.000Z' }),
   );
   const design = await loadBundledDesign();
-  const compile = await time(() => compileDesign(design));
-  const { routes } = createRouteManifest(content.value);
-  const post = routes.find((route) => route.kind === 'post');
-  const home = routes.find((route) => route.kind === 'home');
-  if (!post || !home) throw new Error('Synthetic site has no post or home route');
-
-  const samples: Record<'post' | 'home', number[]> = { post: [], home: [] };
-  for (const [kind, route] of [
-    ['post', post],
-    ['home', home],
-  ] as const) {
-    // Warm-up renders are discarded so JIT compilation is not counted as render time.
-    for (let index = 0; index < 20; index++)
-      await renderPage({
-        content: content.value,
-        design,
-        route,
-        siteUrl: SITE,
-        mode: 'preview',
-        basePath: '/s/t/',
-      });
-    for (let index = 0; index < RENDER_SAMPLES; index++) {
-      const { ms } = await time(() =>
-        renderPage({
-          content: content.value,
-          design,
-          route,
-          siteUrl: SITE,
-          mode: 'preview',
-          basePath: '/s/t/',
-        }),
-      );
-      samples[kind].push(ms);
-    }
-  }
-
-  const output = await mkdtemp(join(tmpdir(), 'vibelog-benchmark-'));
+  // Page cache off: every render is a cache miss with the design already checked, which is what
+  // a preview does after each content or design edit.
+  const isolated = createRenderer({ size: 1, pageCacheBytes: 0 });
+  const inline = createRenderer({ isolation: 'inline', pageCacheBytes: 0 });
+  const cached = createRenderer({ size: 1 });
   try {
-    const build = await time(() =>
-      buildSite({ content: content.value, design, siteUrl: SITE, outputDir: output }),
-    );
+    // The first job starts the render process and checks the design there.
+    const start = await time(() => isolated.compile(design));
+    const compile = await time(() => inline.compile(design));
+    const { routes } = inline.routes(content.value);
+    const post = routes.find((route) => route.kind === 'post');
+    const home = routes.find((route) => route.kind === 'home');
+    if (!post || !home) throw new Error('Synthetic site has no post or home route');
+    const input = (route: typeof post): RenderPageInput => ({
+      content: content.value,
+      design,
+      route,
+      siteUrl: SITE,
+      mode: 'preview',
+      basePath: '/s/t/',
+    });
+    const [postP50, postP95] = await sample(isolated, input(post));
+    const [homeP50, homeP95] = await sample(isolated, input(home));
+    const [inlinePostP50, inlinePostP95] = await sample(inline, input(post));
+    const [cachedP50, cachedP95] = await sample(cached, input(post));
     return {
-      size,
+      ...(await build(size, content.value, design)),
       routes: routes.length,
       contentMs: content.ms,
       compileMs: compile.ms,
-      postP50: percentile(samples.post, 0.5),
-      postP95: percentile(samples.post, 0.95),
-      homeP50: percentile(samples.home, 0.5),
-      homeP95: percentile(samples.home, 0.95),
+      processStartMs: start.ms,
+      postP50,
+      postP95,
+      homeP50,
+      homeP95,
+      inlinePostP50,
+      inlinePostP95,
+      cachedP50,
+      cachedP95,
+      // resourceUsage().maxRSS is in kilobytes and covers the whole process lifetime; render
+      // processes are not included.
+      peakRssMb: process.resourceUsage().maxRSS / 1024,
+    };
+  } finally {
+    await Promise.all([isolated.close(), inline.close(), cached.close()]);
+  }
+}
+
+async function build(
+  size: number,
+  content: Awaited<ReturnType<typeof createContentSnapshot>>,
+  design: Awaited<ReturnType<typeof loadBundledDesign>>,
+): Promise<Pick<Row, 'size' | 'buildMs' | 'renderMs' | 'filesMs' | 'searchMs' | 'files'>> {
+  const output = await mkdtemp(join(tmpdir(), 'vibelog-benchmark-'));
+  try {
+    // buildSite's own renderer: render processes, default pool size.
+    const build = await time(() =>
+      buildSite({ content, design, siteUrl: SITE, outputDir: output }),
+    );
+    return {
+      size,
       buildMs: build.ms,
       renderMs: build.value.timings.render,
       filesMs: build.value.timings.files,
       searchMs: build.value.timings.search,
       files: build.value.files.length,
-      // resourceUsage().maxRSS is in kilobytes and covers the whole process lifetime.
-      peakRssMb: process.resourceUsage().maxRSS / 1024,
     };
   } finally {
     await closeSearch();
@@ -220,14 +243,31 @@ Numbers are from one run on the machine below; rerun the script to compare, do n
 - CPU: ${cpus()[0]?.model ?? 'unknown'} × ${String(cpus().length)}, memory ${(totalmem() / 1024 ** 3).toFixed(0)} GiB
 - Content: synthetic posts (\`scripts/synthetic.ts\`): CJK and English prose, 8 headings, a code block, a task list, math in every fifth post
 - Design: bundled \`default\` workspace
-- Page renders run in the main thread (no worker isolation yet), preview mode, design compile cached; ${String(RENDER_SAMPLES)} samples after 20 warm-up renders
+- Renders: preview mode, ${String(RENDER_SAMPLES)} samples after 20 warm-up renders, design already checked
 
-| Posts | Routes | Content snapshot (ms) | Design compile, cold (ms) | Post render p50 / p95 (ms) | Home render p50 / p95 (ms) | Full build (ms) | of which pages / files / search (ms) | Peak RSS (MiB) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+### Content and full build
+
+| Posts | Routes | Content snapshot (ms) | Design compile, cold (ms) | Full build (ms) | of which pages / files / search (ms) | Peak RSS of the parent (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 ${rows
   .map(
     (row) =>
-      `| ${String(row.size)} | ${String(row.routes)} | ${fixed(row.contentMs, 0)} | ${fixed(row.compileMs)} | ${fixed(row.postP50, 2)} / ${fixed(row.postP95, 2)} | ${fixed(row.homeP50, 2)} / ${fixed(row.homeP95, 2)} | ${fixed(row.buildMs, 0)} | ${fixed(row.renderMs, 0)} / ${fixed(row.filesMs, 0)} / ${fixed(row.searchMs, 0)} | ${fixed(row.peakRssMb, 0)} |`,
+      `| ${String(row.size)} | ${String(row.routes)} | ${fixed(row.contentMs, 0)} | ${fixed(row.compileMs)} | ${fixed(row.buildMs, 0)} | ${fixed(row.renderMs, 0)} / ${fixed(row.filesMs, 0)} / ${fixed(row.searchMs, 0)} | ${fixed(row.peakRssMb, 0)} |`,
+  )
+  .join('\n')}
+
+### One page (preview latency)
+
+*Isolated* is the production path: the design's templates run in a sandboxed render process.
+*Inline* renders the same page in the calling process, so the difference is the isolation
+overhead (IPC and copying the workspace and context). *Cached* is a page cache hit.
+
+| Posts | Render process start + first design check (ms) | Post, isolated p50 / p95 (ms) | Home, isolated p50 / p95 (ms) | Post, inline p50 / p95 (ms) | Post, cached p50 / p95 (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+${rows
+  .map(
+    (row) =>
+      `| ${String(row.size)} | ${fixed(row.processStartMs, 0)} | ${fixed(row.postP50, 2)} / ${fixed(row.postP95, 2)} | ${fixed(row.homeP50, 2)} / ${fixed(row.homeP95, 2)} | ${fixed(row.inlinePostP50, 2)} / ${fixed(row.inlinePostP95, 2)} | ${fixed(row.cachedP50, 3)} / ${fixed(row.cachedP95, 3)} |`,
   )
   .join('\n')}
 
@@ -243,7 +283,8 @@ ${rows.map((row) => `| ${String(row.size)} | ${fixed(row.v2BuildMs, 0)} | ${fixe
 
 - *Content snapshot*: Markdown to HTML (Shiki, KaTeX, HackMD syntax), text, headings and tags for every post. Done once per content import, not per render.
 - *Full build*: every route, feeds, sitemaps, Markdown exports, files written to a local temp directory, and the Pagefind index.
-- Not measured here: worker-thread isolation overhead, S3 upload, and browser inspection.
+- Render processes run from the TypeScript sources here (Node's type stripping); built code starts slightly faster.
+- Not measured here: S3 upload and browser inspection.
 `;
   const path = join(import.meta.dirname, '..', '..', '..', 'docs', 'benchmarks.md');
   await mkdir(join(path, '..'), { recursive: true });

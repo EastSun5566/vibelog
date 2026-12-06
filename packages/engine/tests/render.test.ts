@@ -1,13 +1,19 @@
 import { parse, parseFragment, serialize } from 'parse5';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ContentSnapshot } from '../src/content/index.js';
 import { loadBundledDesign } from '../src/design/defaults.js';
 import type { DesignWorkspace } from '../src/design/workspace.js';
 import { compileDesign } from '../src/renderer/compile-design.js';
-import { renderPage } from '../src/renderer/render-page.js';
+import type { RenderPageInput } from '../src/renderer/render-page.js';
+import { createRenderer } from '../src/renderer/renderer.js';
 import { createRouteManifest, findRoute, type SiteRoute } from '../src/routes/manifest.js';
 import { DiagnosticError } from '../src/shared/diagnostics.js';
 import { SITE, fixtureSnapshot } from './helpers.js';
+
+// The production path: design work runs in render processes.
+const renderer = createRenderer();
+const renderPage = (input: RenderPageInput) => renderer.renderPage(input);
+afterAll(() => renderer.close());
 
 let content: ContentSnapshot;
 let design: DesignWorkspace;
@@ -247,7 +253,12 @@ describe('design markup security', () => {
   });
 
   it('keeps escaped template values inert', async () => {
-    const hostile = { ...content, site: { ...content.site, title: '"><script>alert(1)</script>' } };
+    // Snapshots are immutable and identified by id; a changed snapshot gets a new id.
+    const hostile = {
+      ...content,
+      id: `${content.id}-hostile`,
+      site: { ...content.site, title: '"><script>alert(1)</script>' },
+    };
     const { html } = await renderPage({
       content: hostile,
       design,
