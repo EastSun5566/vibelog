@@ -45,6 +45,15 @@ can check it (`packages/engine/tests/publish.test.ts`).
 | AI providers (pi-ai, streaming tool calls) | `packages/core/src/adapters/ai/index.ts` | base for the Phase 5 agent loop |
 | Artifact store, operations/outbox queue, auth | `packages/app` | unchanged |
 
+## Math and diagrams today
+
+- **LaTeX**: `remark-math` 6.0.0 finds `$…$` and `$$…$$`. `rehype-katex` 7.0.1, with KaTeX 0.18.2
+  bundled by `packages/core/scripts/build-math.mjs`, renders them at build time as **MathML**
+  (`output: 'mathml'`, `trust: false`, errors shown inline). Readers need no KaTeX JavaScript,
+  CSS or fonts; browsers draw MathML natively.
+- **Mermaid**: not supported. A ```` ```mermaid ```` block is shown as highlighted source code,
+  as with any other language.
+
 ## What V3 replaces
 
 | V2 | V3 |
@@ -56,9 +65,13 @@ can check it (`packages/engine/tests/publish.test.ts`).
 
 ## Dependencies added in `packages/engine`
 
-All MIT: `liquidjs` 10.31.0, `parse5` 8.1.1, `css-tree` 3.2.1, `zod` 4.6.6, `pagefind` 1.5.2
-(same as core), `@astrojs/markdown-remark` 7.3.10 (same as core; used as a library, not through
-an Astro build). Dev: `tsx`, `@playwright/test` (root version).
+All MIT:
+- `liquidjs` 10.31.0, `parse5` 8.1.1, `css-tree` 3.2.1, `zod` 4.6.6, `pagefind` 1.5.2 (same
+  version as core).
+- The Markdown pipeline, at the versions Astro used for V2: `unified`, `remark-parse`,
+  `remark-gfm`, `remark-smartypants`, `remark-rehype`, `rehype-raw`, `rehype-stringify`,
+  `shiki` 4.6.0, `github-slugger`, `hast-util-to-text`.
+- Dev: `tsx`, `@playwright/test` (root version).
 
 Planned later: `axe-core` (MPL-2.0) for Phase 6 accessibility checks. MPL-2.0 is file-level
 copyleft: using it unmodified as a dependency is fine; modified copies of its files would have to

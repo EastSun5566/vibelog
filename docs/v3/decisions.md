@@ -13,22 +13,33 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 - **Rejected**: a `core/src/v3` folder (shares Astro dependencies and build, blurs the deletion
   line); a separate repository (duplicates CI, release and shared code).
 
-## ADR-002: Markdown through `@astrojs/markdown-remark` as a library, shared with V2
+## ADR-002: Markdown through our own unified pipeline, plugin list shared with V2
 
-- **Decision**: V3 converts Markdown with `createMarkdownProcessor` from
-  `@astrojs/markdown-remark`, the library Astro uses inside its build, called directly (no Astro
-  build, no Vite). The plugin list and Shiki options moved from `render-worker.ts` to
-  `packages/core/src/markdown/pipeline.ts`, which V2 and V3 both import.
-- **Why**: one source of truth gives the same HTML in both engines. The golden test
-  (`packages/engine/tests/content.test.ts`) compares all six fixture articles and the syntax CSS
-  with the V2 Astro build after DOM normalization, and they are identical. Heading ids, smartypants,
-  GFM and Shiki defaults come from the same code path as V2, not a re-implementation.
-- **Rejected**: assembling `unified` + `remark-parse` + `rehype-*` by hand (the plan's first idea).
-  It re-implements Astro's defaults (heading slugger, image handling, Shiki wiring) and drifts
-  silently on upgrades.
-- **Cost**: V3 depends on an Astro package, though not on Astro's build. Moving the plugin list
-  changes the bytes of V2's bundled renderer, so V2's renderer fingerprint changes once and cached
-  V2 renders are rebuilt once after deploy.
+- **Decision**: V3 converts Markdown with unified, remark and rehype assembled in
+  `packages/engine/src/content/markdown.ts`. It uses the same plugins, in the same order, as
+  Astro's `createMarkdownProcessor`:
+  - `remark-parse`, GFM, smartypants, then the shared remark plugins (HackMD compatibility,
+    directives, math, gemoji, definition lists)
+  - Shiki dual themes with the shared code-metadata transformer
+  - the shared rehype plugins (KaTeX as MathML)
+  - GitHub-slugger heading ids, raw HTML, stringify
+
+  The plugin list and Shiki options live in `packages/core/src/markdown/pipeline.ts`, which the
+  V2 Astro build and V3 both import.
+- **Why**: V3 needs no Astro package at run time. Phase 0 first used `@astrojs/markdown-remark`
+  as a library, but that is a thin wrapper with hidden behaviour, for example the environment
+  variable `ASTRO_PERFORMANCE_BENCHMARK`, which silently skips GFM and highlighting. Owning the
+  ~100 lines makes every step visible.
+- **Parity**: the golden test (`packages/engine/tests/content.test.ts`) compares all six fixture
+  articles and the syntax CSS with the V2 Astro build. The only intended difference: code blocks
+  carry `vibe-code` instead of `astro-code`. It was renamed before any V3 design depends on it.
+- **Rejected**:
+  - A different parser such as markdown-it or marked. HackMD compatibility, directives,
+    definition lists and math are remark/rehype plugins today; another parser means rewriting
+    them and changing how existing posts render.
+  - Keeping `@astrojs/markdown-remark`: see Why.
+- **Cost**: moving the plugin list changes the bytes of V2's bundled renderer, so V2's renderer
+  fingerprint changes once and cached V2 renders are rebuilt once after deploy.
 
 ## ADR-003: Syntax colors as hashed classes, added on the HTML tree
 

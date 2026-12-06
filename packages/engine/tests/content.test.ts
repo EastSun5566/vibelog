@@ -4,6 +4,7 @@ import { parseFragment, serialize } from 'parse5';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createContentSnapshot, readSourceArtifact } from '../src/content/index.js';
 import type { ContentSnapshot } from '../src/content/index.js';
+import { CODE_BLOCK_CLASS } from '../src/content/markdown.js';
 
 const fixtures = join(import.meta.dirname, '..', 'fixtures');
 
@@ -29,7 +30,11 @@ describe('content snapshot', () => {
       expect(post, name).toBeDefined();
       const expected = await readFile(join(golden, name), 'utf8');
       // The golden file is the article wrapper; its children are the Markdown output.
-      const inner = expected.replace(/^<div[^>]*>/u, '').replace(/<\/div>\s*$/u, '');
+      // V3's only intended change: code blocks are `vibe-code` instead of Astro's `astro-code`.
+      const inner = expected
+        .replace(/^<div[^>]*>/u, '')
+        .replace(/<\/div>\s*$/u, '')
+        .replaceAll('astro-code', CODE_BLOCK_CLASS);
       expect(normalize(post?.html ?? ''), name).toBe(normalize(inner));
     }
   });
@@ -59,5 +64,19 @@ describe('content snapshot', () => {
     const post = snapshot.posts.find((item) => item.slug === 'long-title');
     expect(post?.html).not.toContain('<script');
     expect(post?.html).not.toContain('javascript:');
+  });
+});
+
+describe('Markdown pipeline', () => {
+  it('highlights known languages and renders unknown ones as plain text', async () => {
+    const { createMarkdownPipeline } = await import('../src/content/markdown.js');
+    const pipeline = await createMarkdownPipeline();
+    const { html } = await pipeline.render(
+      '```mermaid\ngraph TD; A-->B\n```\n\n```nope-lang\nx\n```\n',
+    );
+    // Mermaid has no renderer: its source is shown as highlighted code, as in V2.
+    expect(html).toContain('data-language="mermaid"');
+    expect(html).toContain('data-language="plaintext"');
+    expect(html).not.toContain('<svg');
   });
 });
