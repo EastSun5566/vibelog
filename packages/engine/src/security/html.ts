@@ -1,5 +1,5 @@
 import { html, parseFragment, serialize, type DefaultTreeAdapterMap } from 'parse5';
-import { error, type Diagnostic } from '../shared/diagnostics.js';
+import { error, excerptOf, type Diagnostic } from '../shared/diagnostics.js';
 import { checkInlineStyle } from './css.js';
 import { isAllowedDesignHref, isSafeDocumentUrl, isSitePath } from './url.js';
 
@@ -143,17 +143,32 @@ export interface DesignMarkupPolicy {
   path?: string;
 }
 
+/** The element's start tag as written in HTML, shortened, e.g. `<img src="https://…">`. */
+function openingTag(element: Element): string {
+  const attributes = element.attrs
+    .map(({ name, value }) =>
+      value ? ` ${name}="${value.replaceAll('"', '&quot;')}"` : ` ${name}`,
+    )
+    .join('');
+  return excerptOf(`<${element.tagName}${attributes}>`);
+}
+
 /**
  * Checks markup a design produced (template output) against the design allowlist.
  * The tree is checked as parsed, so what is checked is exactly what is later serialized.
  */
 export function checkDesignMarkup(root: ParentNode, policy: DesignMarkupPolicy): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
+  let current: Element | undefined;
+  // Rendered output has no source positions; the offending tag shows what to look for.
   const report = (code: string, message: string) =>
-    diagnostics.push(error(code, message, policy.path));
+    diagnostics.push(
+      error(code, message, policy.path, { excerpt: current ? openingTag(current) : undefined }),
+    );
   const visit = (node: ParentNode) => {
     for (const child of node.childNodes) {
       if (!isElement(child)) continue;
+      current = child;
       const name = child.tagName;
       if (child.namespaceURI !== html.NS.HTML) {
         report('html.element-not-allowed', `<${name}> is not allowed`);
@@ -184,7 +199,8 @@ export function checkDesignMarkup(root: ParentNode, policy: DesignMarkupPolicy):
         }
         if (attributeName === 'style') {
           const style = checkInlineStyle(value, policy.path);
-          diagnostics.push(...style.diagnostics);
+          const excerpt = openingTag(child);
+          diagnostics.push(...style.diagnostics.map((item) => ({ ...item, excerpt })));
         }
         if (attributeName === 'href' && !isAllowedDesignHref(value))
           report(

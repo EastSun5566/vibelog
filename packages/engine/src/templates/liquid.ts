@@ -133,6 +133,51 @@ function createEngine(templates: Record<string, string>): Liquid {
   return engine;
 }
 
+interface LiquidLikeError {
+  message: string;
+  token?: { file?: string; input?: string; getPosition?: () => number[] };
+}
+
+/**
+ * The workspace file a token came from. Templates are rendered from memory, so LiquidJS knows no
+ * file name; the token's source text identifies it, preferring the template being rendered when
+ * two files have the same text.
+ */
+function fileOf(
+  token: LiquidLikeError['token'],
+  fallbackPath: string,
+  sources: Record<string, string>,
+): string {
+  if (token?.file) return token.file;
+  const input = token?.input;
+  if (input === undefined || sources[fallbackPath] === input) return fallbackPath;
+  return Object.keys(sources).find((path) => sources[path] === input) ?? fallbackPath;
+}
+
+/**
+ * Turns a LiquidJS error into a diagnostic with the file and position of the failing tag or
+ * output, which may be inside a partial. LiquidJS appends `, file:…, line:…, col:…` to messages;
+ * that moves into fields of its own.
+ */
+export function templateDiagnostic(
+  code: string,
+  cause: unknown,
+  fallbackPath: string,
+  sources: Record<string, string> = {},
+): Diagnostic {
+  if (!(cause instanceof Error)) return error(code, 'Template failed', fallbackPath);
+  const { message, token } = cause as LiquidLikeError;
+  const position = token?.getPosition?.();
+  const text = (message.split('\n')[0] ?? 'Template failed').replace(
+    /(?:,\s*(?:file|line|col):[^,]*)+$/u,
+    '',
+  );
+  return error(code, text || 'Template failed', fileOf(token, fallbackPath, sources), {
+    line: position?.[0],
+    column: position?.[1],
+  });
+}
+
 export interface CompiledTemplates {
   /** Renders a workspace template with plain-data scope and globals. */
   render(
@@ -142,6 +187,8 @@ export interface CompiledTemplates {
   ): Promise<string>;
   /** Root variable names each template reads, for binding checks. */
   globalsOf(path: string): string[];
+  /** A diagnostic for an error thrown by `render(path, …)`, located in the failing partial. */
+  diagnose(code: string, cause: unknown, path: string): Diagnostic;
 }
 
 function cycleFrom(graph: Map<string, string[]>, start: string): string[] | null {
@@ -199,11 +246,7 @@ export function compileTemplates(files: Readonly<Record<string, string>>): {
     try {
       parsed.set(path, engine.parse(source, path));
     } catch (cause) {
-      const message =
-        cause instanceof Error
-          ? (cause.message.split('\n')[0] ?? 'Invalid template')
-          : 'Invalid template';
-      diagnostics.push(error('template.syntax', message, path));
+      diagnostics.push(templateDiagnostic('template.syntax', cause, path, sources));
     } finally {
       graph.set(path, recorder.references);
       recorder = null;
@@ -253,6 +296,9 @@ export function compileTemplates(files: Readonly<Record<string, string>>): {
       globalsOf(path) {
         const template = parsed.get(path);
         return template ? engine.globalVariablesSync(template, { partials: true }) : [];
+      },
+      diagnose(code, cause, path) {
+        return templateDiagnostic(code, cause, path, sources);
       },
     },
   };

@@ -148,9 +148,15 @@ function checkRaw(value: string, report: (message: string) => void): void {
 
 function check(ast: csstree.CssNode, path: string | undefined): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
-  const report = (code: string, message: string) => diagnostics.push(error(code, message, path));
+  let at: csstree.CssLocation | null | undefined;
+  const report = (code: string, message: string) =>
+    diagnostics.push(
+      error(code, message, path, { line: at?.start.line, column: at?.start.column }),
+    );
   let rules = 0;
   csstree.walk(ast, (node) => {
+    // Positions are only kept for stylesheets, where they point into the design's own file.
+    at = node.loc ?? at;
     switch (node.type) {
       case 'Atrule': {
         const name = decode(node.name);
@@ -183,6 +189,7 @@ function check(ast: csstree.CssNode, path: string | undefined): Diagnostic[] {
         break;
     }
   });
+  at = undefined;
   if (rules > CSS_LIMITS.maxRules)
     report('css.too-many-rules', `More than ${String(CSS_LIMITS.maxRules)} rules`);
   return diagnostics;
@@ -190,13 +197,17 @@ function check(ast: csstree.CssNode, path: string | undefined): Diagnostic[] {
 
 function parse(source: string, context: 'stylesheet' | 'declarationList', path?: string) {
   const diagnostics: Diagnostic[] = [];
+  const positions = context === 'stylesheet';
   const ast = csstree.parse(source, {
     context,
     parseValue: true,
     parseCustomProperty: true,
-    positions: false,
+    positions,
     onParseError(parseError) {
-      diagnostics.push(error('css.syntax', parseError.message, path));
+      const { line, column } = parseError as { line?: number; column?: number };
+      diagnostics.push(
+        error('css.syntax', parseError.message, path, positions ? { line, column } : {}),
+      );
     },
   });
   return { ast, diagnostics };
