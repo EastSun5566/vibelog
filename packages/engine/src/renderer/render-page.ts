@@ -29,7 +29,7 @@ import {
 import { escapeHtml } from '../shared/escape.js';
 import { platformText } from '../shared/localization.js';
 import { templateKey, type DesignSummary } from './compile-design.js';
-import { renderHead, type RenderMode } from './head.js';
+import { CONTENT_SECURITY_POLICY, renderHead, type RenderMode } from './head.js';
 import { PLATFORM_CSS_PATH, SEARCH_ASSETS, SYNTAX_CSS_PATH } from './platform-css.js';
 
 export interface RenderPageInput {
@@ -251,6 +251,7 @@ function assemble(
   const documentProblems = checkDocument(html, {
     scripts: new Set(search ? [`${prefix}${SEARCH_ASSETS.script}`] : []),
     stylesheets: new Set(stylesheets.map((path) => `${prefix}${path}`)),
+    contentSecurityPolicy: CONTENT_SECURITY_POLICY,
   });
   if (documentProblems.length) throw new DiagnosticError(documentProblems);
 

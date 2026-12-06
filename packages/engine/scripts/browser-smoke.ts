@@ -130,6 +130,32 @@ await check('post renders Markdown, code and MathML', async () => {
   assert(errors.length === 0, errors.join('; '));
 });
 
+await check('Content-Security-Policy blocks inline scripts and other hosts', async () => {
+  const { page } = await openPage(context);
+  const violations: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) violations.push(message.text());
+  });
+  await page.goto(`${site.origin}/blog/code-and-math/`);
+  assert(violations.length === 0, `violations on load: ${violations.join('; ')}`);
+  const blocked = await page.evaluate(async () => {
+    const script = document.createElement('script');
+    script.textContent = 'window.__inlineRan = true';
+    document.head.append(script);
+    const fetched = await fetch('https://example.com/').then(
+      () => true,
+      () => false,
+    );
+    return { inlineRan: 'inlineRan' in window || '__inlineRan' in window, fetched };
+  });
+  assert(!blocked.inlineRan, 'an inline script ran');
+  assert(!blocked.fetched, 'a request to another host was allowed');
+  assert(
+    violations.length >= 2,
+    `expected the two attempts to be reported, got ${String(violations.length)}`,
+  );
+});
+
 await check('archive pagination links pages 1 to 3', async () => {
   const { page, errors } = await openPage(context);
   await page.goto(`${paged.origin}/blog/2/`);

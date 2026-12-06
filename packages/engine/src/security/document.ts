@@ -48,6 +48,8 @@ export interface DocumentPolicy {
   scripts: ReadonlySet<string>;
   /** Stylesheets the platform added. */
   stylesheets: ReadonlySet<string>;
+  /** The page's Content-Security-Policy: exactly one, in the head, with this value. */
+  contentSecurityPolicy: string;
 }
 
 /**
@@ -57,6 +59,7 @@ export interface DocumentPolicy {
 export function checkDocument(html: string, policy: DocumentPolicy): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const report = (message: string) => diagnostics.push(error('document.unsafe', message));
+  let policies = 0;
   const visit = (node: ParentNode, inHead: boolean) => {
     for (const child of node.childNodes) {
       if (!isElement(child)) continue;
@@ -76,8 +79,13 @@ export function checkDocument(html: string, policy: DocumentPolicy): Diagnostic[
         if (rel === 'stylesheet' && !policy.stylesheets.has(value('href') ?? ''))
           report('Stylesheet that the platform did not add');
       } else if (name === 'meta') {
-        if (!inHead || value('http-equiv') !== undefined)
-          report('<meta> that the platform did not add');
+        const httpEquiv = value('http-equiv');
+        if (!inHead) report('<meta> that the platform did not add');
+        else if (httpEquiv?.toLowerCase() === 'content-security-policy') {
+          policies += 1;
+          if (value('content') !== policy.contentSecurityPolicy || policies > 1)
+            report('Content-Security-Policy that the platform did not add');
+        } else if (httpEquiv !== undefined) report('<meta> that the platform did not add');
       } else if (name === 'title') {
         if (!inHead) report('<title> outside the head');
       } else if (name === 'input') {
@@ -92,5 +100,6 @@ export function checkDocument(html: string, policy: DocumentPolicy): Diagnostic[
     }
   };
   visit(parse(html), false);
+  if (policies === 0) report('The page has no Content-Security-Policy');
   return diagnostics;
 }

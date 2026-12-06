@@ -4,8 +4,10 @@ import type { ContentSnapshot } from '../src/content/index.js';
 import { loadBundledDesign } from '../src/design/defaults.js';
 import type { DesignWorkspace } from '../src/design/workspace.js';
 import { compileDesign } from '../src/renderer/compile-design.js';
+import { CONTENT_SECURITY_POLICY } from '../src/renderer/head.js';
 import type { RenderPageInput } from '../src/renderer/render-page.js';
 import { createRenderer } from '../src/renderer/renderer.js';
+import { checkDocument } from '../src/security/document.js';
 import { createRouteManifest, findRoute, type SiteRoute } from '../src/routes/manifest.js';
 import { DiagnosticError } from '../src/shared/diagnostics.js';
 import { SITE, fixtureSnapshot } from './helpers.js';
@@ -90,6 +92,10 @@ describe('renderPage', () => {
       });
       expect(result.html.startsWith('<!DOCTYPE html>'), item.path).toBe(true);
       expect(result.diagnostics, item.path).toEqual([]);
+      // The policy comes right after the charset, before anything it governs.
+      expect(result.html, item.path).toMatch(
+        /<head>\n<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'; [^"]+">\n/u,
+      );
     }
   });
 
@@ -207,6 +213,45 @@ describe('renderPage', () => {
       await render({ 'styles/theme.css': 'body { background: url(https://evil.example/x) }' }),
     ).toContain('css.url-not-allowed');
     expect(await render({ 'scripts/app.js': 'alert(1)' })).toContain('workspace.invalid-path');
+  });
+});
+
+describe('content security policy', () => {
+  const page = (head: string) =>
+    `<!DOCTYPE html><html><head><meta charset="utf-8">${head}</head><body><p>x</p></body></html>`;
+  const platform = `<meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}">`;
+  const check = (head: string) =>
+    checkDocument(page(head), {
+      scripts: new Set(),
+      stylesheets: new Set(),
+      contentSecurityPolicy: CONTENT_SECURITY_POLICY,
+    }).map((item) => item.message);
+
+  it('runs no inline script, loads nothing from other hosts and allows no frames or forms', () => {
+    expect(CONTENT_SECURITY_POLICY).toContain("default-src 'none'");
+    expect(CONTENT_SECURITY_POLICY).toContain("script-src 'self' 'wasm-unsafe-eval';");
+    const directives = CONTENT_SECURITY_POLICY.split('; ');
+    // Inline code never runs; only validated `style` attributes are inline.
+    expect(directives.filter((item) => item.includes("'unsafe-inline'"))).toEqual([
+      "style-src-attr 'unsafe-inline'",
+    ]);
+    expect(CONTENT_SECURITY_POLICY).not.toContain("'unsafe-eval'");
+    expect(CONTENT_SECURITY_POLICY).toContain("base-uri 'none'");
+    expect(CONTENT_SECURITY_POLICY).toContain("form-action 'none'");
+  });
+
+  it('accepts only the platform policy, once', () => {
+    expect(check(platform)).toEqual([]);
+    expect(check('')).toEqual(['The page has no Content-Security-Policy']);
+    expect(check(`${platform}${platform}`)).toEqual([
+      'Content-Security-Policy that the platform did not add',
+    ]);
+    expect(
+      check(`${platform}<meta http-equiv="content-security-policy" content="default-src *">`),
+    ).toEqual(['Content-Security-Policy that the platform did not add']);
+    expect(check(`${platform}<meta http-equiv="refresh" content="0;url=/x">`)).toEqual([
+      '<meta> that the platform did not add',
+    ]);
   });
 });
 

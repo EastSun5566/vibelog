@@ -41,6 +41,35 @@ export function pageTitle(content: ContentSnapshot, route: SiteRoute, post: Post
   }
 }
 
+/**
+ * What every V3 page may load, delivered as a `<meta>` so static hosting needs no headers.
+ * Designs cannot reach any of it: templates and CSS are already limited to site-relative URLs.
+ * The policy is the second line of defence, for platform bugs and post content.
+ *
+ * - Scripts: only the platform's own files; Pagefind compiles WebAssembly. Inline scripts are
+ *   never run (the JSON-LD block is data, which CSP does not apply to).
+ * - Styles: only stylesheets from the site. `style` attributes are allowed because design markup
+ *   may use them after the CSS validator has checked them, and Pagefind's UI sets some.
+ * - Images: the site, any HTTPS image a post links to (`http:` ones are upgraded first), and
+ *   `data:` images, which Pagefind's stylesheet uses for its icon. Designs cannot add `data:`
+ *   images (no `url()` in CSS, site-relative URLs only in markup), nor can posts (the Markdown
+ *   sanitizer blocks `data:` links), and they make no request.
+ * - Connections: the site only (Pagefind's index). No forms, plugins, frames or `<base>`.
+ */
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'none'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self'",
+  "style-src-attr 'unsafe-inline'",
+  "img-src 'self' https: data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  'upgrade-insecure-requests',
+].join('; ');
+
 /** JSON for a script element: `<` is escaped, so the data cannot end the element. */
 function scriptJson(value: unknown): string {
   return JSON.stringify(value)
@@ -67,6 +96,8 @@ export function renderHead(input: HeadInput): string {
         : null;
   const lines = [
     '<meta charset="utf-8">',
+    // First after the charset, so it applies to everything the head loads.
+    `<meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}">`,
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     `<title>${escapeHtml(title)}</title>`,
     `<meta name="description" content="${escapeHtml(description)}">`,
