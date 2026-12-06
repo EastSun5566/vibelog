@@ -1,0 +1,8 @@
+<header class="site-header">
+  <a class="site-title" href="{{ nav.home }}">{{ site.title }}</a>
+  <nav class="site-nav" aria-label="{{ text.home }}">
+    <a href="{{ nav.archive }}"{% if route.kind == 'archive' %} aria-current="page"{% endif %}>{{ text.posts }}</a>
+    <a href="{{ nav.tags }}"{% if route.kind == 'tags' or route.kind == 'tag' %} aria-current="page"{% endif %}>{{ text.tags }}</a>
+    <a href="{{ nav.search }}"{% if route.kind == 'search' %} aria-current="page"{% endif %}>{{ text.search }}</a>
+  </nav>
+</header>

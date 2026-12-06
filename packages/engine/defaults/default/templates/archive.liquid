@@ -1,0 +1,10 @@
+<header class="page-heading">
+  <h1>{{ text.allPosts }}</h1>
+  {% if page.total > 1 %}<p>{{ page.number }} / {{ page.total }}</p>{% endif %}
+</header>
+<section class="post-list">
+  {% for post in posts %}
+    {% render 'components/post-card.liquid', post: post %}
+  {% endfor %}
+</section>
+<vibe-pagination></vibe-pagination>

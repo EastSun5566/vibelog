@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "VibeLog Default",
+  "description": "A calm, readable personal blog.",
+  "layout": "layout.liquid",
+  "templates": {
+    "home": "templates/home.liquid",
+    "post": "templates/post.liquid",
+    "archive": "templates/archive.liquid",
+    "tag": "templates/tag.liquid",
+    "tags": "templates/tags.liquid",
+    "search": "templates/search.liquid",
+    "notFound": "templates/404.liquid"
+  },
+  "styles": ["styles/theme.css"]
+}

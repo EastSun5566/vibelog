@@ -1,0 +1,11 @@
+<section class="intro">
+  <h1>{{ site.title }}</h1>
+  {% if site.description != blank %}<p class="intro-description">{{ site.description }}</p>{% endif %}
+</section>
+<section class="post-list" aria-labelledby="latest-heading">
+  <h2 id="latest-heading" class="section-heading">{{ text.posts }}</h2>
+  {% for post in posts %}
+    {% render 'components/post-card.liquid', post: post %}
+  {% endfor %}
+</section>
+<vibe-pagination></vibe-pagination>
