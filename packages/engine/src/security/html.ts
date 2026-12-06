@@ -1,0 +1,220 @@
+import { html, parseFragment, serialize, type DefaultTreeAdapterMap } from 'parse5';
+import { error, type Diagnostic } from '../shared/diagnostics.js';
+import { checkInlineStyle } from './css.js';
+import { isAllowedDesignHref, isSafeDocumentUrl, isSitePath } from './url.js';
+
+export type Node = DefaultTreeAdapterMap['node'];
+export type ParentNode = DefaultTreeAdapterMap['parentNode'];
+export type ChildNode = DefaultTreeAdapterMap['childNode'];
+export type Element = DefaultTreeAdapterMap['element'];
+export type DocumentFragment = DefaultTreeAdapterMap['documentFragment'];
+
+/** Elements a design may write. No scripts, styles, forms, embeds, frames, SVG or metadata. */
+const DESIGN_ELEMENTS = new Set([
+  'a',
+  'abbr',
+  'address',
+  'article',
+  'aside',
+  'b',
+  'bdi',
+  'bdo',
+  'blockquote',
+  'br',
+  'caption',
+  'cite',
+  'code',
+  'col',
+  'colgroup',
+  'data',
+  'dd',
+  'del',
+  'details',
+  'dfn',
+  'div',
+  'dl',
+  'dt',
+  'em',
+  'figcaption',
+  'figure',
+  'footer',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hgroup',
+  'hr',
+  'i',
+  'img',
+  'ins',
+  'kbd',
+  'li',
+  'main',
+  'mark',
+  'nav',
+  'ol',
+  'p',
+  'pre',
+  'q',
+  's',
+  'samp',
+  'search',
+  'section',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'summary',
+  'sup',
+  'table',
+  'tbody',
+  'td',
+  'tfoot',
+  'th',
+  'thead',
+  'time',
+  'tr',
+  'u',
+  'ul',
+  'var',
+  'wbr',
+]);
+
+const GLOBAL_ATTRIBUTES = new Set([
+  'class',
+  'id',
+  'title',
+  'lang',
+  'dir',
+  'role',
+  'hidden',
+  'tabindex',
+  'style',
+]);
+
+const ELEMENT_ATTRIBUTES: Record<string, ReadonlySet<string>> = {
+  a: new Set(['href', 'rel', 'hreflang']),
+  img: new Set(['src', 'alt', 'width', 'height', 'loading', 'decoding']),
+  time: new Set(['datetime']),
+  data: new Set(['value']),
+  td: new Set(['colspan', 'rowspan', 'headers']),
+  th: new Set(['colspan', 'rowspan', 'headers', 'scope', 'abbr']),
+  col: new Set(['span']),
+  colgroup: new Set(['span']),
+  ol: new Set(['start', 'reversed', 'type']),
+  li: new Set(['value']),
+  details: new Set(['open', 'name']),
+  blockquote: new Set(['cite']),
+  q: new Set(['cite']),
+  del: new Set(['cite', 'datetime']),
+  ins: new Set(['cite', 'datetime']),
+};
+
+/** Attribute names only the platform writes; a design cannot forge them. */
+function isReservedAttribute(name: string): boolean {
+  return name.startsWith('data-pagefind') || name.startsWith('data-vibe');
+}
+
+function isDesignAttribute(element: string, name: string): boolean {
+  if (isReservedAttribute(name)) return false;
+  return (
+    GLOBAL_ATTRIBUTES.has(name) ||
+    ELEMENT_ATTRIBUTES[element]?.has(name) === true ||
+    /^aria-[a-z]+$/u.test(name) ||
+    /^data-[a-z0-9-]+$/u.test(name)
+  );
+}
+
+export function isElement(node: Node): node is Element {
+  return 'tagName' in node;
+}
+
+export function attribute(element: Element, name: string): string | undefined {
+  return element.attrs.find((item) => item.name === name)?.value;
+}
+
+export interface DesignMarkupPolicy {
+  /** Platform components allowed in this markup, e.g. `vibe-toc`. */
+  components: ReadonlySet<string>;
+  /** Workspace file the markup came from, for diagnostics. */
+  path?: string;
+}
+
+/**
+ * Checks markup a design produced (template output) against the design allowlist.
+ * The tree is checked as parsed, so what is checked is exactly what is later serialized.
+ */
+export function checkDesignMarkup(root: ParentNode, policy: DesignMarkupPolicy): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  const report = (code: string, message: string) =>
+    diagnostics.push(error(code, message, policy.path));
+  const visit = (node: ParentNode) => {
+    for (const child of node.childNodes) {
+      if (!isElement(child)) continue;
+      const name = child.tagName;
+      if (child.namespaceURI !== html.NS.HTML) {
+        report('html.element-not-allowed', `<${name}> is not allowed`);
+        continue;
+      }
+      if (name.startsWith('vibe-')) {
+        if (!policy.components.has(name)) {
+          report('html.component-not-allowed', `<${name}> is not available here`);
+          continue;
+        }
+        for (const { name: attributeName } of child.attrs)
+          if (attributeName !== 'class')
+            report('html.attribute-not-allowed', `<${name}> only accepts class`);
+        if (
+          child.childNodes.some((item) => isElement(item) || ('value' in item && item.value.trim()))
+        )
+          report('html.component-children', `<${name}> must be empty: <${name}></${name}>`);
+        continue;
+      }
+      if (!DESIGN_ELEMENTS.has(name)) {
+        report('html.element-not-allowed', `<${name}> is not allowed`);
+        continue;
+      }
+      for (const { name: attributeName, value } of child.attrs) {
+        if (!isDesignAttribute(name, attributeName)) {
+          report('html.attribute-not-allowed', `${attributeName} is not allowed on <${name}>`);
+          continue;
+        }
+        if (attributeName === 'style') {
+          const style = checkInlineStyle(value, policy.path);
+          diagnostics.push(...style.diagnostics);
+        }
+        if (attributeName === 'href' && !isAllowedDesignHref(value))
+          report(
+            'html.url-not-allowed',
+            `href="${value.slice(0, 80)}" is not allowed; use site paths like /blog/`,
+          );
+        if (attributeName === 'src' && !isSitePath(value))
+          report(
+            'html.url-not-allowed',
+            `Images must use site paths; ${value.slice(0, 80)} is not allowed`,
+          );
+        if (attributeName === 'cite' && !isSafeDocumentUrl(value))
+          report('html.url-not-allowed', `cite="${value.slice(0, 80)}" is not allowed`);
+      }
+      visit(child);
+    }
+  };
+  visit(root);
+  return diagnostics;
+}
+
+/** Parses design output as an HTML fragment, dropping comments. */
+export function parseDesignFragment(html: string): DocumentFragment {
+  const fragment = parseFragment(html);
+  const strip = (node: ParentNode) => {
+    node.childNodes = node.childNodes.filter((child) => child.nodeName !== '#comment');
+    for (const child of node.childNodes) if (isElement(child)) strip(child);
+  };
+  strip(fragment);
+  return fragment;
+}
+
+export { serialize };
