@@ -1,0 +1,26 @@
+<p>Plain prefix:value and scope:unknown remain complete.</p>
+<p>Unknown :widget[label]{color="blue"} remains literal.</p>
+<p>::widget[Leaf label]{color="blue"}</p>
+<p>:::widget[Container label]{color="blue"}
+Container body with **original markup**.
+:::</p>
+<p>Inline <code>a &lt; b</code> and <code>&lt;em&gt;with `ticks`&lt;/em&gt;</code> remain code.</p>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast syntax-style-a2a592c98b0f" tabindex="0" data-language="html"><code><span class="line"><span class="syntax-style-d3680465d0b8">&lt;</span><span class="syntax-style-ce6e9fb990c9">div</span><span class="syntax-style-d3680465d0b8">&gt;tilde code&lt;/</span><span class="syntax-style-ce6e9fb990c9">div</span><span class="syntax-style-d3680465d0b8">&gt;</span></span>
+<span class="line"><span class="syntax-style-d3680465d0b8">[code example](javascript:literal)</span></span></code></pre>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast syntax-style-a2a592c98b0f" tabindex="0" data-language="html"><code><span class="line"><span class="syntax-style-d3680465d0b8">```</span></span>
+<span class="line"><span class="syntax-style-d3680465d0b8">&lt;</span><span class="syntax-style-ce6e9fb990c9">div</span><span class="syntax-style-d3680465d0b8">&gt;long fence code&lt;/</span><span class="syntax-style-ce6e9fb990c9">div</span><span class="syntax-style-d3680465d0b8">&gt;</span></span></code></pre>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast syntax-style-a2a592c98b0f" tabindex="0" data-language="plaintext"><code><span class="line"><span>&lt;div&gt;indented code&lt;/div&gt;</span></span></code></pre>
+<blockquote>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast syntax-style-a2a592c98b0f" tabindex="0" data-language="html"><code><span class="line"><span class="syntax-style-d3680465d0b8">&lt;</span><span class="syntax-style-ce6e9fb990c9">div</span><span class="syntax-style-d3680465d0b8">&gt;quoted code&lt;/</span><span class="syntax-style-ce6e9fb990c9">div</span><span class="syntax-style-d3680465d0b8">&gt;</span></span></code></pre>
+</blockquote>
+<p>&lt;script&gt;alert(‘raw html’)&lt;/script&gt;</p>
+<p>Inline &lt;img src=“x” onerror=“alert(1)”&gt; and &lt;em&gt;HTML text&lt;/em&gt; stay literal.</p>
+<p><a href="about:blank#blocked-alert%281%29">inline</a>
+<a href="about:blank#blocked">entity</a>
+<a href="about:blank#blocked">control</a>
+<a href="about:blank#blocked">reference</a>
+<img src="about:blank#blocked" alt="image">
+<a href="about:blank#blocked">javascript:alert%281%29</a></p>
+<p><a href="https://example.com/">safe</a>
+<a href="mailto:writer@example.com">email</a>
+<a href="/blog/other/">relative</a></p>

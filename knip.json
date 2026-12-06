@@ -56,6 +56,10 @@
       "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/build.mjs", "scripts/build-math.mjs", "scripts/build-fingerprints.mjs", "scripts/math-bundle-smoke.mjs"],
       "ignoreDependencies": ["@astrojs/rss"]
     },
+    "packages/engine": {
+      "entry": ["src/index.ts", "tests/**/*.test.ts", "scripts/*.ts"],
+      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/*.ts"]
+    },
     "packages/app": {
       "entry": ["src/main.ts", "src/web-main.ts", "src/worker-main.ts", "src/migrate.ts", "src/migrate-design-v2.ts", "src/browser/main.ts", "src/browser/analytics.ts", "src/styles/app.css", "scripts/*.ts", "tests/**/*.test.ts", "drizzle.config.ts"],
       "project": ["src/**/*.{ts,tsx,css}", "scripts/*.ts", "tests/**/*.ts", "drizzle.config.ts"]
