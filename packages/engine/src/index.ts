@@ -18,3 +18,4 @@ export type { RouteKind, RouteManifest, SiteRoute } from './routes/manifest.js';
 export { componentCatalog } from './components/index.js';
 export { DiagnosticError } from './shared/diagnostics.js';
 export type { Diagnostic, DiagnosticSeverity } from './shared/diagnostics.js';
+export * from './publisher/index.js';
