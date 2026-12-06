@@ -59,7 +59,7 @@ can check it (`packages/engine/tests/publish.test.ts`).
 | V2 | V3 |
 | --- | --- |
 | Presentation IR V2 (`DEFAULT_DESIGN_V2`) and the Astro template in `packages/core/template` | design workspace: Liquid templates, HTML, CSS (`packages/engine/src/design`) |
-| Astro build per draft and publish | one renderer for preview and publishing (`renderPage`) and a static publisher (`buildSite`) |
+| Astro build per draft and publish | one renderer for preview and publishing (`createRenderer().renderPage`) and a static publisher (`buildSite`) |
 | Pagefind indexing rendered HTML (`data-pagefind-body`) | Pagefind custom records from the content snapshot |
 | `externalizeShikiStyles` (regex over HTML) | hashed syntax classes added on the HTML tree (`rehypeSyntaxClasses`) |
 

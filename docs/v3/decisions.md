@@ -64,8 +64,8 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 - **Why**: `raw` would bypass auto-escaping. `include`/`layout` share scope or read the file
   system. Dynamic partial paths cannot be checked before rendering. Strict variables catch AI
   typos as diagnostics instead of blank output.
-- **Limits are cooperative**: LiquidJS checks its limits between steps. A hard stop needs a worker
-  that can be terminated (Phase 2, ADR-010).
+- **Limits are cooperative**: LiquidJS checks its limits between steps. The hard stop is the
+  render process, which is killed when it overruns (ADR-010).
 - **Rejected**: Nunjucks or Handlebars (weaker sandboxing story; Handlebars helpers are code);
   JSX or Astro components (code execution).
 
@@ -104,7 +104,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
 ## ADR-007: One renderer for preview and production
 
-- **Decision**: `renderPage({ content, design, route, siteUrl, mode, basePath })` is the only way
+- **Decision**: `createRenderer().renderPage({ content, design, route, siteUrl, mode, basePath })` is the only way
   to make a page. Preview differs only by `<meta name="robots" content="noindex, nofollow">` and a
   `basePath` prefix on site paths (`href`, `src`, Pagefind's `base-url`). A test renders every
   route in both modes and compares the normalized documents.
@@ -134,14 +134,52 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   page. Without the header, the search UI never loads; with it, search works. `*` without
   credentials exposes nothing beyond what the capability URL already grants.
 
-## ADR-010: Untrusted template work runs in a worker pool (planned, Phase 2)
+## ADR-010: Untrusted design work runs in a pool of sandboxed render processes
 
-- **Decision**: Liquid rendering moves to a `worker_threads` pool with `resourceLimits` and a
-  wall-clock timeout that terminates the worker. The worker gets the template context without
-  article HTML; trusted components are inserted on the main thread.
-- **Why**: LiquidJS limits are cooperative (ADR-004). A forked process per render would cost more
-  than the p95 < 100 ms preview target allows.
-- **Status**: not built in Phase 0. Phase 0 renders run in the main thread; benchmarks say so.
+- **Decision**:
+  - Everything that parses or runs a design's templates or CSS is a job
+    (`src/renderer/design-jobs.ts`).
+  - Jobs run in long-lived child processes (`src/renderer/process-pool.ts`), two by default.
+  - Each job has a wall-clock limit (2 s by default). A process that overruns, runs out of
+    memory or crashes is killed (`SIGKILL`) and replaced; its job fails with `render.timeout`,
+    `render.out-of-memory` or `render.crashed`. Other jobs carry on.
+  - The queue is bounded (256). Beyond it, jobs fail at once with `render.busy`.
+  - Each process starts with these limits:
+    - `--max-old-space-size` (128 MiB by default);
+    - `--disallow-code-generation-from-strings`;
+    - an empty environment;
+    - Node's permission model (`--permission`), with read access only to the engine package and
+      the installed dependencies. It cannot write files, open network connections, start
+      processes or workers, or load native addons.
+  - Article HTML never enters the process. Trusted components and the final checks run in the
+    parent, on the process's output.
+  - `createRenderer({ isolation: 'inline' })` skips the processes, for tests and benchmarks
+    only.
+- **Why processes, not `worker_threads`** (the Phase 0 plan): measured on Node 26.12.1:
+  - `resourceLimits.maxOldGenerationSizeMb` is not enforced on worker threads. With a limit of
+    32 MiB, a worker's heap grew to 4.9 GB, and `v8.getHeapStatistics().heap_size_limit` inside
+    the worker reported about 8,200 MB.
+  - `--max-old-space-size` cannot be passed to a worker (`ERR_WORKER_INVALID_EXEC_ARGV`).
+  - A memory limit is therefore only reliable per process. A process also gets the permission
+    model and its own address space.
+  - The processes are reused, so startup (about 0.2 s) is paid once, not per render. The
+    per-render cost of the round trip is in `docs/benchmarks.md`.
+- **What the sandbox is, and is not**:
+  - The untrusted input is Liquid, which LiquidJS interprets; designs never run JavaScript
+    (ADR-004).
+  - The process limits are a second layer, for a LiquidJS bug that lets a template reach
+    JavaScript. Node documents its permission model as a "seat belt" with no guarantees against
+    malicious code.
+  - Before user-written designs reach production, the render processes should also get an OS
+    boundary (a separate container or service without credentials or network), as the
+    inspection service will in Phase 6.
+- **Source mode**:
+  - Tests and scripts run the TypeScript sources. The render process then uses Node's own type
+    stripping and a small resolve hook (`src/renderer/source-hooks.mjs`).
+  - `tsx` cannot be used: under `--permission` it fails while probing the file system.
+- **Tests**: `tests/isolation.test.ts`. It covers a stuck job being killed, the heap limit, the
+  queue bound, a sandbox check where every capability above is refused, and a pool that does not
+  keep its parent alive.
 
 ## ADR-011: Engine scripts are TypeScript run with `tsx`
 
@@ -149,3 +187,55 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   `tsx`, and import `../src/*.js`.
 - **Why**: type-aware lint covers them, and they need no build step. This is the same idea as
   `packages/app/scripts/*.ts`.
+
+## ADR-012: Caches are per renderer and keyed by everything that changes output
+
+- **Decision**: `createRenderer()` owns every cache; nothing is global.
+  - Checked designs, by workspace hash (32 entries).
+  - Route manifests, by content snapshot id (8 entries).
+  - Finished pages, by `sha256` of renderer version, content snapshot id, design hash, route,
+    mode, preview path and site URL. Up to 64 MiB of HTML.
+  - Inside each render process, parsed templates, by workspace hash (16 entries).
+  - Failures caused by the limits (`render.*`) are never cached. A design error is cached like
+    a result, because the same files give the same error.
+- **Why**: the spec asks for caching of parsed templates, validated CSS, route manifests and
+  rendered HTML, with no global mutable design state. The content snapshot itself is cached
+  where it is stored (Phase 1).
+- **Diagnostics**:
+  - Template, CSS and markup problems name the workspace file and, where known, the line and
+    column. Markup problems quote the offending tag. Render failures name the route.
+  - Errors inside a partial point at the partial. LiquidJS has no file names for in-memory
+    templates, so the failing token's source text identifies the file.
+
+## ADR-013: Every page carries the platform's Content-Security-Policy
+
+- **Decision**: the head starts with a `<meta http-equiv="Content-Security-Policy">`
+  (`CONTENT_SECURITY_POLICY` in `src/renderer/head.ts`):
+
+  ```
+  default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self';
+  style-src-attr 'unsafe-inline'; img-src 'self' https: data:; font-src 'self';
+  connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none';
+  upgrade-insecure-requests
+  ```
+
+  The final document check (`src/security/document.ts`) requires exactly one policy, with this
+  value. It rejects any other `http-equiv`, such as `refresh`.
+- **Why**: the validators already keep designs to site-relative URLs and the platform's scripts.
+  The policy is the browser's second line for anything they miss, in the platform or in post
+  content:
+  - inline scripts never run;
+  - nothing loads from another host except HTTPS images that posts link to;
+  - no frames, plugins or forms.
+- **Why each exception**:
+  - `'wasm-unsafe-eval'`: Pagefind compiles WebAssembly.
+  - `style-src-attr 'unsafe-inline'`: designs may use `style` attributes after the CSS validator
+    checks them, and Pagefind's UI sets some.
+  - `img-src https:`: posts link to external images, as in V2.
+  - `img-src data:`: Pagefind's stylesheet uses a `data:` icon. Designs and posts cannot add
+    `data:` images.
+- **Why a `<meta>`**: a release stays a set of static files that any host serves correctly.
+  `frame-ancestors` and reporting need headers; they can be added at the edge later.
+- **Verified**: `scripts/browser-smoke.ts` checks that search works with the policy, including
+  in the sandboxed preview iframe (ADR-009). It also checks that an injected inline script does
+  not run and that a request to another host is refused.

@@ -70,6 +70,8 @@ All 10 checks pass. `pnpm check` (format, lint, knip, db check, typecheck, tests
      (ADR-002).
    - Side effect: V2's renderer fingerprint changes once, so cached V2 renders rebuild once after
      deploy.
+   - *Revised in Phase 2*: the engine now assembles the same plugins with unified directly, with
+     no Astro dependency and the same output apart from the code block class (ADR-002).
 5. **Markdown export body.** V2's `index.md` used Astro's trimmed entry body; V3 trims too, to
    stay byte-identical.
 
@@ -78,7 +80,7 @@ All 10 checks pass. `pnpm check` (format, lint, knip, db check, typecheck, tests
 - **Hard isolation is not built.**
   - Liquid limits are cooperative, and renders run in the main thread.
   - A runaway-loop test passes through LiquidJS's own limits, but a terminating worker pool is
-    Phase 2 (ADR-010).
+    Phase 2 (ADR-010). *Built in Phase 2 as a render process pool; see the Phase 2 report.*
 - **No favicon.** V2 shipped `favicon.svg`; V3 does not yet. This needs a decision: a platform
   default, or an icon in the design workspace.
 - **Pagefind stays at 1.5.2** (the repository's version). Upgrading to 1.6 is a separate change.
