@@ -2,6 +2,7 @@ import type { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { DesignRevision, Diagnostic, FileDiff, PreviewSessionView } from '@vibelog/engine';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiPanel } from './AiPanel.js';
 import { api, ApiError } from './api.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
 import { readFrameMessage, routeOf } from './protocol.js';
@@ -12,7 +13,7 @@ const VIEWPORTS = {
   mobile: { label: 'Mobile', width: 390 },
 } as const;
 type Viewport = keyof typeof VIEWPORTS;
-type Panel = 'source' | 'diagnostics' | 'history';
+type Panel = 'ai' | 'source' | 'diagnostics' | 'history';
 type Status = 'loading' | 'idle' | 'applying' | 'invalid' | 'saving' | 'error';
 
 /** Where the preview frame should be: changes when the Studio, not the frame, moves it. */
@@ -23,7 +24,7 @@ interface Target {
 
 const APPLY_DELAY_MS = 250;
 
-export function Studio({ blogId }: { blogId: string }) {
+export function Studio({ blogId, ai }: { blogId: string; ai: boolean }) {
   const [session, setSession] = useState<PreviewSessionView | null>(null);
   const [previewBase, setPreviewBase] = useState('');
   const [status, setStatus] = useState<Status>('loading');
@@ -42,6 +43,8 @@ export function Studio({ blogId }: { blogId: string }) {
   const [diff, setDiff] = useState<{ revision: DesignRevision; files: FileDiff[] } | null>(null);
   /** Bumped when files change from outside the editor (undo, redo, restore, conflicts). */
   const [external, setExternal] = useState(0);
+  /** An AI generation holds the session: the editor and the revision actions wait. */
+  const [generating, setGenerating] = useState(false);
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -82,6 +85,16 @@ export function Studio({ blogId }: { blogId: string }) {
     if (!current) return;
     setRevisions((await api.history(current.id)).revisions);
   }, []);
+
+  const fromAgent = useCallback(
+    (next: PreviewSessionView) => {
+      adopt(next, { external: true });
+    },
+    [adopt],
+  );
+  const settled = useCallback(async () => {
+    await loadHistory();
+  }, [loadHistory]);
 
   const started = useRef(false);
   useEffect(() => {
@@ -371,8 +384,9 @@ export function Studio({ blogId }: { blogId: string }) {
     );
 
   const errors = diagnostics.filter((item) => item.severity === 'error');
-  const statusText =
-    status === 'applying'
+  const statusText = generating
+    ? 'AI is editing…'
+    : status === 'applying'
       ? 'Updating preview…'
       : status === 'saving'
         ? 'Saving…'
@@ -397,18 +411,22 @@ export function Studio({ blogId }: { blogId: string }) {
         <button
           type="button"
           onClick={() => void move('undo')}
-          disabled={!session.canUndo && !unsaved}
+          disabled={generating || (!session.canUndo && !unsaved)}
         >
           Undo
         </button>
-        <button type="button" onClick={() => void move('redo')} disabled={!session.canRedo}>
+        <button
+          type="button"
+          onClick={() => void move('redo')}
+          disabled={generating || !session.canRedo}
+        >
           Redo
         </button>
         <button
           type="button"
           className="primary"
           onClick={() => void save()}
-          disabled={!session.unsaved || dirty || status !== 'idle'}
+          disabled={generating || !session.unsaved || dirty || status !== 'idle'}
         >
           Save
         </button>
@@ -416,7 +434,11 @@ export function Studio({ blogId }: { blogId: string }) {
 
       <section className="studio-side">
         <nav className="studio-tabs" role="tablist">
-          {(['source', 'diagnostics', 'history'] as const).map((name) => (
+          {(
+            (ai
+              ? ['ai', 'source', 'diagnostics', 'history']
+              : ['source', 'diagnostics', 'history']) as Panel[]
+          ).map((name) => (
             <button
               key={name}
               type="button"
@@ -426,15 +448,34 @@ export function Studio({ blogId }: { blogId: string }) {
                 setPanel(name);
               }}
             >
-              {name === 'source'
-                ? 'Source'
-                : name === 'diagnostics'
-                  ? `Diagnostics (${String(diagnostics.length)})`
-                  : 'History'}
+              {name === 'ai'
+                ? 'AI'
+                : name === 'source'
+                  ? 'Source'
+                  : name === 'diagnostics'
+                    ? `Diagnostics (${String(diagnostics.length)})`
+                    : 'History'}
             </button>
           ))}
         </nav>
+        {ai ? (
+          <div className="studio-panel" hidden={panel !== 'ai'}>
+            <AiPanel
+              session={session}
+              unsaved={unsaved}
+              onSession={fromAgent}
+              onDiagnostics={setDiagnostics}
+              onRunning={setGenerating}
+              onSettled={settled}
+            />
+          </div>
+        ) : null}
         <div className="studio-panel" hidden={panel !== 'source'}>
+          {generating ? (
+            <p className="studio-locked" role="note">
+              The AI is editing these files. They are read-only until it finishes.
+            </p>
+          ) : null}
           <ul className="studio-files" aria-label="Files">
             {Object.keys(session.files)
               .sort()
@@ -457,7 +498,7 @@ export function Studio({ blogId }: { blogId: string }) {
                 </li>
               ))}
           </ul>
-          <div className="studio-editor" ref={host} data-file={selected} />
+          <div className="studio-editor" ref={host} data-file={selected} inert={generating} />
         </div>
         <div className="studio-panel" hidden={panel !== 'diagnostics'}>
           {diagnostics.length ? (
@@ -508,7 +549,7 @@ export function Studio({ blogId }: { blogId: string }) {
                 <button
                   type="button"
                   onClick={() => void restore(revision)}
-                  disabled={revision.id === session.baseDesignRevisionId}
+                  disabled={generating || revision.id === session.baseDesignRevisionId}
                 >
                   Restore
                 </button>

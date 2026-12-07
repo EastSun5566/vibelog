@@ -1,7 +1,18 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { MAX_CHANGES, PreviewError, type PreviewService } from '@vibelog/engine';
+import {
+  GenerationError,
+  isTerminal,
+  isTerminalEvent,
+  MAX_CHANGES,
+  PreviewError,
+  type GenerationEvent,
+  type GenerationService,
+  type GenerationStore,
+  type PreviewService,
+} from '@vibelog/engine';
 import { Hono, type Context } from 'hono';
+import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { escapeHtml } from './html.js';
 
@@ -21,6 +32,14 @@ export interface StudioAppOptions {
   authenticate: (request: Request) => Promise<StudioUser | null>;
   /** The built client: `studio.js` and `studio.css`. */
   clientDir: string;
+  /** AI generation; without it the Studio has no AI panel. */
+  generations?: {
+    service: GenerationService;
+    /** Read for the event stream; the service checks who may see a generation first. */
+    store: GenerationStore;
+  };
+  /** How long an idle event stream waits before a keep-alive comment. */
+  keepAliveMs?: number;
 }
 
 const pathSchema = z.string().min(1).max(256);
@@ -47,12 +66,20 @@ const schemas = {
   save: z.object({ expectedSequence: z.number().int().min(0) }),
   move: z.object({ discard: z.boolean().optional() }),
   restore: z.object({ revisionId: z.string().min(1).max(128), discard: z.boolean().optional() }),
+  generate: z.object({
+    prompt: z.string().trim().min(1).max(4000),
+    discard: z.boolean().optional(),
+  }),
 };
 
-const STATUS: Record<PreviewError['code'], 404 | 409 | 422> = {
+const STATUS: Record<PreviewError['code'] | GenerationError['code'], 404 | 409 | 422> = {
   'not-found': 404,
   conflict: 409,
   'draft-changed': 409,
+  'content-changed': 409,
+  'generation-running': 409,
+  busy: 409,
+  'not-recoverable': 409,
   'unsaved-changes': 409,
   'nothing-to-undo': 409,
   'nothing-to-redo': 409,
@@ -153,7 +180,7 @@ export function createStudioApp(
 <script type="module" src="assets/studio.js"></script>
 </head>
 <body>
-<div id="studio" data-blog="${escapeHtml(blogId)}" data-preview-origin="${escapeHtml(previewOrigin)}"></div>
+<div id="studio" data-blog="${escapeHtml(blogId)}" data-preview-origin="${escapeHtml(previewOrigin)}" data-ai="${options.generations ? 'true' : 'false'}"></div>
 </body>
 </html>
 `,
@@ -173,7 +200,7 @@ export function createStudioApp(
     return parsed.data;
   };
   const failed = (c: Context, cause: unknown) => {
-    if (cause instanceof PreviewError)
+    if (cause instanceof PreviewError || cause instanceof GenerationError)
       return c.json({ error: cause.message, code: cause.code }, STATUS[cause.code]);
     throw cause;
   };
@@ -280,6 +307,105 @@ export function createStudioApp(
       }),
     ),
   );
+
+  app.post('/api/sessions/:id/discard', (c) =>
+    attempt(c, async () =>
+      c.json({ session: await service.discard(c.req.param('id'), c.get('user').userId) }),
+    ),
+  );
+
+  const { generations } = options;
+  if (generations) {
+    const keepAliveMs = options.keepAliveMs ?? 15_000;
+    app.post('/api/sessions/:id/generations', async (c) => {
+      const input = await body(c, schemas.generate);
+      if (input instanceof Response) return input;
+      return attempt(c, async () =>
+        c.json(
+          {
+            generation: await generations.service.start({
+              previewSessionId: c.req.param('id'),
+              userId: c.get('user').userId,
+              prompt: input.prompt,
+              discard: input.discard,
+            }),
+          },
+          202,
+        ),
+      );
+    });
+
+    app.get('/api/generations/:id', (c) =>
+      attempt(c, async () =>
+        c.json({
+          generation: await generations.service.get(c.req.param('id'), c.get('user').userId),
+        }),
+      ),
+    );
+
+    for (const action of ['cancel', 'accept'] as const)
+      app.post(`/api/generations/:id/${action}`, (c) =>
+        attempt(c, async () =>
+          c.json({
+            generation: await generations.service[action](c.req.param('id'), c.get('user').userId),
+          }),
+        ),
+      );
+
+    // Server-sent events: `id` is the event's sequence number, so a reconnecting EventSource
+    // resumes with Last-Event-ID. A `reset` event means older events are gone: the client
+    // reloads the generation and its session, then follows the events that remain.
+    app.get('/api/generations/:id/events', (c) =>
+      attempt(c, async () => {
+        const id = c.req.param('id');
+        const userId = c.get('user').userId;
+        await generations.service.get(id, userId);
+        const resume = Number(c.req.header('Last-Event-ID') ?? c.req.query('after') ?? 0);
+        let cursor = Number.isSafeInteger(resume) && resume > 0 ? resume : 0;
+        return streamSSE(c, async (stream) => {
+          const controller = new AbortController();
+          stream.onAbort(() => {
+            controller.abort();
+          });
+          const send = (event: GenerationEvent) =>
+            stream.writeSSE({ id: String(event.seq), data: JSON.stringify(event) });
+          const reset = async () => {
+            const generation = await generations.service.get(id, userId);
+            await stream.writeSSE({ event: 'reset', data: JSON.stringify({ generation }) });
+            return generation;
+          };
+          while (!controller.signal.aborted) {
+            const { events, firstSeq } = await generations.store.events(id, cursor, 200);
+            if (firstSeq !== null && firstSeq > cursor + 1) {
+              await reset();
+              cursor = firstSeq - 1;
+              continue;
+            }
+            for (const event of events) {
+              await send(event);
+              cursor = event.seq;
+              if (isTerminalEvent(event)) return;
+            }
+            if (events.length > 0) continue;
+            const generation = await generations.service.get(id, userId);
+            if (isTerminal(generation.status)) {
+              // Finished, and its events are gone: the snapshot is all there is.
+              await reset();
+              return;
+            }
+            const before = cursor;
+            await generations.store.wait(id, cursor, {
+              signal: controller.signal,
+              timeoutMs: keepAliveMs,
+            });
+            const { events: arrived } = await generations.store.events(id, before, 1);
+            if (arrived.length === 0 && !controller.signal.aborted)
+              await stream.write(': keep-alive\n\n');
+          }
+        });
+      }),
+    );
+  }
 
   app.delete('/api/sessions/:id', (c) =>
     attempt(c, async () => {

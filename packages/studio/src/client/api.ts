@@ -2,6 +2,7 @@ import type {
   DesignRevision,
   Diagnostic,
   FileDiff,
+  Generation,
   PreviewSessionView,
   WorkspaceChange,
 } from '@vibelog/engine';
@@ -65,4 +66,13 @@ export const api = {
   history: (id: string) => request<{ revisions: DesignRevision[] }>(`api/sessions/${id}/history`),
   diff: (id: string, revisionId: string) =>
     request<{ files: FileDiff[] }>(`api/sessions/${id}/revisions/${revisionId}/diff`),
+  discard: (id: string) => post<{ session: PreviewSessionView }>(`api/sessions/${id}/discard`, {}),
+  generate: (id: string, prompt: string, discard: boolean) =>
+    post<{ generation: Generation }>(`api/sessions/${id}/generations`, { prompt, discard }),
+  generation: (id: string) => request<{ generation: Generation }>(`api/generations/${id}`),
+  cancel: (id: string) => post<{ generation: Generation }>(`api/generations/${id}/cancel`, {}),
+  accept: (id: string) => post<{ generation: Generation }>(`api/generations/${id}/accept`, {}),
+  /** The generation's events; EventSource resumes after the last one it saw by itself. */
+  events: (id: string) =>
+    new EventSource(new URL(`api/generations/${id}/events`, document.baseURI)),
 };

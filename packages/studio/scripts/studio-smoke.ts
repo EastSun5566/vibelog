@@ -1,5 +1,6 @@
 // The Studio in Chromium, end to end: live edits, diagnostics, navigation, viewports, history,
-// the preview sandbox, preview/production parity and edit-to-preview latency.
+// the preview sandbox, preview/production parity, AI generations (with a scripted model) and
+// edit-to-preview latency.
 // Usage: tsx scripts/studio-smoke.ts [--samples <n>] [--json <file>]
 // The client must be built first (`pnpm --filter @vibelog/studio client:build`).
 import { createReadStream } from 'node:fs';
@@ -9,8 +10,10 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { parseArgs } from 'node:util';
+import { fauxAssistantMessage, type FauxResponseStep } from '@earendil-works/pi-ai';
 import { chromium, type Browser, type Frame, type Page } from '@playwright/test';
-import { buildSite, closeSearch, loadBundledDesign } from '@vibelog/engine';
+import { buildSite, closeSearch, loadBundledDesign, type AgentModel } from '@vibelog/engine';
+import { editorialRedesignSteps, scriptedAgentModel } from '@vibelog/engine/testing';
 import { SITE_URL, startStudioHost, type StudioHost } from './host.js';
 
 const { values } = parseArgs({
@@ -250,7 +253,19 @@ const PARITY_TOLERANCE = 0.001; // at most 0.1% of pixels may differ
 const browser = await chromium.launch(
   process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {},
 );
-const host = await startStudioHost();
+/** Waits until the request is aborted, like a slow model. */
+const hang: FauxResponseStep = (_context, options) =>
+  new Promise((resolve) => {
+    const done = () => {
+      resolve(fauxAssistantMessage('', { stopReason: 'aborted' }));
+    };
+    if (options?.signal?.aborted) done();
+    else options?.signal?.addEventListener('abort', done, { once: true });
+  });
+// The scripted model streams at a measured pace so the run takes a moment, as a real one does.
+let script = (): AgentModel =>
+  scriptedAgentModel(editorialRedesignSteps(), { tokensPerSecond: 1500 });
+const host = await startStudioHost({ model: () => script() });
 const studio = await openStudio(browser, host);
 const { page } = studio;
 const parity: { route: string; viewport: string; difference: number }[] = [];
@@ -470,6 +485,75 @@ try {
       .innerText()
       .catch(() => '');
     assert(!source.includes('rgb(250, 240, 200)'), 'the editor still shows the old file');
+  });
+
+  const PAPER = 'rgb(246, 241, 231)';
+  const WHITE = 'rgb(255, 255, 255)';
+  const generate = async (prompt: string) => {
+    await page.getByRole('tab', { name: 'AI' }).click();
+    await page.getByLabel('Describe the design you want').fill(prompt);
+    await page.getByRole('button', { name: 'Generate' }).click();
+  };
+  const runStatus = () => page.locator('.studio-ai-run').getAttribute('data-status');
+
+  await check('a stopped AI run keeps its last valid design to keep or discard', async () => {
+    await studio.go('/');
+    // The palette change, then a model that never answers until it is cancelled.
+    script = () => scriptedAgentModel([...editorialRedesignSteps().slice(0, 2), hang]);
+    const before = await studio.sequence();
+    await generate('A warm paper palette');
+    await studio.nextPage(before);
+    assert((await studio.background()) === PAPER, `background ${await studio.background()}`);
+    assert((await runStatus()) === 'running', `run ${String(await runStatus())}`);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForSelector('.studio-ai-run[data-status="cancelled"]');
+    await page.getByRole('button', { name: 'Keep it' }).waitFor();
+    const kept = await studio.sequence();
+    await page.getByRole('button', { name: 'Discard' }).click();
+    await studio.nextPage(kept);
+    assert((await studio.background()) === WHITE, `background ${await studio.background()}`);
+    await page.waitForFunction(
+      () => document.querySelector('.studio-status')?.textContent === 'Saved',
+    );
+  });
+
+  await check('an AI redesign updates the preview step by step, then saves it', async () => {
+    script = () => scriptedAgentModel(editorialRedesignSteps(), { tokensPerSecond: 1500 });
+    const before = await studio.sequence();
+    await generate('Redesign it as an editorial journal');
+    // The palette shows while the agent still works on the structure.
+    const first = await studio.nextPage(before);
+    assert((await runStatus()) === 'running', `run ${String(await runStatus())}`);
+    assert((await page.locator('.studio-editor[inert]').count()) === 1, 'editor not locked');
+    assert(
+      (await page.getByRole('button', { name: 'Save' }).isDisabled()) &&
+        (await page.getByRole('button', { name: 'Undo' }).isDisabled()),
+      'revision actions not locked',
+    );
+    const second = await studio.nextPage(first.sequence);
+    await page.waitForSelector('.studio-ai-run[data-status="completed"]');
+    assert(second.sequence > first.sequence, 'one preview update only');
+    assert((await studio.background()) === PAPER, `background ${await studio.background()}`);
+    assert((await studio.preview().locator('.masthead h1').count()) === 1, 'no editorial masthead');
+    // Each step once, in order (the stream is followed once, not replayed).
+    const steps = await page.locator('.studio-ai-activity > li').allInnerTexts();
+    assert(
+      steps.join('|') ===
+        'Reading styles/theme.css|Updating styles/theme.css|Updating templates/home.liquid, styles/theme.css',
+      `activity: ${steps.join('|')}`,
+    );
+    const said = await page.locator('.studio-ai-text').innerText();
+    assert(
+      said.split('Let me look at the current styles first.').length === 2,
+      `assistant text repeated: ${said}`,
+    );
+    await page.waitForFunction(
+      () => document.querySelector('.studio-status')?.textContent === 'Saved',
+    );
+    assert((await page.locator('.studio-editor[inert]').count()) === 0, 'editor still locked');
+    await page.getByRole('tab', { name: 'History' }).click();
+    const top = await page.locator('.studio-history > li').first().innerText();
+    assert(top.includes('ai') && top.includes('editorial journal'), `history: ${top}`);
   });
 
   await check('no errors in the Studio page', () => {

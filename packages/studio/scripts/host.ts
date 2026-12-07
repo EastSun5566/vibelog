@@ -9,7 +9,10 @@ import { serve, type ServerType } from '@hono/node-server';
 import type { Hono } from 'hono';
 import {
   closeSearch,
+  createAgentModel,
   createContentSnapshot,
+  createGenerationService,
+  createMemoryGenerationStore,
   createMemoryDesignStore,
   createMemoryDraftPointer,
   createMemoryPreviewSessionStore,
@@ -18,12 +21,21 @@ import {
   createRenderer,
   loadBundledDesign,
   readSourceArtifact,
+  type AgentBudgets,
+  type AgentModel,
   type ContentSnapshot,
   type DesignStore,
   type DraftPointer,
+  type GenerationService,
+  type GenerationStore,
+  type PreviewService,
   type Renderer,
 } from '@vibelog/engine';
-import { syntheticContent } from '@vibelog/engine/testing';
+import {
+  editorialRedesignSteps,
+  scriptedAgentModel,
+  syntheticContent,
+} from '@vibelog/engine/testing';
 import { createPreviewApp, createStudioApp } from '../src/server/index.js';
 
 export const BLOG_ID = 'dev-blog';
@@ -36,7 +48,33 @@ export interface StudioHost {
   renderer: Renderer;
   designs: DesignStore;
   drafts: DraftPointer;
+  preview: PreviewService;
+  generations: GenerationService;
+  generationStore: GenerationStore;
   close(): Promise<void>;
+}
+
+export interface StudioHostOptions {
+  posts?: number;
+  studioPort?: number;
+  previewPort?: number;
+  /**
+   * The design agent's model. By default a scripted model that always makes the same
+   * editorial redesign (no API key, no network); `VIBELOG_AI_PROVIDER` and `VIBELOG_AI_MODEL`
+   * select a real provider, whose key comes from the provider's usual environment variable.
+   */
+  model?: () => AgentModel;
+  /** How fast the scripted model streams. */
+  tokensPerSecond?: number;
+  budgets?: Partial<AgentBudgets>;
+}
+
+function defaultModel(options: StudioHostOptions): () => AgentModel {
+  const provider = process.env.VIBELOG_AI_PROVIDER;
+  const modelId = process.env.VIBELOG_AI_MODEL;
+  if (provider && modelId) return () => createAgentModel(provider, modelId);
+  return () =>
+    scriptedAgentModel(editorialRedesignSteps(), { tokensPerSecond: options.tokensPerSecond });
 }
 
 function listen(
@@ -52,9 +90,7 @@ function listen(
 }
 
 /** Two origins: different hostnames as well as ports, so they share no cookies either. */
-export async function startStudioHost(
-  options: { posts?: number; studioPort?: number; previewPort?: number } = {},
-): Promise<StudioHost> {
+export async function startStudioHost(options: StudioHostOptions = {}): Promise<StudioHost> {
   const fixture = await readSourceArtifact(
     join(import.meta.dirname, '..', '..', 'engine', 'fixtures', 'source'),
   );
@@ -94,6 +130,14 @@ export async function startStudioHost(
     studioOrigin,
     search: createPreviewSearchCache({ directory: search }),
   });
+  const generationStore = createMemoryGenerationStore();
+  const model = options.model ?? defaultModel(options);
+  const generations = createGenerationService({
+    preview: service,
+    store: generationStore,
+    model: () => model(),
+    budgets: options.budgets,
+  });
   apps = {
     preview: createPreviewApp({ service, studioOrigin }),
     studio: createStudioApp({
@@ -102,6 +146,7 @@ export async function startStudioHost(
       previewOrigin,
       authenticate: () => Promise.resolve({ userId: 'dev', blogIds: [BLOG_ID] }),
       clientDir: join(import.meta.dirname, '..', 'dist', 'client'),
+      generations: { service: generations, store: generationStore },
     }),
   };
   return {
@@ -111,6 +156,9 @@ export async function startStudioHost(
     renderer,
     designs,
     drafts,
+    preview: service,
+    generations,
+    generationStore,
     async close() {
       await Promise.all(
         [preview.server, studio.server].map((server) => new Promise((done) => server.close(done))),
