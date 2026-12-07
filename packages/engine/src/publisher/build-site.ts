@@ -33,6 +33,8 @@ export interface BuildSiteInput {
 export interface BuildSiteResult {
   files: string[];
   pages: number;
+  /** The design's stylesheet in the release, e.g. `/assets/theme-0123abcd.css`. */
+  designCssPath: string;
   warnings: Diagnostic[];
   timings: Record<'render' | 'files' | 'search', number>;
 }
@@ -130,5 +132,11 @@ async function publish(input: BuildSiteInput, renderer: Renderer): Promise<Build
     await writeSearchIndex(content, join(root, 'pagefind'));
     timings.search = performance.now() - started;
   }
-  return { files: [...files.keys()].sort(), pages: pages.length, warnings, timings };
+  return {
+    files: [...files.keys()].sort(),
+    pages: pages.length,
+    designCssPath: design.cssPath,
+    warnings,
+    timings,
+  };
 }

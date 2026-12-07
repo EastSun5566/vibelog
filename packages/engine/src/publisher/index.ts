@@ -8,3 +8,7 @@ export {
   renderRss,
   renderSitemaps,
 } from './feeds.js';
+export { findHidingRules } from './css-visibility.js';
+export type { ElementInfo, HidingRule } from './css-visibility.js';
+export { RELEASE_LIMITS, releaseContentType, scanRelease, validateRelease } from './release.js';
+export type { ReleaseExpectation, ReleaseFile, ReleaseManifest } from './release.js';

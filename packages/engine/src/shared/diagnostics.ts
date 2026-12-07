@@ -39,6 +39,15 @@ export function error(
   return diagnostic;
 }
 
+export function warning(
+  code: string,
+  message: string,
+  path?: string,
+  details: Pick<Diagnostic, 'line' | 'column' | 'excerpt' | 'route'> = {},
+): Diagnostic {
+  return { ...error(code, message, path, details), severity: 'warning' };
+}
+
 export function hasErrors(diagnostics: readonly Diagnostic[]): boolean {
   return diagnostics.some((item) => item.severity === 'error');
 }
