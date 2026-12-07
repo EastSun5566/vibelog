@@ -235,9 +235,8 @@ export const publishedReleases = pgTable(
     blogId: uuid('blog_id')
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
-    themeRevisionId: uuid('theme_revision_id')
-      .notNull()
-      .references(() => themeRevisions.id),
+    /** The V2 theme a V2 release was built from. Null on V3 releases. */
+    themeRevisionId: uuid('theme_revision_id').references(() => themeRevisions.id),
     contentVersion: integer('content_version').notNull().default(0),
     snapshot: jsonb('snapshot').$type<Record<string, unknown> | null>(),
     artifactId: uuid('artifact_id')
@@ -248,6 +247,8 @@ export const publishedReleases = pgTable(
     engineVersion: text('engine_version'),
     contentSnapshotId: uuid('content_snapshot_id'),
     designRevisionV3Id: uuid('design_revision_v3_id'),
+    /** V3 releases: the hash of the validated release manifest the uploaded files match. */
+    manifestHash: text('manifest_hash'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -262,10 +263,11 @@ export const publishedReleases = pgTable(
       columns: [table.blogId, table.designRevisionV3Id],
       foreignColumns: [designRevisionsV3.blogId, designRevisionsV3.id],
     }),
-    // A V3 release names all three, a V2 release none.
+    // A V2 release names its theme and nothing of V3; a V3 release names everything of V3 and
+    // no theme.
     check(
       'published_releases_v3_check',
-      sql`(${table.engineVersion} is null) = (${table.contentSnapshotId} is null) and (${table.engineVersion} is null) = (${table.designRevisionV3Id} is null)`,
+      sql`case when ${table.engineVersion} is null then ${table.themeRevisionId} is not null and ${table.contentSnapshotId} is null and ${table.designRevisionV3Id} is null and ${table.manifestHash} is null else ${table.themeRevisionId} is null and ${table.contentSnapshotId} is not null and ${table.designRevisionV3Id} is not null and ${table.manifestHash} is not null and ${table.manifestHash} ~ '^[0-9a-f]{64}$' end`,
     ),
     uniqueIndex('published_releases_one_active')
       .on(table.blogId)

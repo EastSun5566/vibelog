@@ -110,12 +110,28 @@ export interface ReleaseSnapshot {
 export interface PublishedReleaseRecord {
   id: string;
   blogId: string;
-  themeRevisionId: string;
+  /** The V2 theme the release was built from; null for a V3 release. */
+  themeRevisionId: string | null;
   contentVersion: number;
   snapshot: ReleaseSnapshot | null;
   artifactId: string;
   active: boolean;
+  /** V3 only: the engine, content snapshot, design revision and validated manifest. */
+  engineVersion: string | null;
+  contentSnapshotId: string | null;
+  designRevisionV3Id: string | null;
+  manifestHash: string | null;
   createdAt: string;
+}
+/** A V3 release as the engine's publisher records it, before it is made live. */
+export interface V3ReleaseInput {
+  id: string;
+  blogId: string;
+  artifactId: string;
+  engineVersion: string;
+  contentSnapshotId: string;
+  designRevisionV3Id: string;
+  manifestHash: string;
 }
 export interface PreviewSessionRecord {
   tokenHash: string;
@@ -1682,6 +1698,79 @@ export class AppDatabase {
       .from(schema.publishedReleases)
       .where(and(eq(schema.publishedReleases.id, id), eq(schema.publishedReleases.blogId, blogId)));
     return row ? mapRelease(row) : null;
+  }
+  /**
+   * Records an uploaded V3 release, not live. Its artifact must be ready and belong to the blog,
+   * as must its content snapshot and design revision (the foreign keys check those).
+   */
+  async recordV3Release(input: V3ReleaseInput): Promise<PublishedReleaseRecord> {
+    return this.db.transaction(async (tx) => {
+      const [artifact] = await tx
+        .select({ id: schema.artifacts.id })
+        .from(schema.artifacts)
+        .where(
+          and(
+            eq(schema.artifacts.id, input.artifactId),
+            eq(schema.artifacts.blogId, input.blogId),
+            eq(schema.artifacts.kind, 'release'),
+            eq(schema.artifacts.state, 'ready'),
+          ),
+        );
+      if (!artifact) throw new Error('The release artifact is not a ready release of this blog');
+      const [release] = await tx
+        .insert(schema.publishedReleases)
+        .values({ ...input, active: false })
+        .returning();
+      if (!release) throw new Error('The release was not recorded');
+      return mapRelease(release);
+    });
+  }
+  /**
+   * Makes a release live only if `expectedActiveId` is still the live release (null: none is),
+   * as one compare-and-swap. The blog row is locked first, so concurrent activations of one blog
+   * run one after another and the second sees what the first did. Returns false, changing
+   * nothing, when the live release is not the expected one.
+   */
+  async activateReleaseIfLive(
+    id: string,
+    blogId: string,
+    expectedActiveId: string | null,
+  ): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [blog] = await tx
+        .select({ id: schema.blogs.id })
+        .from(schema.blogs)
+        .where(eq(schema.blogs.id, blogId))
+        .for('update');
+      if (!blog) throw new Error('Blog not found');
+      const [release] = await tx
+        .select({ id: schema.publishedReleases.id })
+        .from(schema.publishedReleases)
+        .where(
+          and(eq(schema.publishedReleases.id, id), eq(schema.publishedReleases.blogId, blogId)),
+        );
+      if (!release) throw new Error('Release not found');
+      const [active] = await tx
+        .select({ id: schema.publishedReleases.id })
+        .from(schema.publishedReleases)
+        .where(
+          and(
+            eq(schema.publishedReleases.blogId, blogId),
+            eq(schema.publishedReleases.active, true),
+          ),
+        );
+      if ((active?.id ?? null) !== expectedActiveId) return false;
+      if (active?.id === id) return true;
+      await tx
+        .update(schema.publishedReleases)
+        .set({ active: false })
+        .where(eq(schema.publishedReleases.blogId, blogId));
+      await tx
+        .update(schema.publishedReleases)
+        .set({ active: true })
+        .where(eq(schema.publishedReleases.id, id));
+      return true;
+    });
   }
   async activateExistingRelease(id: string, blogId: string): Promise<PublishedReleaseRecord> {
     return this.db.transaction(async (tx) => {

@@ -47,10 +47,10 @@ describe.skipIf(!url)('V3 schema', () => {
   const blogB = randomUUID();
   const workspace = hash(`workspace-${randomUUID()}`);
 
-  async function addBlog(id: string, name: string) {
+  async function addBlog(id: string, name: string, owner = userId) {
     await db.insert(blogs).values({
       id,
-      userId,
+      userId: owner,
       username: name,
       hackmdUsername: name,
       state: 'ready',
@@ -187,31 +187,119 @@ describe.skipIf(!url)('V3 schema', () => {
       db.insert(publishedReleases).values({
         id: randomUUID(),
         blogId: blogA,
-        themeRevisionId: themeId,
         artifactId: snapshot.artifactId,
         ...values,
       });
-    expect(await violation(release({}))).toBe('accepted');
-    expect(await violation(release({ engineVersion: '3.0' }))).toBe(CHECK);
-    expect(
-      await violation(
-        release({
-          engineVersion: '3.0',
-          contentSnapshotId: snapshot.id,
-          designRevisionV3Id: revision,
-        }),
-      ),
-    ).toBe('accepted');
+    const v3 = {
+      engineVersion: '3.0',
+      contentSnapshotId: snapshot.id,
+      designRevisionV3Id: revision,
+      manifestHash: hash('manifest'),
+    };
+    expect(await violation(release({ themeRevisionId: themeId }))).toBe('accepted');
+    // A V2 release needs its theme and nothing of V3.
+    expect(await violation(release({}))).toBe(CHECK);
+    expect(await violation(release({ themeRevisionId: themeId, manifestHash: hash('x') }))).toBe(
+      CHECK,
+    );
+    // A V3 release needs all of V3 and no theme.
+    expect(await violation(release({ engineVersion: '3.0', themeRevisionId: themeId }))).toBe(
+      CHECK,
+    );
+    expect(await violation(release(v3))).toBe('accepted');
+    expect(await violation(release({ ...v3, themeRevisionId: themeId }))).toBe(CHECK);
+    expect(await violation(release({ ...v3, manifestHash: null }))).toBe(CHECK);
+    expect(await violation(release({ ...v3, manifestHash: 'not-a-hash' }))).toBe(CHECK);
     const foreign = await addSnapshot(blogB);
-    expect(
-      await violation(
-        release({
+    expect(await violation(release({ ...v3, contentSnapshotId: foreign.id }))).toBe(FOREIGN_KEY);
+  });
+
+  describe('V3 release activation', () => {
+    async function readyRelease(blogId: string) {
+      const artifactId = randomUUID();
+      await db.insert(artifacts).values({
+        id: artifactId,
+        blogId,
+        kind: 'release',
+        keyPrefix: `test/${artifactId}`,
+        state: 'ready',
+      });
+      return database.recordV3Release({
+        id: randomUUID(),
+        blogId,
+        artifactId,
+        engineVersion: '3.0',
+        contentSnapshotId: (await addSnapshot(blogId)).id,
+        designRevisionV3Id: await addRevision(blogId),
+        manifestHash: hash(artifactId),
+      });
+    }
+    const live = async (blogId: string) => (await database.getActiveRelease(blogId))?.id ?? null;
+
+    it('records a release inactive, with its V3 identity', async () => {
+      const release = await readyRelease(blogA);
+      expect(release).toMatchObject({
+        active: false,
+        themeRevisionId: null,
+        engineVersion: '3.0',
+        manifestHash: expect.stringMatching(/^[0-9a-f]{64}$/u) as unknown,
+      });
+      expect(await database.getRelease(release.id, blogA)).toEqual(release);
+    });
+
+    it("refuses another blog's artifact and artifacts that are not ready releases", async () => {
+      const foreign = await addSnapshot(blogB);
+      await expect(
+        database.recordV3Release({
+          id: randomUUID(),
+          blogId: blogA,
+          artifactId: foreign.artifactId,
           engineVersion: '3.0',
-          contentSnapshotId: foreign.id,
-          designRevisionV3Id: revision,
+          contentSnapshotId: (await addSnapshot(blogA)).id,
+          designRevisionV3Id: await addRevision(blogA),
+          manifestHash: hash('foreign'),
         }),
-      ),
-    ).toBe(FOREIGN_KEY);
+      ).rejects.toThrow(/not a ready release/u);
+    });
+
+    it('activates with a compare-and-swap and rolls back through the V2 path', async () => {
+      const blogId = randomUUID();
+      const owner = randomUUID();
+      await db.insert(user).values({ id: owner, name: 'CAS', email: `${owner}@example.com` });
+      await addBlog(blogId, `v3cas-${blogId.slice(0, 8)}`, owner);
+      const first = await readyRelease(blogId);
+      const second = await readyRelease(blogId);
+      expect(await database.activateReleaseIfLive(first.id, blogId, second.id)).toBe(false);
+      expect(await live(blogId)).toBeNull();
+      expect(await database.activateReleaseIfLive(first.id, blogId, null)).toBe(true);
+      expect(await database.activateReleaseIfLive(second.id, blogId, null)).toBe(false);
+      expect(await database.activateReleaseIfLive(second.id, blogId, first.id)).toBe(true);
+      expect(await live(blogId)).toBe(second.id);
+      // Rollback in the V2 editor works on V3 releases too.
+      await database.activateExistingRelease(first.id, blogId);
+      expect(await live(blogId)).toBe(first.id);
+      await expect(database.activateReleaseIfLive(randomUUID(), blogId, first.id)).rejects.toThrow(
+        /Release not found/u,
+      );
+      await db.delete(blogs).where(eq(blogs.id, blogId));
+      await db.delete(user).where(eq(user.id, owner));
+    });
+
+    it('lets exactly one of many racing activations win', async () => {
+      const blogId = randomUUID();
+      const owner = randomUUID();
+      await db.insert(user).values({ id: owner, name: 'Race', email: `${owner}@example.com` });
+      await addBlog(blogId, `v3race-${blogId.slice(0, 8)}`, owner);
+      const releases = await Promise.all(Array.from({ length: 6 }, () => readyRelease(blogId)));
+      const results = await Promise.all(
+        releases.map((release) => database.activateReleaseIfLive(release.id, blogId, null)),
+      );
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const winner = releases[results.indexOf(true)];
+      expect(await live(blogId)).toBe(winner?.id);
+      await db.delete(blogs).where(eq(blogs.id, blogId));
+      await db.delete(user).where(eq(user.id, owner));
+    });
   });
 
   it('accepts content artifacts and still rejects unknown kinds', async () => {

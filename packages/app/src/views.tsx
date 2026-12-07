@@ -1176,7 +1176,9 @@ export function editorPage(input: EditorPageInput) {
     ids.map((id, index) => ({ id, index, region, count: ids.length, section: home.sections[id] })),
   );
   const designsById = new Map(designs.map((design) => [design.id, design]));
-  const liveDesign = published ? designsById.get(published.themeRevisionId) : undefined;
+  const liveDesign = published?.themeRevisionId
+    ? designsById.get(published.themeRevisionId)
+    : undefined;
   const busy = Boolean(
     input.operation &&
     (input.operation.status === 'queued' || input.operation.status === 'running'),
@@ -2162,7 +2164,9 @@ export function editorPage(input: EditorPageInput) {
                   </summary>
                   <div class="disclosure-body revision-list">
                     {releases.map((release) => {
-                      const theme = designsById.get(release.themeRevisionId);
+                      const theme = release.themeRevisionId
+                        ? designsById.get(release.themeRevisionId)
+                        : undefined;
                       return (
                         <div class="revision">
                           <div>

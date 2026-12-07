@@ -68,6 +68,10 @@ const release = (
   snapshot: createReleaseSnapshot(source),
   artifactId: '77777777-7777-4777-8777-777777777777',
   active: true,
+  engineVersion: null,
+  contentSnapshotId: null,
+  designRevisionV3Id: null,
+  manifestHash: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   ...overrides,
 });
