@@ -14,6 +14,7 @@ import {
   OperationLeaseLostError,
 } from '../src/database.js';
 import { AppOperationExecutor, OutboxDispatcher, RetryableOperationError } from '../src/jobs.js';
+import type { V3Runtime } from '../src/v3/runtime.js';
 import { loadWorkerConfig } from '../src/config.js';
 import { smokeWorker } from '../scripts/worker-smoke.js';
 import { CloudTasksRequestVerifier } from '../src/adapters/cloud-tasks-request-verifier.js';
@@ -358,7 +359,8 @@ describe.skipIf(!url)('operation crash recovery', () => {
       readObject: () => Promise.resolve(null),
       deleteArtifact: () => Promise.resolve(),
     };
-    return new AppOperationExecutor(database, artifacts, config);
+    // Never reached: the claim fails before any work.
+    return new AppOperationExecutor(database, artifacts, config, {} as V3Runtime);
   }
   it('reopens one crashed delivery and fences all writes from the previous attempt', async () => {
     const { operation, blog } = await fixture();

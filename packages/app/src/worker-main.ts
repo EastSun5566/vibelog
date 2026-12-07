@@ -56,6 +56,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   pollController.abort();
   await closeHttpServer(server);
   await polling;
+  await dependencies.v3.close();
   await dependencies.database.close();
 }
 for (const signal of ['SIGINT', 'SIGTERM'] as const)

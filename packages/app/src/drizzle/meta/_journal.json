@@ -78,6 +78,13 @@
       "when": 1796664315658,
       "tag": "0010_v3_sessions_and_generations",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796664646490,
+      "tag": "0011_design_generation_operations",
+      "breakpoints": true
     }
   ]
 }

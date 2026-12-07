@@ -7,10 +7,11 @@ const OPERATION_LABELS: Record<OperationRecord['type'], string> = {
   apply_design: 'Apply design',
   activate_design: 'Restore design',
   publish: 'Publish site',
+  design_generation: 'AI design',
 };
 
 const PENDING_MESSAGES: Record<OperationRecord['type'], Record<'queued' | 'running', string>> = {
-  sync: { queued: 'Waiting to sync…', running: 'Reading HackMD and building the preview…' },
+  sync: { queued: 'Waiting to sync…', running: 'Reading HackMD and preparing your posts…' },
   generate_design: {
     queued: 'Waiting for AI design generation…',
     running: 'AI is shaping your design…',
@@ -21,6 +22,10 @@ const PENDING_MESSAGES: Record<OperationRecord['type'], Record<'queued' | 'runni
     running: 'Rebuilding the selected design…',
   },
   publish: { queued: 'Waiting to publish…', running: 'Building a new live release…' },
+  design_generation: {
+    queued: 'Waiting for the design agent…',
+    running: 'The design agent is editing your design…',
+  },
 };
 
 const OPERATION_MAX: Partial<Record<OperationType, number>> = {

@@ -16,7 +16,8 @@ export type OperationType =
   | 'generate_design'
   | 'apply_design'
   | 'activate_design'
-  | 'publish';
+  | 'publish'
+  | 'design_generation';
 export type OperationStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 export type OperationProgress =
   | { kind: 'indeterminate' }
@@ -1127,7 +1128,7 @@ export class AppDatabase {
     });
   }
 
-  private async createOperation(
+  async createOperation(
     userId: string,
     blogId: string,
     type: OperationType,
@@ -1700,6 +1701,176 @@ export class AppDatabase {
       return mapRelease(release);
     });
   }
+  /**
+   * Finishes a V3 sync: the blog's details and post list for the dashboard, the new source
+   * artifact, and the content snapshot the draft and the next publish use, in one transaction.
+   */
+  async completeV3SyncOperation(
+    lease: OperationLease,
+    metadata: {
+      title: string;
+      description: string;
+      author: string;
+      language: string;
+      sourceArtifactId: string;
+      contentSnapshotId: string;
+      contentProfile: ContentProfile;
+      contentManifest: SyncedPostSummary[];
+    },
+    result: Record<string, unknown>,
+  ): Promise<void> {
+    const manifest = contentManifestSchema
+      .parse(metadata.contentManifest)
+      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.slug.localeCompare(b.slug));
+    const profile = contentProfileSchema.parse(metadata.contentProfile);
+    await this.db.transaction(async (tx) => {
+      const [operation] = await tx
+        .select()
+        .from(schema.operations)
+        .where(and(ownedLease(lease), eq(schema.operations.type, 'sync')))
+        .for('update');
+      if (!operation) throw new OperationLeaseLostError();
+      const ready = await tx
+        .update(schema.artifacts)
+        .set({ state: 'ready', readyAt: new Date() })
+        .where(
+          and(
+            eq(schema.artifacts.id, metadata.sourceArtifactId),
+            eq(schema.artifacts.blogId, operation.blogId),
+            eq(schema.artifacts.state, 'uploading'),
+          ),
+        )
+        .returning({ id: schema.artifacts.id });
+      if (ready.length !== 1) throw new Error('Uploading source artifact not found');
+      const [blog] = await tx
+        .select({ sourceArtifactId: schema.blogs.sourceArtifactId })
+        .from(schema.blogs)
+        .where(eq(schema.blogs.id, operation.blogId));
+      const now = new Date();
+      await tx
+        .update(schema.blogs)
+        .set({
+          title: metadata.title,
+          description: metadata.description,
+          author: metadata.author,
+          language: metadata.language,
+          contentProfile: profile,
+          contentManifest: manifest,
+          lastSyncedAt: now,
+          contentVersion: sql`${schema.blogs.contentVersion} + 1`,
+          state: 'ready',
+          lastError: null,
+          sourceArtifactId: metadata.sourceArtifactId,
+          updatedAt: now,
+        })
+        .where(
+          and(eq(schema.blogs.id, operation.blogId), eq(schema.blogs.userId, operation.userId)),
+        );
+      await tx
+        .insert(schema.blogV3State)
+        .values({
+          blogId: operation.blogId,
+          contentSnapshotId: metadata.contentSnapshotId,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: schema.blogV3State.blogId,
+          set: { contentSnapshotId: metadata.contentSnapshotId, updatedAt: now },
+        });
+      if (blog?.sourceArtifactId && blog.sourceArtifactId !== metadata.sourceArtifactId)
+        await tx
+          .update(schema.artifacts)
+          .set({ state: 'cleanup_pending' })
+          .where(eq(schema.artifacts.id, blog.sourceArtifactId));
+      await tx
+        .update(schema.operations)
+        .set({
+          status: 'succeeded',
+          result,
+          errorMessage: null,
+          leaseExpiresAt: null,
+          updatedAt: now,
+        })
+        .where(eq(schema.operations.id, lease.id));
+    });
+  }
+  /** Marks a claimed operation succeeded; its work was recorded elsewhere (a release, a run). */
+  async completeOperation(lease: OperationLease, result: Record<string, unknown>): Promise<void> {
+    const [row] = await this.db
+      .update(schema.operations)
+      .set({
+        status: 'succeeded',
+        result,
+        errorMessage: null,
+        leaseExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(ownedLease(lease))
+      .returning({ id: schema.operations.id });
+    if (!row) throw new OperationLeaseLostError();
+  }
+  /**
+   * Queues a V3 publish of the blog's current content and draft design. `expectedLiveId` is the
+   * release the writer saw live: if another goes live first, the publish fails instead of
+   * replacing it. Returns null when that exact content and design are already live.
+   */
+  async createV3PublishOperation(
+    userId: string,
+    blogId: string,
+    input: { expectedLiveId: string | null; previewPath?: string },
+  ): Promise<OperationRecord | null> {
+    return this.transaction(async (db) => {
+      const [blog] = await db.db
+        .select()
+        .from(schema.blogs)
+        .where(and(eq(schema.blogs.id, blogId), eq(schema.blogs.userId, userId)))
+        .for('update');
+      if (!blog) throw new Error('Blog not found');
+      if (blog.state === 'deleting') throw new BlogConnectionConflictError('deletion_in_progress');
+      const [state] = await db.db
+        .select()
+        .from(schema.blogV3State)
+        .where(eq(schema.blogV3State.blogId, blogId));
+      if (!state?.contentSnapshotId || !state.draftDesignRevisionId)
+        throw new BlogConnectionConflictError('draft_not_ready');
+      if (await db.getActiveOperation(blogId, userId))
+        throw new BlogConnectionConflictError('operation_in_progress');
+      const live = await db.getActiveRelease(blogId);
+      if ((live?.id ?? null) !== input.expectedLiveId)
+        throw new BlogConnectionConflictError('state_changed');
+      if (
+        live?.contentSnapshotId === state.contentSnapshotId &&
+        live.designRevisionV3Id === state.draftDesignRevisionId
+      )
+        return null;
+      return db.createOperation(userId, blogId, 'publish', {
+        engine: 'v3',
+        contentSnapshotId: state.contentSnapshotId,
+        designRevisionId: state.draftDesignRevisionId,
+        expectedLiveId: input.expectedLiveId,
+        previewPath: input.previewPath ?? '/',
+      });
+    });
+  }
+  /** Queues the worker's run of a V3 generation; fails while the blog has other work queued. */
+  async createGenerationOperation(
+    userId: string,
+    blogId: string,
+    generationId: string,
+  ): Promise<OperationRecord> {
+    return this.transaction(async (db) => {
+      const [blog] = await db.db
+        .select({ state: schema.blogs.state })
+        .from(schema.blogs)
+        .where(and(eq(schema.blogs.id, blogId), eq(schema.blogs.userId, userId)))
+        .for('update');
+      if (!blog) throw new Error('Blog not found');
+      if (blog.state === 'deleting') throw new BlogConnectionConflictError('deletion_in_progress');
+      if (await db.getActiveOperation(blogId, userId))
+        throw new BlogConnectionConflictError('operation_in_progress');
+      return db.createOperation(userId, blogId, 'design_generation', { generationId });
+    });
+  }
   async getActiveRelease(blogId: string): Promise<PublishedReleaseRecord | null> {
     const [row] = await this.db
       .select()
@@ -1895,6 +2066,46 @@ export class AppDatabase {
       .where(and(eq(schema.artifacts.id, id), eq(schema.artifacts.state, 'cleanup_pending')));
   }
 
+  /**
+   * Hands V3 storage nobody can reach any more to artifact cleanup, once it is a day old: content
+   * snapshots that are not a blog's current content, in a kept release, an open Studio session or
+   * an unfinished generation; and uploads that never finished (a crashed sync or publish).
+   */
+  async pruneV3Storage(at = new Date()): Promise<{ snapshots: number; uploads: number }> {
+    const cutoff = new Date(at.getTime() - 24 * 60 * 60_000);
+    return this.db.transaction(async (tx) => {
+      const snapshots = await tx.execute<{ artifact_id: string }>(sql`
+        delete from content_snapshots s
+        where s.created_at < ${cutoff}
+          and not exists (
+            select 1 from blog_v3_state b
+            where b.blog_id = s.blog_id and b.content_snapshot_id = s.id)
+          and not exists (
+            select 1 from published_releases r
+            where r.blog_id = s.blog_id and r.content_snapshot_id = s.id)
+          and not exists (
+            select 1 from preview_sessions_v3 p
+            where p.blog_id = s.blog_id
+              and p.session -> 'session' ->> 'contentSnapshotId' = s.snapshot_hash)
+          and not exists (
+            select 1 from design_generations g
+            where g.blog_id = s.blog_id and g.status in ('queued', 'running')
+              and g.generation ->> 'contentSnapshotId' = s.snapshot_hash)
+        returning s.artifact_id`);
+      const artifactIds = snapshots.rows.map((row) => row.artifact_id);
+      if (artifactIds.length)
+        await tx
+          .update(schema.artifacts)
+          .set({ state: 'cleanup_pending' })
+          .where(inArray(schema.artifacts.id, artifactIds));
+      const uploads = await tx
+        .update(schema.artifacts)
+        .set({ state: 'cleanup_pending' })
+        .where(and(eq(schema.artifacts.state, 'uploading'), lt(schema.artifacts.createdAt, cutoff)))
+        .returning({ id: schema.artifacts.id });
+      return { snapshots: artifactIds.length, uploads: uploads.length };
+    });
+  }
   async pruneTransientData(at = new Date()): Promise<TransientCleanupResult> {
     const operationCutoff = new Date(at.getTime() - 30 * 24 * 60 * 60_000);
     const usageCutoff = operationCutoff.toISOString().slice(0, 10);

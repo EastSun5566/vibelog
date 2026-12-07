@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import {
   readContentSnapshot,
   writeContentSnapshot,
@@ -48,9 +48,17 @@ export interface ContentRepository {
    * already has returns the existing record and writes nothing.
    */
   save(blogId: string, snapshot: ContentSnapshot): Promise<ContentSnapshotRecord>;
-  /** Makes a stored snapshot the content the draft and the next publish use. */
-  setCurrent(blogId: string, snapshotId: string): Promise<void>;
+  /**
+   * Makes a stored snapshot the content the draft and the next publish use. With
+   * `onlyIfMissing`, only for a blog that has no current content yet.
+   */
+  setCurrent(
+    blogId: string,
+    snapshotId: string,
+    options?: { onlyIfMissing?: boolean },
+  ): Promise<void>;
   current(blogId: string): Promise<ContentSnapshotRecord | null>;
+  byId(blogId: string, id: string): Promise<ContentSnapshotRecord | null>;
   byHash(blogId: string, snapshotHash: string): Promise<ContentSnapshotRecord | null>;
   load(record: ContentSnapshotRecord): Promise<ContentSnapshot>;
   /** The engine's view: snapshots by their hash, the current one per blog. */
@@ -161,7 +169,7 @@ export function createContentRepository(options: {
       if (!winner) throw new Error('The content snapshot was not recorded');
       return winner;
     },
-    async setCurrent(blogId, snapshotId) {
+    async setCurrent(blogId, snapshotId, { onlyIfMissing = false } = {}) {
       const now = new Date();
       await database.db
         .insert(schema.blogV3State)
@@ -169,7 +177,15 @@ export function createContentRepository(options: {
         .onConflictDoUpdate({
           target: schema.blogV3State.blogId,
           set: { contentSnapshotId: snapshotId, updatedAt: now },
+          ...(onlyIfMissing ? { setWhere: isNull(schema.blogV3State.contentSnapshotId) } : {}),
         });
+    },
+    async byId(blogId, id) {
+      const [row] = await database.db
+        .select()
+        .from(schema.contentSnapshots)
+        .where(and(eq(schema.contentSnapshots.blogId, blogId), eq(schema.contentSnapshots.id, id)));
+      return row ? mapRecord(row) : null;
     },
     current,
     byHash,

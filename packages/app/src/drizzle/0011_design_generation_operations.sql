@@ -1,0 +1,2 @@
+ALTER TABLE "operations" DROP CONSTRAINT "operations_type_check";--> statement-breakpoint
+ALTER TABLE "operations" ADD CONSTRAINT "operations_type_check" CHECK ("operations"."type" in ('sync','generate_design','apply_design','activate_design','publish','design_generation'));

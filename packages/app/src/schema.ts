@@ -187,7 +187,15 @@ export const operations = pgTable(
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
     type: text('type', {
-      enum: ['sync', 'generate_design', 'apply_design', 'activate_design', 'publish'],
+      // The design types are V2's; old rows keep them. `design_generation` runs a V3 agent run.
+      enum: [
+        'sync',
+        'generate_design',
+        'apply_design',
+        'activate_design',
+        'publish',
+        'design_generation',
+      ],
     }).notNull(),
     status: text('status', { enum: ['queued', 'running', 'succeeded', 'failed'] }).notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
@@ -205,7 +213,7 @@ export const operations = pgTable(
     index('operations_claim_idx').on(table.status, table.leaseExpiresAt),
     check(
       'operations_type_check',
-      sql`${table.type} in ('sync','generate_design','apply_design','activate_design','publish')`,
+      sql`${table.type} in ('sync','generate_design','apply_design','activate_design','publish','design_generation')`,
     ),
     check(
       'operations_status_check',

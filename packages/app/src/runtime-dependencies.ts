@@ -12,14 +12,28 @@ import {
 } from './jobs.js';
 import { DurablePreviewWorker, ProfilePreviewExecutor } from './profile-preview-jobs.js';
 import { ProfilePreviewStore } from './profile-preview.js';
+import { createV3Runtime } from './v3/runtime.js';
+import { createPlaywrightInspector } from '@vibelog/engine/inspection';
 
 function createCoreRuntimeDependencies(config: OperationRuntimeConfig) {
   const database = new AppDatabase(config.databaseUrl);
   const artifactStore = createArtifactStore(config.objectStore);
-  const executor = new AppOperationExecutor(database, artifactStore, config);
+  const v3 = createV3Runtime({
+    database,
+    artifacts: artifactStore,
+    config,
+    studioOrigin: config.appOrigin,
+    // The web process queues generations; whichever process runs the operation executes them.
+    scheduleGenerations: true,
+    inspector:
+      config.inspection === 'chromium'
+        ? createPlaywrightInspector({ executablePath: process.env.CHROMIUM_PATH })
+        : undefined,
+  });
+  const executor = new AppOperationExecutor(database, artifactStore, config, v3);
   const previews = new ProfilePreviewStore(database);
   const previewExecutor = new ProfilePreviewExecutor(previews, artifactStore, config);
-  return { database, artifactStore, executor, previews, previewExecutor };
+  return { database, artifactStore, v3, executor, previews, previewExecutor };
 }
 export function createWebRuntimeDependencies(config: AppConfig) {
   const core = createCoreRuntimeDependencies(config);
