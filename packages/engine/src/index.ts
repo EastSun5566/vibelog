@@ -8,6 +8,41 @@ export {
   workspaceHash,
 } from './design/workspace.js';
 export { loadBundledDesign } from './design/defaults.js';
+export {
+  applyWorkspaceChanges,
+  listWorkspaceFiles,
+  MAX_CHANGES,
+  readWorkspaceFile,
+} from './design/changes.js';
+export type {
+  ApplyChangesInput,
+  ChangeResult,
+  WorkspaceChange,
+  WorkspaceFile,
+} from './design/changes.js';
+export {
+  createMemoryDesignStore,
+  DesignStoreError,
+  MAX_REVISION_PAGE,
+  saveDesignRevision,
+} from './design/revisions.js';
+export type {
+  DesignRevision,
+  DesignRevisionSource,
+  DesignStore,
+  NewDesignRevision,
+} from './design/revisions.js';
+export {
+  applyTransaction,
+  initialWorkspaceState,
+  representativeRoutes,
+} from './workspace/transaction.js';
+export type {
+  TransactionInput,
+  TransactionResult,
+  WorkspaceState,
+} from './workspace/transaction.js';
+export { ENGINE_VERSION } from './version.js';
 export type { CompileResult, DesignSummary } from './renderer/compile-design.js';
 export { createRenderer, RENDERER_VERSION } from './renderer/renderer.js';
 export type { Renderer, RendererOptions, RendererStats } from './renderer/renderer.js';
