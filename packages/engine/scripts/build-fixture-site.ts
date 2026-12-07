@@ -13,7 +13,7 @@ import {
   publishSite,
   readSourceArtifact,
 } from '../src/index.js';
-import { syntheticContent } from './synthetic.js';
+import { syntheticContent } from '../src/testing/synthetic.js';
 
 const args = process.argv.slice(2);
 const release = args[0] === '--release';

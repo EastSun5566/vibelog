@@ -1,7 +1,7 @@
 // Deterministic synthetic posts for pagination checks and benchmarks. Each post mixes the
 // features real posts use: CJK and English prose, headings, a fenced code block, a list,
 // and every fifth post a math block.
-import type { RawContent, RawPost, Tag } from '../src/content/index.js';
+import type { RawContent, RawPost, Tag } from '../content/index.js';
 
 const TAGS: Tag[] = [
   'Design',

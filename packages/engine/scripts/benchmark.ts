@@ -21,7 +21,7 @@ import {
   type Renderer,
   type RenderPageInput,
 } from '../src/index.js';
-import { syntheticContent, syntheticPost } from './synthetic.js';
+import { syntheticContent, syntheticPost } from '../src/testing/synthetic.js';
 
 const SIZES = [10, 100, 1000];
 const RENDER_SAMPLES = 200;
