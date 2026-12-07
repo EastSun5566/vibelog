@@ -474,3 +474,73 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   meaningful across AI and manual changes, because both commit revisions the same way.
 - **Editor undo** (Ctrl+Z inside CodeMirror) is separate: it edits the buffer, which is applied as a
   transaction like any other edit.
+
+## ADR-022: A generation is an agent run on the writer's preview session
+
+- **Decision**:
+  - **Where the agent works**: a generation edits the writer's own preview session (ADR-021)
+    with the same workspace transactions the source editor sends. Every accepted
+    `apply_changes` call is a new session sequence, so the preview shows it at once; a rejected
+    call changes nothing and returns its diagnostics to the agent.
+  - **Hold**: while a generation runs, the session carries its `generationId`. Manual apply,
+    save, discard, undo, redo and restore answer `generation-running`, and the Studio makes the
+    editor read-only. One generation per blog may be queued or running (`busy`).
+  - **Start**: from the committed design. Unsaved edits need `discard: true`, otherwise
+    `unsaved-changes`. The run is pinned to the blog, owner, content snapshot, base revision,
+    provider, model, prompt and engine version (spec §18).
+  - **Success**: the final workspace (already validated by its transaction) is saved as an
+    `ai` revision with the prompt, and the draft pointer moves with a compare-and-swap. A draft
+    or content snapshot that changed during the run fails the commit (`draft-changed`,
+    `content-changed`) and nothing is overwritten.
+  - **Failure, cancellation, exhausted budget, refused commit**: the hold is released and the
+    last valid design stays in the preview as unsaved edits (`recoverable: true`). The writer
+    keeps it (`accept`: commits it as an `ai` revision) or discards it. The preview session's
+    TTL bounds how long it is kept.
+  - **Agent**: pi-ai's streaming API through core's provider resolution (`resolveAiModel`,
+    `aiRequest`), one model call per turn. Seven domain tools only: `list_files`, `read_file`,
+    `get_content_profile`, `get_route_context`, `get_component_catalog`, `apply_changes`,
+    `validate`. No shell, filesystem, network, database, git, deploy or publish access. The
+    system prompt's design-language guide is generated from the validators' own allowlists, so
+    it cannot drift from what is enforced. Workspaces up to 64 KiB are inlined in the first
+    message, which saves the agent a read turn.
+  - **Budgets** (configurable): 8 model turns, 24 tool calls, 400,000 tokens and a 5-minute
+    deadline. Turns, tokens and the deadline are checked before every model call, and the tool
+    call budget before every tool call. The deadline also aborts a model request in flight. Inspection and
+    screenshot budgets come with browser feedback in Phase 6.
+- **Why**: one mutation path for people and the agent means one set of checks, one history and
+  one preview protocol. Progress is visible because the agent is told to make a small valid
+  change first, not because the run is split into many calls (spec §16).
+- **Rejected**:
+  - A separate generation workspace merged at the end: a second copy of every transaction rule,
+    and the writer would not see the work until the merge.
+  - Committing every accepted step as a revision: an aborted run would leave half a redesign as
+    the draft.
+  - `file.delta`: optional in the spec. Tool arguments stream as partial JSON, which gives no
+    reliable file text before the call ends; the activity stream names each file instead.
+
+## ADR-023: Generation events are a numbered log, streamed over SSE
+
+- **Decision**:
+  - Every event is appended to the generation's log with the next sequence number (`seq`).
+    The log is a port (`GenerationStore`): memory now, database tables in Phase 7.
+  - Text deltas are coalesced (120 ms or 400 characters) to keep the log small.
+  - The SSE endpoint sends each event with `id: <seq>`. A reconnecting EventSource resumes
+    with `Last-Event-ID` (or `?after=`). When older events are gone (`firstSeq` past the
+    reader's position), it sends a `reset` event with the generation as it is now; the client
+    reloads the session and follows the events that remain.
+  - The stream ends after the terminal event. An idle stream sends a keep-alive comment every
+    15 seconds. A disconnect does not affect the run.
+  - Exactly one terminal state and one terminal event per generation, whichever process writes
+    it (the run itself, cancellation, or interrupted-run recovery).
+  - Cancellation is its own request: a flag in the store that the run checks before every
+    step, and an `AbortController` that ends the model request in the process that runs it.
+  - `recoverInterrupted`, called when a process starts, marks unfinished runs that it is not
+    running as failed (`interrupted`, recoverable) and releases their sessions. With several
+    instances this needs an owner and a heartbeat per run (Phase 7).
+  - The client loads the session after `preview.updated` and drops answers older than the
+    newest sequence it has seen.
+- **Why**: the spec asks for monotonic sequences, resumption, snapshot recovery and one
+  terminal state (§16). A log in the store also lets a worker run the generation while the web
+  process streams it (Phase 7), without database notifications.
+- **Rejected**: WebSockets (two-way traffic is not needed; cancel is a plain request), and
+  streaming from the running process's memory (it breaks with more than one instance).
