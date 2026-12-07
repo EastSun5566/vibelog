@@ -1,0 +1,68 @@
+import type {
+  DesignRevision,
+  Diagnostic,
+  FileDiff,
+  PreviewSessionView,
+  WorkspaceChange,
+} from '@vibelog/engine';
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export interface ChangesResponse {
+  ok: boolean;
+  conflict: boolean;
+  diagnostics: Diagnostic[];
+  session: PreviewSessionView;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, accept: number[] = []): Promise<T> {
+  const response = await fetch(new URL(path, document.baseURI), {
+    ...init,
+    headers: init.body ? { 'Content-Type': 'application/json' } : {},
+    credentials: 'same-origin',
+  });
+  if (response.status === 204) return undefined as T;
+  const body = (await response.json()) as T & { error?: string; code?: string };
+  if (!response.ok && !accept.includes(response.status))
+    throw new ApiError(response.status, body.code ?? null, body.error ?? response.statusText);
+  return body;
+}
+
+const post = <T>(path: string, body: unknown, accept: number[] = []) =>
+  request<T>(path, { method: 'POST', body: JSON.stringify(body) }, accept);
+
+export const api = {
+  open: (blogId: string) =>
+    post<{ session: PreviewSessionView; previewBase: string }>('api/sessions', { blogId }),
+  get: (id: string) => request<{ session: PreviewSessionView }>(`api/sessions/${id}`),
+  /** 409 (conflict) and 422 (the design has errors) are answers, not failures. */
+  changes: (id: string, expectedSequence: number, changes: WorkspaceChange[]) =>
+    post<ChangesResponse>(`api/sessions/${id}/changes`, { expectedSequence, changes }, [409, 422]),
+  navigate: (id: string, path: string) =>
+    post<{ session: PreviewSessionView }>(`api/sessions/${id}/navigate`, { path }),
+  save: (id: string, expectedSequence: number) =>
+    post<{ revision: DesignRevision; session: PreviewSessionView }>(`api/sessions/${id}/save`, {
+      expectedSequence,
+    }),
+  undo: (id: string, discard: boolean) =>
+    post<{ session: PreviewSessionView }>(`api/sessions/${id}/undo`, { discard }),
+  redo: (id: string, discard: boolean) =>
+    post<{ session: PreviewSessionView }>(`api/sessions/${id}/redo`, { discard }),
+  restore: (id: string, revisionId: string, discard: boolean) =>
+    post<{ revision: DesignRevision; session: PreviewSessionView }>(`api/sessions/${id}/restore`, {
+      revisionId,
+      discard,
+    }),
+  history: (id: string) => request<{ revisions: DesignRevision[] }>(`api/sessions/${id}/history`),
+  diff: (id: string, revisionId: string) =>
+    request<{ files: FileDiff[] }>(`api/sessions/${id}/revisions/${revisionId}/diff`),
+};
