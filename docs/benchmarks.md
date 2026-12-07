@@ -14,9 +14,20 @@ Numbers are from one run on the machine below; rerun the script to compare, do n
 
 | Posts | Routes | Content snapshot (ms) | Re-import, one post changed (ms) | Design compile, cold (ms) | Full build (ms) | of which pages / files / search (ms) | Peak RSS of the parent (MiB) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 23 | 208 | 8 | 26.3 | 690 | 257 / 8 / 212 | 238 |
-| 100 | 122 | 555 | 19 | 30.7 | 790 | 239 / 26 / 305 | 243 |
-| 1000 | 1112 | 3589 | 141 | 23.7 | 2538 | 1167 / 149 / 989 | 341 |
+| 10 | 23 | 232 | 10 | 25.8 | 857 | 337 / 7 / 237 | 241 |
+| 100 | 122 | 616 | 26 | 30.3 | 767 | 257 / 14 / 286 | 246 |
+| 1000 | 1112 | 3375 | 150 | 26.9 | 2615 | 1203 / 197 / 971 | 353 |
+
+### Release (publish before upload)
+
+What `publishSite` checks before anything is uploaded: every file hashed for the manifest, every
+page parsed again for the document check, links resolved and the design CSS checked.
+
+| Posts | Files | Release size (MiB) | Scan + validate (ms) |
+| ---: | ---: | ---: | ---: |
+| 10 | 65 | 0.69 | 35 |
+| 100 | 346 | 1.66 | 136 |
+| 1000 | 3153 | 11.33 | 1045 |
 
 ### One page (preview latency)
 
@@ -26,9 +37,9 @@ overhead (IPC and copying the workspace and context). *Cached* is a page cache h
 
 | Posts | Render process start + first design check (ms) | Post, isolated p50 / p95 (ms) | Home, isolated p50 / p95 (ms) | Post, inline p50 / p95 (ms) | Post, cached p50 / p95 (ms) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 200 | 1.30 / 1.86 | 1.51 / 1.99 | 0.95 / 1.59 | 0.019 / 0.024 |
-| 100 | 247 | 1.37 / 1.80 | 1.52 / 2.06 | 0.94 / 1.23 | 0.025 / 0.062 |
-| 1000 | 240 | 1.45 / 2.04 | 1.71 / 2.01 | 1.01 / 1.27 | 0.015 / 0.019 |
+| 10 | 243 | 1.60 / 2.62 | 1.70 / 2.37 | 1.11 / 1.69 | 0.016 / 0.022 |
+| 100 | 257 | 1.36 / 2.12 | 1.53 / 1.98 | 1.06 / 1.88 | 0.016 / 0.023 |
+| 1000 | 228 | 1.36 / 1.73 | 1.67 / 2.00 | 1.33 / 1.66 | 0.015 / 0.020 |
 
 ## Against the current V2 (Astro) build
 
@@ -36,9 +47,9 @@ Same synthetic posts. V2 converts Markdown inside its Astro build, so its time c
 
 | Posts | V2 Astro build (ms) | V3 snapshot + build (ms) | V3 build, snapshot reused (ms) |
 | ---: | ---: | ---: | ---: |
-| 10 | 2288 | 898 | 690 |
-| 100 | 2661 | 1345 | 790 |
-| 1000 | 10944 | 6127 | 2538 |
+| 10 | 3043 | 1089 | 857 |
+| 100 | 2783 | 1383 | 767 |
+| 1000 | 9011 | 5990 | 2615 |
 
 ## Notes
 
@@ -46,4 +57,5 @@ Same synthetic posts. V2 converts Markdown inside its Astro build, so its time c
 - *Re-import*: the same import again with one post's Markdown changed and a warm post cache (`createContentSnapshot`'s `cache`), so only that post goes through the Markdown pipeline.
 - *Full build*: every route, feeds, sitemaps, Markdown exports, files written to a local temp directory, and the Pagefind index.
 - Render processes run from the TypeScript sources here (Node's type stripping); built code starts slightly faster.
+- *Release* files and size include the Pagefind index.
 - Not measured here: S3 upload and browser inspection.

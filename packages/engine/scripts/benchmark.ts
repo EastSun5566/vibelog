@@ -13,8 +13,11 @@ import {
   createContentSnapshot,
   createMemoryPostCache,
   createRenderer,
+  createRouteManifest,
   loadBundledDesign,
   readSourceArtifact,
+  scanRelease,
+  validateRelease,
   type Renderer,
   type RenderPageInput,
 } from '../src/index.js';
@@ -44,6 +47,9 @@ interface Row {
   filesMs: number;
   searchMs: number;
   files: number;
+  releaseFiles: number;
+  releaseBytes: number;
+  validateMs: number;
   peakRssMb: number;
 }
 
@@ -138,15 +144,44 @@ async function build(
   size: number,
   content: Awaited<ReturnType<typeof createContentSnapshot>>,
   design: Awaited<ReturnType<typeof loadBundledDesign>>,
-): Promise<Pick<Row, 'size' | 'buildMs' | 'renderMs' | 'filesMs' | 'searchMs' | 'files'>> {
+): Promise<
+  Pick<
+    Row,
+    | 'size'
+    | 'buildMs'
+    | 'renderMs'
+    | 'filesMs'
+    | 'searchMs'
+    | 'files'
+    | 'releaseFiles'
+    | 'releaseBytes'
+    | 'validateMs'
+  >
+> {
   const output = await mkdtemp(join(tmpdir(), 'vibelog-benchmark-'));
   try {
     // buildSite's own renderer: render processes, default pool size.
     const build = await time(() =>
       buildSite({ content, design, siteUrl: SITE, outputDir: output }),
     );
+    // What publishSite does before uploading: hash every file and validate the release.
+    const validation = await time(async () => {
+      const scanned = await scanRelease(output);
+      const diagnostics = await validateRelease(output, scanned.manifest, {
+        content,
+        routes: createRouteManifest(content).routes,
+        designCssPath: build.value.designCssPath,
+        search: true,
+      });
+      if (diagnostics.some((item) => item.severity === 'error'))
+        throw new Error(`The benchmark release is invalid: ${diagnostics[0]?.code ?? ''}`);
+      return scanned.manifest;
+    });
     return {
       size,
+      releaseFiles: validation.value.files.length,
+      releaseBytes: validation.value.totalBytes,
+      validateMs: validation.ms,
       buildMs: build.ms,
       renderMs: build.value.timings.render,
       filesMs: build.value.timings.files,
@@ -270,6 +305,20 @@ ${rows
   )
   .join('\n')}
 
+### Release (publish before upload)
+
+What \`publishSite\` checks before anything is uploaded: every file hashed for the manifest, every
+page parsed again for the document check, links resolved and the design CSS checked.
+
+| Posts | Files | Release size (MiB) | Scan + validate (ms) |
+| ---: | ---: | ---: | ---: |
+${rows
+  .map(
+    (row) =>
+      `| ${String(row.size)} | ${String(row.releaseFiles)} | ${fixed(row.releaseBytes / 1024 ** 2, 2)} | ${fixed(row.validateMs, 0)} |`,
+  )
+  .join('\n')}
+
 ### One page (preview latency)
 
 *Isolated* is the production path: the design's templates run in a sandboxed render process.
@@ -299,6 +348,7 @@ ${rows.map((row) => `| ${String(row.size)} | ${fixed(row.v2BuildMs, 0)} | ${fixe
 - *Re-import*: the same import again with one post's Markdown changed and a warm post cache (\`createContentSnapshot\`'s \`cache\`), so only that post goes through the Markdown pipeline.
 - *Full build*: every route, feeds, sitemaps, Markdown exports, files written to a local temp directory, and the Pagefind index.
 - Render processes run from the TypeScript sources here (Node's type stripping); built code starts slightly faster.
+- *Release* files and size include the Pagefind index.
 - Not measured here: S3 upload and browser inspection.
 `;
   const path = join(import.meta.dirname, '..', '..', '..', 'docs', 'benchmarks.md');

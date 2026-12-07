@@ -311,3 +311,93 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   version derived from the lockfile can replace it if that becomes a problem.
 - **Why**: Markdown processing is the slowest step. The cache holds trusted HTML, so it must
   live where designs and users cannot write.
+
+## ADR-017: A release is validated as a whole before anything is uploaded
+
+- **Decision** (`packages/engine/src/publisher/release.ts`, `css-visibility.ts`):
+  - `scanRelease` lists the built directory with `lstat`: every regular file with its size,
+    SHA-256 and content type (the same types as the app's S3 store). Symlinks, devices and
+    sockets are errors, so a release cannot point outside itself.
+  - `validateRelease` checks the release against what the content and routes require:
+    - every route, feed, sitemap, Markdown export and platform asset is present, and no other
+      file is, apart from `pagefind/`;
+    - every HTML file passes the final document check (ADR-013) again, as read from disk;
+    - every post page has exactly one `vibe-post-content`;
+    - site-relative links and assets resolve to release files (`/x/` → `x/index.html`, decoded,
+      query and fragment removed). A broken link outside an article is an error: it comes from
+      the design. Inside an article it is one warning, because it is the writer's content (the
+      fixture's `/blog/other/` is an example);
+    - the design CSS does not hide the article or the search box;
+    - size limits: 100,000 files, 32 MiB per file, 2 GiB in all.
+  - Every failure is a diagnostic with a code, a release path and, for CSS, line and column.
+- **CSS hiding check is static and deliberately narrow.** It takes the element chain from
+  `<html>` to the first article (and to the search box) and reports rules whose selector
+  certainly matches an element of that chain and that declare `display: none`,
+  `visibility: hidden|collapse`, `content-visibility: hidden`, `opacity: 0`, `font-size: 0` or
+  `transform: scale(0)`. It understands type, class, id and `:root` selectors with descendant
+  and child combinators. Anything else (attributes, pseudo-classes, siblings) is skipped, never
+  guessed. It ignores the cascade, so an overridden rule is still reported; `@media print` rules
+  are not. Phase 6's browser inspection is the real check; this one costs nothing and catches the
+  plain mistakes.
+- **Why before upload**: a failed validation then leaves no files and no records to clean up.
+  The manifest's hashes are checked again while uploading (ADR-018), so what was validated is
+  what is uploaded.
+
+## ADR-018: Publishing is build → validate → upload → record → compare-and-swap activate
+
+- **Decision** (`packages/engine/src/publisher/publish.ts`):
+  - `publishSite` runs the steps in order, each only if the previous succeeded. A failure at any
+    step leaves the live site as it was. `PublishError.failure` says which kind of failure it
+    was: `invalid`, `storage`, `conflict` or `not-found`.
+  - Two ports: `ReleaseStore` (`put` a file, `discard` a release) and `ReleaseRegistry`
+    (`record`, `get`, `live`, `activate(blog, release, expectedLiveId)`). Both have memory
+    adapters, and `createDirectoryReleaseHost` implements both on a local disk.
+  - **Upload** reads each file, compares its hash with the validated manifest and stops starting
+    new uploads at the first failure. Uploads already running are allowed to finish before the
+    partial release is discarded. A test found the first version discarding while other uploads
+    were still writing.
+  - **Recording failure keeps the files.** The record may have been committed even though the
+    call failed (for example, a connection lost after commit). A record whose files were
+    deleted would be a rollback target that serves nothing. Unrecorded uploads are garbage for a
+    later cleanup.
+  - **Activation is a compare-and-swap** on the live release id. By default the expected id is
+    whatever was live when publishing started. When two publishes race, exactly one wins (tested
+    in memory and in Postgres). The other gets `conflict`; its release stays recorded and can
+    still be activated deliberately.
+  - **Rollback** (`rollbackRelease`) is the same compare-and-swap to an earlier release of the
+    same blog, with nothing rebuilt.
+- **Directory host**:
+  - Layout: `<root>/<blog>/releases/<id>/`, `records/<id>.json` (written once, `wx`), and
+    `current`, a symlink replaced by `rename(2)`. A static server following `current` sees the
+    old release or the new one, never a mix.
+  - The compare-and-swap is serialized within one process only.
+  - The browser smoke test passes when served from `current/`.
+- **Not done here**: wiring `publishSite` into the app's publish operation, with an S3
+  `ReleaseStore` and a Postgres `ReleaseRegistry`, is Phase 7, together with the other
+  adapters (ADR-015). The ports already line up with existing code:
+  - `put` → `ArtifactStore.putObject`;
+  - `discard` → `ArtifactStore.deleteArtifact`;
+  - `record` → `AppDatabase.recordV3Release`;
+  - `activate` → `AppDatabase.activateReleaseIfLive` (ADR-019).
+
+## ADR-019: V3 releases share `published_releases` with V2 releases
+
+- **Decision** (migration `0009_v3_releases`):
+  - `theme_revision_id` becomes nullable, and a `manifest_hash` column is added.
+  - The check constraint is replaced. A V2 row has a theme and no V3 column. A V3 row has an
+    engine version, content snapshot, design revision and a 64-hex manifest hash, and no theme.
+  - Existing rows are all V2 rows that satisfy the new check.
+- **Serving and rollback are unchanged.** A V3 release is a static artifact like a V2 one, and
+  the one-active-release index, `activateExistingRelease` and the edge server work for both
+  (tested).
+- **`activateReleaseIfLive`** is the database compare-and-swap. It locks the blog row
+  (`SELECT … FOR UPDATE`) and then compares the active release, so it also serializes the first
+  publish, when there is no release row to lock. Six concurrent activations of one blog: exactly
+  one wins (tested).
+- **`recordV3Release`** inserts the row inactive, only for a ready `release` artifact of the same
+  blog. The composite foreign keys (ADR-015) keep its snapshot and revision in the same blog.
+- **V2 code** treats a release without a theme as "theme changed" and shows "Published design"
+  in the history. No V2 behavior changes while no V3 release exists.
+- **Operations**: adding the check validates existing rows under a short exclusive lock. With
+  the current table size that is negligible. For a large table, `NOT VALID` plus `VALIDATE`
+  would be the alternative.
