@@ -239,3 +239,75 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 - **Verified**: `scripts/browser-smoke.ts` checks that search works with the policy, including
   in the sandboxed preview iframe (ADR-009). It also checks that an injected inline script does
   not run and that a request to another host is refused.
+
+## ADR-014: Design edits are transactions over a sequence-numbered workspace
+
+- **Decision**: a design is changed only through `applyTransaction`
+  (`packages/engine/src/workspace/transaction.ts`). It takes the spec's `ApplyChangesInput`:
+  an expected sequence and a list of `write`, `replace` and `delete` changes. The steps:
+  1. the expected sequence must equal the current one;
+  2. the changes apply, in order, to a copy;
+  3. paths, limits and the manifest are checked;
+  4. templates and CSS are checked, including every referenced file;
+  5. one route of each kind is rendered, which also checks the structural rules (one
+     `vibe-outlet`, one `vibe-post-content` on posts, the final document checks).
+
+  The transaction then returns the new state with the next sequence, or diagnostics and the
+  unchanged last good state.
+- **Conflicts**: the result says `conflict: true` when the changes were written against
+  something that is no longer there: another sequence, a missing file, or `replace` text found
+  zero or several times (overlapping matches count). The writer should read again and retry.
+  Other failures are design errors to fix.
+- **Why**: the spec asks for all-or-nothing edits, with HTML and CSS changing together, so a
+  preview never shows a half-applied step. Rendering every route kind catches errors that only
+  one template has; the 404 page is the usual example.
+- **Literal replacement**: `newText` is spliced in. It does not go through `String.replace`, so
+  `$&` and similar patterns stay as written.
+
+## ADR-015: Design revisions are immutable rows over content-addressed workspaces
+
+- **Decision**:
+  - The engine defines `DesignRevision`: id, blog, parent, workspace hash, `ENGINE_VERSION`,
+    source and prompt. It also defines a `DesignStore` port, with no update or delete, and an
+    in-memory store with the same rules.
+  - In the database (`packages/app/src/drizzle/0008_v3_content_and_design.sql`):
+    - `design_workspaces`: files by hash, at most 512 KiB.
+    - `design_revisions_v3`.
+    - `content_snapshots`.
+    - `blog_v3_state`: the blog's current snapshot and draft revision.
+    - Three nullable columns on `published_releases`: engine version, snapshot and revision.
+- **Rules the database enforces**:
+  - Composite foreign keys on `(blog_id, id)`. A revision's parent, the blog's pointers and a
+    release's snapshot and revision must all belong to the same blog.
+  - A check makes a release name all three V3 references or none.
+  - Deleting a blog removes all of its V3 rows.
+- **Why a separate `blog_v3_state` table**: `blogs` and its V2 columns stay untouched. Also,
+  pointers on `blogs` would make `blogs` and `content_snapshots` reference each other.
+- **Migration safety**: everything is additive. The only change to an existing constraint is
+  widening `artifacts_kind_check` to allow `content`. The new `published_releases` constraints
+  hold for every existing row, whose new columns are all null. The migration was applied and
+  tested only on a local, throwaway PostgreSQL 16, never on production.
+- **Deferred to Phase 7**: the Postgres `DesignStore` and the S3 `ObjectStore` adapters. They
+  need `@vibelog/app` to depend on and build `@vibelog/engine`, which changes the app's build
+  and image; that belongs with the application integration.
+- **Not enforced in the database**: immutability. No trigger stops an `UPDATE`; the engine's
+  port and the repository code offer no update. Add a trigger if a second writer ever appears.
+
+## ADR-016: Content snapshots are stored as a manifest plus hashed post bodies
+
+- **Decision** (`packages/engine/src/content/storage.ts`):
+  - A snapshot is written through an `ObjectStore` port: one object per post body (Markdown,
+    HTML, text), named by the hash of its JSON, then `snapshot.json`, written last.
+  - Reading checks each body against its name and the whole snapshot against its id. A damaged
+    or altered store is therefore an error, never trusted HTML.
+  - `readContentManifest` reads everything except post bodies, for route manifests, archives
+    and the design agent's content profile.
+- **Incremental import**: `createContentSnapshot(raw, { cache })` keeps each post's Markdown
+  result (HTML, headings and the syntax classes it uses) under
+  `sha256(MARKDOWN_PIPELINE_VERSION + markdown)`. A re-import only processes changed posts.
+  The snapshot is identical with or without the cache, syntax CSS included (tested).
+- **`MARKDOWN_PIPELINE_VERSION` is bumped by hand** when a plugin, its options, Shiki or KaTeX
+  change. A forgotten bump serves stale HTML for unchanged posts until the cache is cleared. A
+  version derived from the lockfile can replace it if that becomes a problem.
+- **Why**: Markdown processing is the slowest step. The cache holds trusted HTML, so it must
+  live where designs and users cannot write.

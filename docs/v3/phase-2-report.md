@@ -38,7 +38,7 @@ exports are gone, because nothing outside the engine should run design code in-p
 3. **`data:` images are allowed by the CSP.** Pagefind's own stylesheet needs them; designs and
    posts cannot produce them.
 
-## Performance (one run, 4-core Xeon VM; full table in `docs/benchmarks.md`)
+## Performance (one run on 2026-12-06, 4-core Xeon VM; later runs are in `docs/benchmarks.md`)
 
 | Posts | Post page, isolated p50 / p95 | Same page in-process p50 / p95 | Page cache hit p95 |
 | ---: | ---: | ---: | ---: |

@@ -3,7 +3,7 @@
 Measured by `pnpm --filter @vibelog/engine benchmark` (`packages/engine/scripts/benchmark.ts`).
 Numbers are from one run on the machine below; rerun the script to compare, do not edit them by hand.
 
-- Date: 2026-12-06
+- Date: 2026-12-07
 - Node v26.12.1, Pagefind 1.5.2
 - CPU: Intel(R) Xeon(R) Processor @ 2.30GHz × 4, memory 16 GiB
 - Content: synthetic posts (`scripts/synthetic.ts`): CJK and English prose, 8 headings, a code block, a task list, math in every fifth post
@@ -12,11 +12,11 @@ Numbers are from one run on the machine below; rerun the script to compare, do n
 
 ### Content and full build
 
-| Posts | Routes | Content snapshot (ms) | Design compile, cold (ms) | Full build (ms) | of which pages / files / search (ms) | Peak RSS of the parent (MiB) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 23 | 218 | 24.4 | 674 | 224 / 9 / 217 | 235 |
-| 100 | 122 | 588 | 24.7 | 813 | 278 / 21 / 292 | 241 |
-| 1000 | 1112 | 3446 | 26.1 | 2642 | 1276 / 164 / 985 | 322 |
+| Posts | Routes | Content snapshot (ms) | Re-import, one post changed (ms) | Design compile, cold (ms) | Full build (ms) | of which pages / files / search (ms) | Peak RSS of the parent (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 23 | 208 | 8 | 26.3 | 690 | 257 / 8 / 212 | 238 |
+| 100 | 122 | 555 | 19 | 30.7 | 790 | 239 / 26 / 305 | 243 |
+| 1000 | 1112 | 3589 | 141 | 23.7 | 2538 | 1167 / 149 / 989 | 341 |
 
 ### One page (preview latency)
 
@@ -26,9 +26,9 @@ overhead (IPC and copying the workspace and context). *Cached* is a page cache h
 
 | Posts | Render process start + first design check (ms) | Post, isolated p50 / p95 (ms) | Home, isolated p50 / p95 (ms) | Post, inline p50 / p95 (ms) | Post, cached p50 / p95 (ms) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 215 | 1.48 / 1.93 | 1.52 / 2.11 | 0.99 / 1.30 | 0.020 / 0.024 |
-| 100 | 220 | 1.39 / 2.09 | 1.59 / 2.15 | 1.07 / 1.74 | 0.015 / 0.019 |
-| 1000 | 230 | 1.59 / 1.95 | 1.52 / 1.75 | 1.13 / 1.76 | 0.015 / 0.022 |
+| 10 | 200 | 1.30 / 1.86 | 1.51 / 1.99 | 0.95 / 1.59 | 0.019 / 0.024 |
+| 100 | 247 | 1.37 / 1.80 | 1.52 / 2.06 | 0.94 / 1.23 | 0.025 / 0.062 |
+| 1000 | 240 | 1.45 / 2.04 | 1.71 / 2.01 | 1.01 / 1.27 | 0.015 / 0.019 |
 
 ## Against the current V2 (Astro) build
 
@@ -36,13 +36,14 @@ Same synthetic posts. V2 converts Markdown inside its Astro build, so its time c
 
 | Posts | V2 Astro build (ms) | V3 snapshot + build (ms) | V3 build, snapshot reused (ms) |
 | ---: | ---: | ---: | ---: |
-| 10 | 2670 | 892 | 674 |
-| 100 | 2720 | 1401 | 813 |
-| 1000 | 9148 | 6089 | 2642 |
+| 10 | 2288 | 898 | 690 |
+| 100 | 2661 | 1345 | 790 |
+| 1000 | 10944 | 6127 | 2538 |
 
 ## Notes
 
 - *Content snapshot*: Markdown to HTML (Shiki, KaTeX, HackMD syntax), text, headings and tags for every post. Done once per content import, not per render.
+- *Re-import*: the same import again with one post's Markdown changed and a warm post cache (`createContentSnapshot`'s `cache`), so only that post goes through the Markdown pipeline.
 - *Full build*: every route, feeds, sitemaps, Markdown exports, files written to a local temp directory, and the Pagefind index.
 - Render processes run from the TypeScript sources here (Node's type stripping); built code starts slightly faster.
 - Not measured here: S3 upload and browser inspection.
