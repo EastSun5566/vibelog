@@ -3,8 +3,14 @@ import { join } from 'node:path';
 import { validateSourceSnapshot } from '@vibelog/core';
 import { parseFrontMatter } from '@vibelog/core/frontmatter';
 import { z } from 'zod';
-import { hashJson } from '../shared/hash.js';
-import { createMarkdownPipeline } from './markdown.js';
+import { hashJson, sha256 } from '../shared/hash.js';
+import {
+  createMarkdownPipeline,
+  MARKDOWN_PIPELINE_VERSION,
+  syntaxCssOf,
+  type MarkdownPipeline,
+  type RenderedMarkdown,
+} from './markdown.js';
 import { htmlToText, readingTimeMinutes } from './text.js';
 import type { ContentSnapshot, Post, Tag } from './types.js';
 
@@ -71,18 +77,73 @@ function byNewest(left: { publishedAt: string; slug: string }, right: typeof lef
   return right.publishedAt.localeCompare(left.publishedAt) || left.slug.localeCompare(right.slug);
 }
 
-/** Runs the Markdown pipeline once per post and freezes the result. */
+/**
+ * Markdown results kept between imports, so a re-import only processes posts whose Markdown
+ * changed. Keys include `MARKDOWN_PIPELINE_VERSION`. Values are trusted HTML: back this only with
+ * storage that designs and users cannot write.
+ */
+export interface ProcessedPostCache {
+  get(key: string): Promise<RenderedMarkdown | undefined>;
+  set(key: string, value: RenderedMarkdown): Promise<void>;
+}
+
+export function processedPostKey(markdown: string): string {
+  return sha256(`${MARKDOWN_PIPELINE_VERSION}\n${markdown}`);
+}
+
+/** An unbounded cache in memory; for tests and one-off imports. */
+export function createMemoryPostCache(): ProcessedPostCache & { size(): number } {
+  const entries = new Map<string, RenderedMarkdown>();
+  return {
+    get: (key) => Promise.resolve(entries.get(key)),
+    set: (key, value) => {
+      entries.set(key, value);
+      return Promise.resolve();
+    },
+    size: () => entries.size,
+  };
+}
+
+export interface CreateSnapshotOptions {
+  createdAt?: string;
+  cache?: ProcessedPostCache;
+  /** Called with how many posts were processed and how many came from the cache. */
+  onStats?: (stats: { processed: number; reused: number }) => void;
+}
+
+/**
+ * Runs the Markdown pipeline once per post and freezes the result. With a cache, unchanged posts
+ * are reused; the snapshot is the same either way.
+ */
 export async function createContentSnapshot(
   raw: RawContent,
-  options: { createdAt?: string } = {},
+  options: CreateSnapshotOptions = {},
 ): Promise<ContentSnapshot> {
-  const pipeline = await createMarkdownPipeline();
+  let pipeline: MarkdownPipeline | undefined;
+  const stats = { processed: 0, reused: 0 };
+  const renderPost = async (markdown: string): Promise<RenderedMarkdown> => {
+    const key = processedPostKey(markdown);
+    const cached = await options.cache?.get(key);
+    if (cached) {
+      stats.reused += 1;
+      return cached;
+    }
+    pipeline ??= await createMarkdownPipeline();
+    const rendered = await pipeline.render(markdown);
+    stats.processed += 1;
+    await options.cache?.set(key, rendered);
+    return rendered;
+  };
+
   const seen = new Set<string>();
   const posts: Post[] = [];
+  const syntaxStyles = new Map<string, string>();
   for (const post of [...raw.posts].sort(byNewest)) {
     if (seen.has(post.slug)) throw new Error(`Duplicate post slug: ${post.slug}`);
     seen.add(post.slug);
-    const rendered = await pipeline.render(post.markdown);
+    const rendered = await renderPost(post.markdown);
+    for (const [className, style] of Object.entries(rendered.syntaxStyles))
+      syntaxStyles.set(className, style);
     const text = htmlToText(rendered.html);
     posts.push({
       id: post.slug,
@@ -100,6 +161,7 @@ export async function createContentSnapshot(
       path: `/blog/${post.slug}/`,
     });
   }
+  options.onStats?.(stats);
   const tags = new Map<string, Tag>();
   for (const post of posts)
     for (const tag of post.tags) if (!tags.has(tag.slug)) tags.set(tag.slug, tag);
@@ -109,7 +171,7 @@ export async function createContentSnapshot(
     author: raw.author,
     posts,
     tags: [...tags.values()].sort((left, right) => left.name.localeCompare(right.name, 'zh-Hant')),
-    syntaxCss: pipeline.syntaxCss(),
+    syntaxCss: syntaxCssOf(syntaxStyles),
   };
   return { ...body, id: hashJson(body), createdAt: options.createdAt ?? new Date().toISOString() };
 }

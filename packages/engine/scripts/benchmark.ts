@@ -11,6 +11,7 @@ import {
   buildSite,
   closeSearch,
   createContentSnapshot,
+  createMemoryPostCache,
   createRenderer,
   loadBundledDesign,
   readSourceArtifact,
@@ -27,6 +28,7 @@ interface Row {
   size: number;
   routes: number;
   contentMs: number;
+  reimportMs: number;
   compileMs: number;
   processStartMs: number;
   postP50: number;
@@ -68,8 +70,19 @@ async function sample(renderer: Renderer, input: RenderPageInput): Promise<[numb
 async function measure(size: number): Promise<Row> {
   const fixture = await readSourceArtifact(join(import.meta.dirname, '..', 'fixtures', 'source'));
   const raw = syntheticContent(fixture, size);
+  const cache = createMemoryPostCache();
   const content = await time(() =>
-    createContentSnapshot(raw, { createdAt: '2026-01-01T00:00:00.000Z' }),
+    createContentSnapshot(raw, { createdAt: '2026-01-01T00:00:00.000Z', cache }),
+  );
+  // A re-import after one note changed: every other post comes from the cache.
+  const [first, ...others] = raw.posts;
+  if (!first) throw new Error('Synthetic site has no posts');
+  const edited = {
+    ...raw,
+    posts: [{ ...first, markdown: `${first.markdown}\n\nEdited.\n` }, ...others],
+  };
+  const reimport = await time(() =>
+    createContentSnapshot(edited, { createdAt: '2026-01-01T00:00:00.000Z', cache }),
   );
   const design = await loadBundledDesign();
   // Page cache off: every render is a cache miss with the design already checked, which is what
@@ -101,6 +114,7 @@ async function measure(size: number): Promise<Row> {
       ...(await build(size, content.value, design)),
       routes: routes.length,
       contentMs: content.ms,
+      reimportMs: reimport.ms,
       compileMs: compile.ms,
       processStartMs: start.ms,
       postP50,
@@ -247,12 +261,12 @@ Numbers are from one run on the machine below; rerun the script to compare, do n
 
 ### Content and full build
 
-| Posts | Routes | Content snapshot (ms) | Design compile, cold (ms) | Full build (ms) | of which pages / files / search (ms) | Peak RSS of the parent (MiB) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Posts | Routes | Content snapshot (ms) | Re-import, one post changed (ms) | Design compile, cold (ms) | Full build (ms) | of which pages / files / search (ms) | Peak RSS of the parent (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 ${rows
   .map(
     (row) =>
-      `| ${String(row.size)} | ${String(row.routes)} | ${fixed(row.contentMs, 0)} | ${fixed(row.compileMs)} | ${fixed(row.buildMs, 0)} | ${fixed(row.renderMs, 0)} / ${fixed(row.filesMs, 0)} / ${fixed(row.searchMs, 0)} | ${fixed(row.peakRssMb, 0)} |`,
+      `| ${String(row.size)} | ${String(row.routes)} | ${fixed(row.contentMs, 0)} | ${fixed(row.reimportMs, 0)} | ${fixed(row.compileMs)} | ${fixed(row.buildMs, 0)} | ${fixed(row.renderMs, 0)} / ${fixed(row.filesMs, 0)} / ${fixed(row.searchMs, 0)} | ${fixed(row.peakRssMb, 0)} |`,
   )
   .join('\n')}
 
@@ -282,6 +296,7 @@ ${rows.map((row) => `| ${String(row.size)} | ${fixed(row.v2BuildMs, 0)} | ${fixe
 ## Notes
 
 - *Content snapshot*: Markdown to HTML (Shiki, KaTeX, HackMD syntax), text, headings and tags for every post. Done once per content import, not per render.
+- *Re-import*: the same import again with one post's Markdown changed and a warm post cache (\`createContentSnapshot\`'s \`cache\`), so only that post goes through the Markdown pipeline.
 - *Full build*: every route, feeds, sitemaps, Markdown exports, files written to a local temp directory, and the Pagefind index.
 - Render processes run from the TypeScript sources here (Node's type stripping); built code starts slightly faster.
 - Not measured here: S3 upload and browser inspection.

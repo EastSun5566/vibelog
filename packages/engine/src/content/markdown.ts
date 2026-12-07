@@ -185,9 +185,25 @@ function sharedHighlighter(): Promise<Highlighter> {
   return highlighterPromise;
 }
 
+/**
+ * Bump when the same Markdown would render differently: a plugin, its options, Shiki or KaTeX
+ * changed. Part of the key of every cached post (`createContentSnapshot`'s `cache`).
+ */
+export const MARKDOWN_PIPELINE_VERSION = 'markdown-1';
+
 export interface RenderedMarkdown {
   html: string;
   headings: Heading[];
+  /** The syntax classes this post uses, by class name. */
+  syntaxStyles: Record<string, string>;
+}
+
+/** CSS for syntax classes, sorted for stable output. */
+export function syntaxCssOf(styles: ReadonlyMap<string, string>): string {
+  return [...styles]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([className, style]) => `.${className}{${style}}`)
+    .join('\n');
 }
 
 export interface MarkdownPipeline {
@@ -208,6 +224,7 @@ export async function createMarkdownPipeline(): Promise<MarkdownPipeline> {
   return {
     async render(markdown) {
       const headings: Heading[] = [];
+      const used = new Map<string, string>();
       const file = await unified()
         .use(remarkParse)
         // V2 applied GFM twice: Astro's default, then the shared list's `singleTilde: false`.
@@ -221,18 +238,16 @@ export async function createMarkdownPipeline(): Promise<MarkdownPipeline> {
         })
         .use(rehypeShiki(highlighter))
         .use((markdownPlugins.rehypePlugins ?? []) as PluggableList)
-        .use(rehypeSyntaxClasses(styles))
+        .use(rehypeSyntaxClasses(used))
         .use(rehypeHeadingIds(headings))
         .use(rehypeRaw)
         .use(rehypeStringify, { allowDangerousHtml: true })
         .process(markdown);
-      return { html: String(file.value), headings };
+      for (const [className, style] of used) styles.set(className, style);
+      return { html: String(file.value), headings, syntaxStyles: Object.fromEntries(used) };
     },
     syntaxCss() {
-      return [...styles]
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([className, style]) => `.${className}{${style}}`)
-        .join('\n');
+      return syntaxCssOf(styles);
     },
   };
 }
