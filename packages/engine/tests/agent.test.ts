@@ -599,6 +599,118 @@ describe('generation sessions', () => {
   });
 });
 
+describe('generations across processes', () => {
+  /** A web process and a worker: separate services over the same stores. */
+  function processes(steps: FauxResponseStep[]) {
+    const stores = {
+      designs: createMemoryDesignStore(),
+      drafts: createMemoryDraftPointer(),
+      sessions: createMemoryPreviewSessionStore(),
+    };
+    const previewIn = () =>
+      createPreviewService({
+        ...stores,
+        content: {
+          current: () => Promise.resolve(content),
+          get: (_blogId, id) => Promise.resolve(id === content.id ? content : null),
+        },
+        renderer,
+        siteUrl: () => SITE,
+        defaultDesign: () => Promise.resolve(design),
+        studioOrigin: STUDIO,
+      });
+    const model = scriptedAgentModel(steps);
+    const store = createMemoryGenerationStore();
+    const scheduled: string[] = [];
+    const webPreview = previewIn();
+    const web = createGenerationService({
+      preview: webPreview,
+      store,
+      model: () => model,
+      schedule: (generation) => {
+        scheduled.push(generation.id);
+        return Promise.resolve();
+      },
+    });
+    const worker = createGenerationService({
+      preview: previewIn(),
+      store,
+      model: () => model,
+      cancelPollMs: 20,
+    });
+    return { web, worker, webPreview, previewIn, store, scheduled, model };
+  }
+
+  it('starts a generation in the web process and runs it in the worker', async () => {
+    const { web, worker, webPreview, store, scheduled } = processes([
+      accentStep,
+      fauxAssistantMessage('A red accent.'),
+    ]);
+    const { session } = await webPreview.open({ userId: USER, blogId: BLOG });
+    const started = await web.start({ previewSessionId: session.id, userId: USER, prompt: 'Red' });
+    expect(started).toMatchObject({ status: 'running', executions: 0 });
+    expect(scheduled).toEqual([started.id]);
+    // The hold is taken before the worker starts: manual edits wait for the run.
+    expect((await webPreview.get(session.id, USER)).generationId).toBe(started.id);
+
+    const done = await worker.execute(started.id);
+    expect(done).toMatchObject({ status: 'completed', executions: 1 });
+    const theme = (await webPreview.get(session.id, USER)).files[THEME] ?? '';
+    expect(theme).toContain('--accent: #b91c1c;');
+    // A task delivered twice finds the run ended.
+    expect(await worker.execute(started.id)).toMatchObject({ status: 'completed' });
+    expect((await events(store, started.id)).filter(isTerminalEvent)).toHaveLength(1);
+  });
+
+  it('cancels a run in the worker from the web process', async () => {
+    const { web, worker, webPreview, store } = processes([accentStep, hang]);
+    const { session } = await webPreview.open({ userId: USER, blogId: BLOG });
+    const started = await web.start({ previewSessionId: session.id, userId: USER, prompt: 'Red' });
+    const running = worker.execute(started.id);
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      if ((await events(store, started.id)).some((event) => event.type === 'preview.updated'))
+        break;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    await web.cancel(started.id, USER);
+    expect(await running).toMatchObject({ status: 'cancelled', recoverable: true });
+    expect((await webPreview.get(session.id, USER)).generationId).toBeNull();
+  });
+
+  it('marks a run whose worker died as interrupted when the task is retried', async () => {
+    const { web, worker, webPreview, store } = processes([accentStep]);
+    const { session } = await webPreview.open({ userId: USER, blogId: BLOG });
+    const started = await web.start({ previewSessionId: session.id, userId: USER, prompt: 'Red' });
+    // A worker took the task and died before it ended.
+    await store.update({ ...started, executions: 1 });
+    expect(await worker.execute(started.id)).toMatchObject({
+      status: 'failed',
+      error: { code: 'interrupted' },
+    });
+    expect((await webPreview.get(session.id, USER)).generationId).toBeNull();
+  });
+
+  it('retries a session change that another process stored first', async () => {
+    const { webPreview, previewIn } = processes([]);
+    const otherPreview = previewIn();
+    const { session } = await webPreview.open({ userId: USER, blogId: BLOG });
+    // Two processes change the same session at once: each write is checked against the stored
+    // version, and the one that lost runs again on the session as it is now.
+    const [navigated, applied] = await Promise.all([
+      webPreview.navigate(session.id, USER, '/blog/'),
+      otherPreview.apply(session.id, USER, {
+        expectedSequence: session.sequence,
+        changes: [{ type: 'replace', path: THEME, oldText: 'gap: 3rem;', newText: 'gap: 2rem;' }],
+      }),
+    ]);
+    expect(navigated.currentRoute).toBe('/blog/');
+    expect(applied.result.ok).toBe(true);
+    const final = await webPreview.get(session.id, USER);
+    expect(final).toMatchObject({ currentRoute: '/blog/', sequence: session.sequence + 1 });
+    expect(final.files[THEME]).toContain('gap: 2rem;');
+  });
+});
+
 describe('generation event store', () => {
   it('numbers events, waits for new ones and reports dropped ones', async () => {
     const store = createMemoryGenerationStore({ maxEvents: 3 });

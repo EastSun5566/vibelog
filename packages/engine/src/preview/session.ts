@@ -95,6 +95,14 @@ export type PreviewErrorCode =
   /** The blog's content changed since the session opened; an AI commit is refused. */
   | 'content-changed';
 
+/** A session write lost the compare-and-swap to another process; retried by `locked`. */
+class StaleSessionError extends Error {
+  constructor() {
+    super('The session changed while it was being updated');
+    this.name = 'StaleSessionError';
+  }
+}
+
 export class PreviewError extends Error {
   constructor(
     readonly code: PreviewErrorCode,
@@ -198,6 +206,14 @@ export interface PreviewService {
     generationId: string,
     options?: { discard?: boolean },
   ): Promise<{ session: PreviewSessionView; content: ContentSnapshot; state: WorkspaceState }>;
+  /**
+   * The state a held session is in, for the process that runs the generation (which may not be
+   * the one that began it): the generation id is the capability.
+   */
+  resumeGeneration(
+    sessionId: string,
+    generationId: string,
+  ): Promise<{ session: PreviewSessionView; content: ContentSnapshot; state: WorkspaceState }>;
   /** A workspace transaction by the agent holding the session. */
   applyGeneration(
     sessionId: string,
@@ -289,8 +305,23 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
 
   /** One operation per session at a time in this process; the store's version covers the rest. */
   const locks = new Map<string, Promise<unknown>>();
+  /**
+   * Runs one change of a session at a time in this process. Another process (the worker running
+   * a generation, another web instance) can still store first: the store's compare-and-swap
+   * refuses the stale write, and the change runs again on the session as it is now.
+   */
   const locked = <T>(id: string, work: () => Promise<T>): Promise<T> => {
-    const run = (locks.get(id) ?? Promise.resolve()).then(work, work);
+    const attempt = async (): Promise<T> => {
+      for (let tries = 1; ; tries += 1) {
+        try {
+          return await work();
+        } catch (cause) {
+          if (!(cause instanceof StaleSessionError)) throw cause;
+          if (tries >= 5) throw new PreviewError('conflict', 'The session changed; read it again');
+        }
+      }
+    };
+    const run = (locks.get(id) ?? Promise.resolve()).then(attempt, attempt);
     const settled = run.catch(() => undefined);
     locks.set(id, settled);
     void settled.then(() => {
@@ -401,8 +432,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
 
   const store = async (session: PreviewSession, next: Omit<PreviewSession, 'version'>) => {
     const updated = { ...next, version: session.version + 1 };
-    if (!(await sessions.update(updated, session.version)))
-      throw new PreviewError('conflict', 'The session changed; read it again');
+    if (!(await sessions.update(updated, session.version))) throw new StaleSessionError();
     return updated;
   };
 
@@ -650,6 +680,15 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
           state: updated.state,
         };
       });
+    },
+
+    async resumeGeneration(sessionId, generationId) {
+      const session = await held(sessionId, generationId);
+      return {
+        session: await viewOf(session),
+        content: await contentOf(session.blogId, session.contentSnapshotId),
+        state: session.state,
+      };
     },
 
     applyGeneration(sessionId, generationId, input) {

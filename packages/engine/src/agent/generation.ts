@@ -148,6 +148,8 @@ export interface Generation {
   usage: { modelCalls: number; toolCalls: number; inputTokens: number; outputTokens: number };
   strategy: GenerationStrategy;
   metrics: GenerationMetrics;
+  /** How many times a process started running it; a second start means the first one died. */
+  executions: number;
 }
 
 /** Where generations and their events live: memory here, database tables in Phase 7. */
@@ -203,6 +205,13 @@ export interface GenerationServiceOptions {
   inspector?: Inspector;
   /** Default: `tools-and-inspection` with an inspector, `tools` without. */
   strategy?: GenerationStrategy;
+  /**
+   * Hands a started generation to another process (a worker), which runs it with `execute`.
+   * Without it, `start` runs the generation in this process.
+   */
+  schedule?: (generation: Generation) => Promise<void>;
+  /** How often a run checks the store for a cancel requested from another process. */
+  cancelPollMs?: number;
   now?: () => Date;
   /** How long finished generations and their events are kept by `prune`. */
   retentionMs?: number;
@@ -222,6 +231,12 @@ export interface GenerationService {
   cancel(id: string, userId: string): Promise<Generation>;
   /** Commits a recoverable result as an `ai` revision with the generation's prompt. */
   accept(id: string, userId: string): Promise<Generation>;
+  /**
+   * Runs a scheduled generation in this process and resolves when it has ended. A generation
+   * that a process already started (and that has not ended) is marked failed (`interrupted`)
+   * instead: its first run died, and the writer can accept or discard its last design.
+   */
+  execute(id: string): Promise<Generation>;
   /** Resolves with the final generation once a run started here has finished. */
   finished(id: string): Promise<Generation | null>;
   /**
@@ -248,6 +263,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
   const now = options.now ?? (() => new Date());
   const retention = options.retentionMs ?? 24 * 60 * 60 * 1000;
   const running = new Map<string, { controller: AbortController; done: Promise<Generation> }>();
+  const cancelPollMs = options.cancelPollMs ?? 1000;
   const { inspector } = options;
   const strategy: GenerationStrategy =
     options.strategy ?? (inspector ? 'tools-and-inspection' : 'tools');
@@ -364,6 +380,16 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
   ): Promise<Generation> => {
     const deadline = AbortSignal.timeout(budgets.deadlineMs);
     const signal = AbortSignal.any([controller.signal, deadline]);
+    // A cancel requested in another process (the web) reaches this one through the store.
+    const poll = setInterval(() => {
+      void store.cancelRequested(generation.id).then(
+        (requested) => {
+          if (requested)
+            controller.abort(new DOMException('Cancelled by the writer', 'AbortError'));
+        },
+        () => undefined,
+      );
+    }, cancelPollMs);
     const { id, previewSessionId } = generation;
     let current = start.state;
     const started = Date.parse(generation.createdAt);
@@ -688,9 +714,24 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
     } catch (cause) {
       outcome = { kind: 'failed', code: 'internal', message: safe(cause) };
     } finally {
+      clearInterval(poll);
       await flushText();
     }
     return release(generation, outcome ?? { kind: 'done' });
+  };
+
+  /** Runs a generation in this process, cancellable from here through `running`. */
+  const launch = (
+    generation: Generation,
+    model: AgentModel,
+    start: { state: WorkspaceState; content: AgentWorkspace['content']; currentRoute: string },
+  ): Promise<Generation> => {
+    const controller = new AbortController();
+    const done = run(generation, model, start, controller).finally(() =>
+      running.delete(generation.id),
+    );
+    running.set(generation.id, { controller, done });
+    return done;
   };
 
   const service: GenerationService = {
@@ -729,6 +770,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
           screenshots: 0,
           lastInspectionErrors: null,
         },
+        executions: 0,
       };
       if (!(await store.create(generation)))
         throw new GenerationError('busy', 'Another design generation is running for this blog');
@@ -746,15 +788,60 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
       };
       await store.update(started);
       await store.append(started.id, { type: 'session.started', sessionId: started.id });
-      const controller = new AbortController();
-      const done = run(
-        started,
-        model,
-        { state: begun.state, content: begun.content, currentRoute: begun.session.currentRoute },
-        controller,
-      ).finally(() => running.delete(started.id));
-      running.set(started.id, { controller, done });
-      return started;
+      if (options.schedule) {
+        try {
+          await options.schedule(started);
+        } catch (cause) {
+          await release(started, {
+            kind: 'failed',
+            code: 'internal',
+            message: `The generation could not be scheduled: ${safe(cause)}`,
+          });
+          throw cause;
+        }
+        return started;
+      }
+      const executing: Generation = { ...started, executions: 1 };
+      await store.update(executing);
+      void launch(executing, model, {
+        state: begun.state,
+        content: begun.content,
+        currentRoute: begun.session.currentRoute,
+      });
+      return executing;
+    },
+
+    async execute(id) {
+      const local = running.get(id);
+      if (local) return local.done;
+      const generation = await store.get(id);
+      if (!generation) throw new GenerationError('not-found', 'No such generation');
+      if (isTerminal(generation.status)) return generation;
+      if (generation.executions > 0)
+        return release(generation, {
+          kind: 'failed',
+          code: 'interrupted',
+          message: 'The generation stopped before it finished',
+        });
+      const marked: Generation = { ...generation, executions: 1 };
+      await store.update(marked);
+      if (await store.cancelRequested(id)) return release(marked, { kind: 'cancelled' });
+      let resumed;
+      try {
+        resumed = await preview.resumeGeneration(marked.previewSessionId, id);
+      } catch (cause) {
+        return finish(marked, {
+          status: 'failed',
+          code: 'internal',
+          message: safe(cause),
+          recoverable: false,
+        });
+      }
+      return launch(marked, options.model(marked.blogId), {
+        state: resumed.state,
+        content: resumed.content,
+        currentRoute: resumed.session.currentRoute,
+      });
     },
 
     get: owned,
