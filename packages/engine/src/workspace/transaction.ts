@@ -64,10 +64,41 @@ const REPRESENTATIVE_KINDS: readonly RouteKind[] = [
   'not-found',
 ];
 
-/** The first route of each kind: every template and the layout render at least once. */
-export function representativeRoutes(routes: readonly SiteRoute[]): SiteRoute[] {
+const smallestTags = new WeakMap<ContentSnapshot, string | null>();
+
+/** The tag with the fewest posts: tag pages list every post of their tag. */
+function smallestTag(content: ContentSnapshot): string | null {
+  let slug = smallestTags.get(content);
+  if (slug !== undefined) return slug;
+  const counts = new Map(content.tags.map((tag) => [tag.slug, 0]));
+  for (const post of content.posts)
+    for (const tag of post.tags) counts.set(tag.slug, (counts.get(tag.slug) ?? 0) + 1);
+  slug = null;
+  let fewest = Number.POSITIVE_INFINITY;
+  for (const [candidate, count] of counts)
+    if (count < fewest) {
+      fewest = count;
+      slug = candidate;
+    }
+  smallestTags.set(content, slug);
+  return slug;
+}
+
+/**
+ * One route of each kind: every template and the layout render at least once. Given the
+ * content, the tag route is the smallest tag's, so checking an edit does not take longer as a
+ * blog grows; publishing still renders every route.
+ */
+export function representativeRoutes(
+  routes: readonly SiteRoute[],
+  content?: ContentSnapshot,
+): SiteRoute[] {
+  const tag = content ? smallestTag(content) : null;
   return REPRESENTATIVE_KINDS.flatMap((kind) => {
-    const route = routes.find((item) => item.kind === kind);
+    const route =
+      (kind === 'tag' && tag !== null
+        ? routes.find((item) => item.kind === 'tag' && item.tagSlug === tag)
+        : undefined) ?? routes.find((item) => item.kind === kind);
     return route ? [route] : [];
   });
 }
@@ -119,7 +150,7 @@ export async function applyTransaction({
   if (!compiled.design) return reject(false, compiled.diagnostics);
 
   const diagnostics: Diagnostic[] = [...compiled.diagnostics];
-  const routes = representativeRoutes(renderer.routes(content).routes);
+  const routes = representativeRoutes(renderer.routes(content).routes, content);
   const rendered = await Promise.all(
     routes.map(async (route) => {
       try {

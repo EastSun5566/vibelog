@@ -136,9 +136,13 @@ describe('renderPage', () => {
       const normalize = (html: string) =>
         serialize(parse(html))
           .replace(/<meta name="robots" content="[^"]*">\n?/gu, '')
+          .replace('\n<script type="module" src="/s/token/__vibe/preview.js"></script>', '')
           .replaceAll('="/s/token/', '="/');
       expect(normalize(preview), item.path).toBe(normalize(production));
+      // The documented differences: noindex, the path prefix and the preview runtime.
       expect(preview).toContain('<meta name="robots" content="noindex, nofollow">');
+      expect(preview).toContain('<script type="module" src="/s/token/__vibe/preview.js"></script>');
+      expect(production).not.toContain('__vibe');
     }
   });
 

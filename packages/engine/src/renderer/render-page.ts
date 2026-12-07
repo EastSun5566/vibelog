@@ -30,6 +30,7 @@ import { escapeHtml } from '../shared/escape.js';
 import { platformText } from '../shared/localization.js';
 import { templateKey, type DesignSummary } from './compile-design.js';
 import { CONTENT_SECURITY_POLICY, renderHead, type RenderMode } from './head.js';
+import { PREVIEW_RUNTIME_PATH } from '../preview/runtime.js';
 import { PLATFORM_CSS_PATH, SEARCH_ASSETS, SYNTAX_CSS_PATH } from './platform-css.js';
 
 export interface RenderPageInput {
@@ -41,14 +42,15 @@ export interface RenderPageInput {
   mode: RenderMode;
   /**
    * Preview only: the path prefix the preview is served under, e.g. `/s/<token>/`. Site paths in
-   * the finished page are prefixed with it; nothing else differs between modes.
+   * the finished page are prefixed with it, and the page loads the preview runtime from it
+   * (`PREVIEW_RUNTIME_PATH`), which reports navigation and scrolling to the Studio.
    */
   basePath?: string;
 }
 
 export interface AssetReference {
   path: string;
-  kind: 'platform-css' | 'syntax-css' | 'theme-css' | 'search';
+  kind: 'platform-css' | 'syntax-css' | 'theme-css' | 'search' | 'preview-runtime';
 }
 
 export interface RenderPageResult {
@@ -234,14 +236,15 @@ function assemble(
     themeCssPath: design.cssPath,
     search,
   });
+  const prefix = mode === 'preview' && input.basePath ? input.basePath.replace(/\/+$/u, '') : '';
+  const runtime = prefix ? `${prefix}${PREVIEW_RUNTIME_PATH}` : null;
   if (mode === 'preview' && input.basePath) {
     const fragment = parseFragment(head);
     prefixSitePaths(fragment, input.basePath);
-    head = serialize(fragment);
+    head = `${serialize(fragment)}\n<script type="module" src="${escapeHtml(runtime ?? '')}"></script>`;
   }
   const html = `<!DOCTYPE html>\n<html lang="${escapeHtml(content.site.language)}">\n<head>\n${head}\n</head>\n<body class="route-${route.kind}">${body}</body>\n</html>\n`;
 
-  const prefix = mode === 'preview' && input.basePath ? input.basePath.replace(/\/+$/u, '') : '';
   const stylesheets = [
     PLATFORM_CSS_PATH,
     SYNTAX_CSS_PATH,
@@ -249,7 +252,10 @@ function assemble(
     ...(search ? [SEARCH_ASSETS.stylesheet] : []),
   ];
   const documentProblems = checkDocument(html, {
-    scripts: new Set(search ? [`${prefix}${SEARCH_ASSETS.script}`] : []),
+    scripts: new Set([
+      ...(search ? [`${prefix}${SEARCH_ASSETS.script}`] : []),
+      ...(runtime ? [runtime] : []),
+    ]),
     stylesheets: new Set(stylesheets.map((path) => `${prefix}${path}`)),
     contentSecurityPolicy: CONTENT_SECURITY_POLICY,
   });
@@ -263,6 +269,7 @@ function assemble(
       { path: SYNTAX_CSS_PATH, kind: 'syntax-css' },
       { path: design.cssPath, kind: 'theme-css' },
       ...(search ? [{ path: SEARCH_ASSETS.script, kind: 'search' as const }] : []),
+      ...(runtime ? [{ path: PREVIEW_RUNTIME_PATH, kind: 'preview-runtime' as const }] : []),
     ],
   };
 }

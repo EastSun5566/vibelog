@@ -19,7 +19,7 @@ import {
 } from './process-pool.js';
 
 /** Part of every page cache key: bump when the same inputs would render differently. */
-export const RENDERER_VERSION = 'v3.2';
+export const RENDERER_VERSION = 'v3.3';
 
 export interface RendererOptions extends Partial<ProcessPoolOptions> {
   /**

@@ -54,3 +54,4 @@ export { componentCatalog } from './components/index.js';
 export { DiagnosticError } from './shared/diagnostics.js';
 export type { Diagnostic, DiagnosticSeverity } from './shared/diagnostics.js';
 export * from './publisher/index.js';
+export * from './preview/index.js';

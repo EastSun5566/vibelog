@@ -9,9 +9,11 @@ import {
 import { loadBundledDesign } from '../src/design/defaults.js';
 import { workspaceHash, type DesignWorkspace } from '../src/design/workspace.js';
 import { createRenderer } from '../src/renderer/renderer.js';
+import { createRouteManifest } from '../src/routes/manifest.js';
 import {
   applyTransaction,
   initialWorkspaceState,
+  representativeRoutes,
   type WorkspaceState,
 } from '../src/workspace/transaction.js';
 import { SITE, fixtureSnapshot } from './helpers.js';
@@ -195,6 +197,28 @@ describe('workspace transactions', () => {
         path: 'templates/404.liquid',
         route: '/404.html',
       }),
+    );
+  });
+
+  it('checks one route of each kind, the smallest tag for tag pages', () => {
+    const routes = createRouteManifest(content).routes;
+    const chosen = representativeRoutes(routes, content);
+    expect(chosen.map((route) => route.kind)).toEqual([
+      'home',
+      'post',
+      'archive',
+      'tags',
+      'tag',
+      'search',
+      'not-found',
+    ]);
+    const size = (slug: string) =>
+      content.posts.filter((post) => post.tags.some((tag) => tag.slug === slug)).length;
+    const tag = chosen.find((route) => route.kind === 'tag');
+    expect(size(tag?.tagSlug ?? '')).toBe(Math.min(...content.tags.map((item) => size(item.slug))));
+    // Without content: the first route of each kind.
+    expect(representativeRoutes(routes).find((route) => route.kind === 'tag')).toBe(
+      routes.find((route) => route.kind === 'tag'),
     );
   });
 
