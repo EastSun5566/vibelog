@@ -1,0 +1,624 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  fauxAssistantMessage,
+  fauxText,
+  fauxToolCall,
+  type FauxResponseStep,
+} from '@earendil-works/pi-ai';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { designLanguageGuide } from '../src/agent/docs.js';
+import {
+  createGenerationService,
+  createMemoryGenerationStore,
+  GenerationError,
+  isTerminalEvent,
+  type Generation,
+  type GenerationEvent,
+  type GenerationStore,
+} from '../src/agent/generation.js';
+import { contentProfile, routeContext } from '../src/agent/profile.js';
+import { agentSystemPrompt, agentUserMessage, DEFAULT_AGENT_BUDGETS } from '../src/agent/prompt.js';
+import { runAgentTool, type AgentWorkspace } from '../src/agent/tools.js';
+import type { ContentSnapshot } from '../src/content/index.js';
+import { loadBundledDesign } from '../src/design/defaults.js';
+import { createMemoryDesignStore } from '../src/design/revisions.js';
+import type { DesignWorkspace } from '../src/design/workspace.js';
+import {
+  createMemoryDraftPointer,
+  createMemoryPreviewSessionStore,
+  createPreviewService,
+  PreviewError,
+} from '../src/preview/session.js';
+import { closeSearch } from '../src/publisher/search.js';
+import { createRenderer, type Renderer } from '../src/renderer/renderer.js';
+import {
+  currentSequence,
+  editorialRedesignSteps,
+  scriptedAgentModel,
+} from '../src/testing/agent.js';
+import {
+  applyTransaction,
+  checkDesign,
+  initialWorkspaceState,
+} from '../src/workspace/transaction.js';
+import { SITE, fixtureSnapshot } from './helpers.js';
+
+const STUDIO = 'https://studio.example.com';
+const THEME = 'styles/theme.css';
+const USER = 'writer';
+const BLOG = 'blog';
+
+let content: ContentSnapshot;
+let design: DesignWorkspace;
+let renderer: Renderer;
+let scratch: string;
+
+beforeAll(async () => {
+  content = await fixtureSnapshot();
+  design = await loadBundledDesign();
+  renderer = createRenderer({ isolation: 'inline' });
+  scratch = await mkdtemp(join(tmpdir(), 'vibelog-engine-agent-'));
+});
+
+afterAll(async () => {
+  await renderer.close();
+  await closeSearch();
+  await rm(scratch, { recursive: true, force: true });
+});
+
+function setup(
+  steps: FauxResponseStep[],
+  options: {
+    budgets?: Parameters<typeof createGenerationService>[0]['budgets'];
+    store?: GenerationStore;
+    current?: () => ContentSnapshot;
+  } = {},
+) {
+  const designs = createMemoryDesignStore();
+  const drafts = createMemoryDraftPointer();
+  const preview = createPreviewService({
+    designs,
+    drafts,
+    sessions: createMemoryPreviewSessionStore(),
+    content: {
+      current: () => Promise.resolve(options.current?.() ?? content),
+      get: (_blogId, id) => Promise.resolve(id === content.id ? content : null),
+    },
+    renderer,
+    siteUrl: () => SITE,
+    defaultDesign: () => Promise.resolve(design),
+    studioOrigin: STUDIO,
+  });
+  const model = scriptedAgentModel(steps);
+  const store = options.store ?? createMemoryGenerationStore();
+  const generations = createGenerationService({
+    preview,
+    store,
+    model: () => model,
+    budgets: options.budgets,
+  });
+  return { preview, generations, store, designs, drafts, model };
+}
+
+async function events(store: GenerationStore, id: string): Promise<GenerationEvent[]> {
+  return (await store.events(id, 0, 1000)).events;
+}
+
+async function run(
+  context: ReturnType<typeof setup>,
+  prompt: string,
+  options: { discard?: boolean } = {},
+): Promise<{ generation: Generation; sessionId: string }> {
+  const { session } = await context.preview.open({ userId: USER, blogId: BLOG });
+  const started = await context.generations.start({
+    previewSessionId: session.id,
+    userId: USER,
+    prompt,
+    ...options,
+  });
+  const generation = await context.generations.finished(started.id);
+  if (!generation) throw new Error('no generation');
+  return { generation, sessionId: session.id };
+}
+
+/** A step that waits until the request is aborted, like a slow model. */
+const hang: FauxResponseStep = (_context, options) =>
+  new Promise((resolve) => {
+    const signal = options?.signal;
+    const done = () => {
+      resolve(fauxAssistantMessage('', { stopReason: 'aborted' }));
+    };
+    if (signal?.aborted) done();
+    else signal?.addEventListener('abort', done, { once: true });
+  });
+
+const accentStep: FauxResponseStep = (context) =>
+  fauxAssistantMessage(
+    [
+      fauxText('Changing the accent color.'),
+      fauxToolCall('apply_changes', {
+        expectedSequence: currentSequence(context),
+        changes: [
+          {
+            type: 'replace',
+            path: THEME,
+            oldText: '--accent: #075985;',
+            newText: '--accent: #b91c1c;',
+          },
+        ],
+      }),
+    ],
+    { stopReason: 'toolUse' },
+  );
+
+describe('agent documentation and read tools', () => {
+  it('documents the design language from the validators’ own allowlists', () => {
+    const guide = designLanguageGuide();
+    for (const item of [
+      'render',
+      'truncate',
+      'vibe-post-content',
+      'vibe-outlet',
+      'color-mix',
+      '@media'.slice(1),
+    ])
+      expect(guide).toContain(item);
+    expect(/- Tags: ([^.]+)\./u.exec(guide)?.[1]?.split(', ')).not.toContain('raw');
+    expect(guide).not.toMatch(/[a-z][A-Z][a-z]+Context|applyChanges/u);
+    expect(guide).toContain('No url()');
+    const prompt = agentSystemPrompt(DEFAULT_AGENT_BUDGETS);
+    expect(prompt).toContain('8 model turns and 24 tool calls');
+  });
+
+  it('sends the current design with the request', () => {
+    const message = agentUserMessage({
+      prompt: 'Make it warmer',
+      state: initialWorkspaceState(design),
+      currentRoute: '/blog/first-post/',
+    });
+    expect(message).toContain('Make it warmer');
+    expect(message).toContain('--- styles/theme.css');
+    expect(message).toContain('workspace is at sequence 0');
+  });
+
+  it('profiles the content and shows a route’s exact template variables', () => {
+    const profile = contentProfile(content);
+    expect(profile.posts).toBe(content.posts.length);
+    expect(profile.features.code).toBeGreaterThan(0);
+    expect(profile.features.math).toBeGreaterThan(0);
+    expect(profile.sampleRoutes.post).toMatch(/^\/blog\//u);
+    const home = routeContext(content, '/');
+    expect(home?.kind).toBe('home');
+    expect(Object.keys(home?.template ?? {})).toEqual(
+      expect.arrayContaining(['site', 'author', 'nav', 'route', 'tags', 'text', 'posts', 'page']),
+    );
+    expect(routeContext(content, '/no/such/')).toBeNull();
+  });
+
+  it('runs every tool against a workspace', async () => {
+    let state = initialWorkspaceState(design);
+    const workspace: AgentWorkspace = {
+      content,
+      current: () => state,
+      async apply(input) {
+        const result = await applyTransaction({ state, input, renderer, content, siteUrl: SITE });
+        if (result.ok) state = result.state;
+        return result;
+      },
+      validate: () => checkDesign({ workspace: state.workspace, renderer, content, siteUrl: SITE }),
+    };
+    const list = JSON.parse((await runAgentTool(workspace, 'list_files', {})).text) as {
+      files: { path: string }[];
+    };
+    expect(list.files.map((file) => file.path)).toContain(THEME);
+    const read = await runAgentTool(workspace, 'read_file', { path: THEME });
+    expect(read.activity).toBe(`Reading ${THEME}`);
+    expect(read.text).toContain('--accent');
+    expect((await runAgentTool(workspace, 'read_file', { path: 'nope.css' })).isError).toBe(true);
+    expect((await runAgentTool(workspace, 'get_route_context', { route: '/nope/' })).isError).toBe(
+      true,
+    );
+    expect((await runAgentTool(workspace, 'get_component_catalog', {})).text).toContain('vibe-toc');
+
+    const bad = await runAgentTool(workspace, 'apply_changes', {
+      expectedSequence: 0,
+      changes: [{ type: 'write', path: THEME, content: 'body { background: url(x.png) }' }],
+    });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toContain('css.url-not-allowed');
+    expect(state.sequence).toBe(0);
+
+    const good = await runAgentTool(workspace, 'apply_changes', {
+      expectedSequence: 0,
+      changes: [
+        {
+          type: 'replace',
+          path: THEME,
+          oldText: '--accent: #075985;',
+          newText: '--accent: #b91c1c;',
+        },
+      ],
+    });
+    expect(good.accepted?.sequence).toBe(1);
+    expect(good.activity).toBe(`Updating ${THEME}`);
+    expect(JSON.parse((await runAgentTool(workspace, 'validate', {})).text)).toMatchObject({
+      ok: true,
+    });
+  });
+});
+
+describe('generation sessions', () => {
+  it('applies a partial redesign and commits it as an AI revision', async () => {
+    const context = setup([accentStep, fauxAssistantMessage('The accent is now red.')]);
+    const { generation, sessionId } = await run(context, 'Make the links red');
+    expect(generation.status).toBe('completed');
+    expect(generation.usage).toMatchObject({ modelCalls: 2, toolCalls: 1 });
+    const revision = await context.designs.getRevision(generation.designRevisionId ?? '');
+    expect(revision).toMatchObject({ source: 'ai', prompt: 'Make the links red' });
+    expect(await context.drafts.get(BLOG)).toBe(revision?.id);
+    const session = await context.preview.get(sessionId, USER);
+    expect(session.unsaved).toBe(false);
+    expect(session.generationId).toBeNull();
+    expect(session.files[THEME]).toContain('--accent: #b91c1c;');
+
+    const log = await events(context.store, generation.id);
+    expect(log.map((event) => event.seq)).toEqual(log.map((_, index) => index + 1));
+    expect(log[0]).toMatchObject({ type: 'session.started', sessionId: generation.id });
+    expect(log.map((event) => event.type)).toEqual(
+      expect.arrayContaining([
+        'assistant.delta',
+        'tool.started',
+        'preview.updated',
+        'tool.completed',
+      ]),
+    );
+    expect(
+      log.filter((event) => event.type.startsWith('session.') && event.type !== 'session.started'),
+    ).toEqual([
+      expect.objectContaining({
+        type: 'session.completed',
+        designRevisionId: revision?.id,
+        changed: true,
+      }),
+    ]);
+    expect(log.find((event) => event.type === 'tool.started')).toMatchObject({
+      name: 'apply_changes',
+      title: `Updating ${THEME}`,
+    });
+  });
+
+  it('applies a full redesign progressively, one valid preview after another', async () => {
+    const context = setup(editorialRedesignSteps());
+    const { generation, sessionId } = await run(context, 'Redesign it as an editorial journal');
+    expect(generation.status).toBe('completed');
+    const log = await events(context.store, generation.id);
+    const updates = log.filter((event) => event.type === 'preview.updated');
+    expect(updates).toHaveLength(2);
+    // The palette is visible before the structural change starts.
+    const order = log
+      .filter(
+        (event) =>
+          event.type === 'preview.updated' ||
+          (event.type === 'tool.started' && event.name === 'apply_changes'),
+      )
+      .map((event) => event.type);
+    expect(order).toEqual(['tool.started', 'preview.updated', 'tool.started', 'preview.updated']);
+    expect(updates.map((event) => event.type === 'preview.updated' && event.changedPaths)).toEqual([
+      [THEME],
+      expect.arrayContaining(['templates/home.liquid', THEME]),
+    ]);
+    const session = await context.preview.get(sessionId, USER);
+    expect(session.files['templates/home.liquid']).toContain('masthead');
+    expect(session.files[THEME]).toContain('--background: #f6f1e7;');
+    const history = await context.preview.history(sessionId, USER);
+    expect(history[0]).toMatchObject({
+      source: 'ai',
+      prompt: 'Redesign it as an editorial journal',
+    });
+  });
+
+  it('reports failed transactions to the agent, which repairs them', async () => {
+    const context = setup([
+      (ctx) =>
+        fauxAssistantMessage(
+          fauxToolCall('apply_changes', {
+            expectedSequence: currentSequence(ctx),
+            changes: [
+              {
+                type: 'replace',
+                path: THEME,
+                oldText: '--accent: #075985;',
+                newText: '--accent: #075985; background-image: url(x.png);',
+              },
+            ],
+          }),
+          { stopReason: 'toolUse' },
+        ),
+      accentStep,
+      fauxAssistantMessage('Fixed.'),
+    ]);
+    const { generation } = await run(context, 'Red links');
+    expect(generation.status).toBe('completed');
+    const log = await events(context.store, generation.id);
+    const completed = log.filter((event) => event.type === 'tool.completed');
+    expect(completed.map((event) => event.type === 'tool.completed' && event.ok)).toEqual([
+      false,
+      true,
+    ]);
+    const reported = log.find((event) => event.type === 'diagnostics.updated');
+    expect(
+      reported?.type === 'diagnostics.updated' &&
+        reported.diagnostics.some((diagnostic) => diagnostic.path === THEME),
+    ).toBe(true);
+    expect(log.filter((event) => event.type === 'preview.updated')).toHaveLength(1);
+    // The model saw the diagnostics.
+    const second = context.model.faux.state.callCount;
+    expect(second).toBe(3);
+  });
+
+  it('completes without a new revision when nothing changed', async () => {
+    const context = setup([fauxAssistantMessage('The design already does that.')]);
+    const { generation } = await run(context, 'Is it responsive?');
+    expect(generation.status).toBe('completed');
+    const log = await events(context.store, generation.id);
+    expect(log.at(-1)).toMatchObject({ type: 'session.completed', changed: false });
+    expect(generation.designRevisionId).toBe(generation.baseDesignRevisionId);
+  });
+
+  it('cancels a run, keeps its last valid design recoverable, and accepts it', async () => {
+    const context = setup([accentStep, hang]);
+    const { session } = await context.preview.open({ userId: USER, blogId: BLOG });
+    const started = await context.generations.start({
+      previewSessionId: session.id,
+      userId: USER,
+      prompt: 'Red',
+    });
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      if (
+        (await events(context.store, started.id)).some((event) => event.type === 'preview.updated')
+      )
+        break;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    const cancelled = await context.generations.cancel(started.id, USER);
+    expect(cancelled.status).toBe('cancelled');
+    expect(cancelled.recoverable).toBe(true);
+    expect((await events(context.store, started.id)).at(-1)).toMatchObject({
+      type: 'session.cancelled',
+      recoverable: true,
+    });
+    // Nothing was committed; the preview keeps the change as unsaved edits.
+    expect(await context.drafts.get(BLOG)).toBe(started.baseDesignRevisionId);
+    const view = await context.preview.get(session.id, USER);
+    expect(view).toMatchObject({ unsaved: true, generationId: null });
+    // Cancelling again changes nothing.
+    expect((await context.generations.cancel(started.id, USER)).status).toBe('cancelled');
+
+    const accepted = await context.generations.accept(started.id, USER);
+    const revision = await context.designs.getRevision(accepted.acceptedRevisionId ?? '');
+    expect(revision).toMatchObject({ source: 'ai', prompt: 'Red' });
+    expect(await context.drafts.get(BLOG)).toBe(revision?.id);
+    await expect(context.generations.accept(started.id, USER)).rejects.toBeInstanceOf(
+      GenerationError,
+    );
+  });
+
+  it('stops at the budget and leaves the result for the writer to accept or discard', async () => {
+    const reading = fauxAssistantMessage(fauxToolCall('list_files', {}), { stopReason: 'toolUse' });
+    const context = setup([accentStep, reading, reading, reading], {
+      budgets: { maxModelTurns: 2 },
+    });
+    const { generation, sessionId } = await run(context, 'Red');
+    expect(generation).toMatchObject({
+      status: 'failed',
+      recoverable: true,
+      error: { code: 'budget-exhausted' },
+    });
+    const discarded = await context.preview.discard(sessionId, USER);
+    expect(discarded.unsaved).toBe(false);
+    expect(discarded.files[THEME]).toContain('--accent: #075985;');
+  });
+
+  it('stops at the tool call budget', async () => {
+    const many = fauxAssistantMessage(
+      [
+        fauxToolCall('list_files', {}),
+        fauxToolCall('list_files', {}),
+        fauxToolCall('list_files', {}),
+      ],
+      { stopReason: 'toolUse' },
+    );
+    const context = setup([many, many], { budgets: { maxToolCalls: 2 } });
+    const { generation } = await run(context, 'Look around');
+    expect(generation).toMatchObject({
+      status: 'failed',
+      recoverable: false,
+      error: { code: 'budget-exhausted' },
+    });
+    expect(generation.usage.toolCalls).toBe(2);
+  });
+
+  it('fails cleanly when the provider fails', async () => {
+    const context = setup([
+      fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'upstream exploded' }),
+    ]);
+    const { generation, sessionId } = await run(context, 'Anything');
+    expect(generation).toMatchObject({
+      status: 'failed',
+      recoverable: false,
+      error: { code: 'provider' },
+    });
+    expect((await context.preview.get(sessionId, USER)).generationId).toBeNull();
+  });
+
+  it('allows one generation per blog and holds the session against manual edits', async () => {
+    const context = setup([hang]);
+    const { session } = await context.preview.open({ userId: USER, blogId: BLOG });
+    const started = await context.generations.start({
+      previewSessionId: session.id,
+      userId: USER,
+      prompt: 'Slow',
+    });
+    const other = await context.preview.open({ userId: USER, blogId: BLOG });
+    await expect(
+      context.generations.start({
+        previewSessionId: other.session.id,
+        userId: USER,
+        prompt: 'Again',
+      }),
+    ).rejects.toMatchObject({ code: 'busy' });
+    await expect(
+      context.preview.apply(session.id, USER, {
+        expectedSequence: (await context.preview.get(session.id, USER)).sequence,
+        changes: [{ type: 'write', path: THEME, content: 'body{}' }],
+      }),
+    ).rejects.toMatchObject({ code: 'generation-running' });
+    await expect(context.generations.get(started.id, 'someone-else')).rejects.toMatchObject({
+      code: 'not-found',
+    });
+    await context.generations.cancel(started.id, USER);
+    // Released: manual edits work again.
+    const view = await context.preview.get(session.id, USER);
+    const { result } = await context.preview.apply(session.id, USER, {
+      expectedSequence: view.sequence,
+      changes: [
+        {
+          type: 'replace',
+          path: THEME,
+          oldText: '--accent: #075985;',
+          newText: '--accent: #111111;',
+        },
+      ],
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it('refuses to start over unsaved edits unless they are discarded', async () => {
+    const context = setup([accentStep, fauxAssistantMessage('Done.')]);
+    const { session } = await context.preview.open({ userId: USER, blogId: BLOG });
+    await context.preview.apply(session.id, USER, {
+      expectedSequence: session.sequence,
+      changes: [
+        { type: 'replace', path: THEME, oldText: '--text: #1f2328;', newText: '--text: #000000;' },
+      ],
+    });
+    const refused = await context.generations
+      .start({ previewSessionId: session.id, userId: USER, prompt: 'Red' })
+      .catch((cause: unknown) => cause);
+    expect(refused).toBeInstanceOf(PreviewError);
+    expect((refused as PreviewError).code).toBe('unsaved-changes');
+    // No generation is left behind, so a new one can start.
+    const started = await context.generations.start({
+      previewSessionId: session.id,
+      userId: USER,
+      prompt: 'Red',
+      discard: true,
+    });
+    const done = await context.generations.finished(started.id);
+    expect(done?.status).toBe('completed');
+    const files = (await context.preview.get(session.id, USER)).files[THEME] ?? '';
+    expect(files).toContain('--text: #1f2328;');
+    expect(files).toContain('--accent: #b91c1c;');
+  });
+
+  it('does not overwrite a draft that changed during the run', async () => {
+    const late: { context?: ReturnType<typeof setup> } = {};
+    const meddle: FauxResponseStep = async () => {
+      // Another window commits a new draft while the agent works.
+      const draft = await late.context?.drafts.get(BLOG);
+      await late.context?.drafts.set(BLOG, 'someone-elses-revision', draft ?? null);
+      return fauxAssistantMessage('Done.');
+    };
+    const context = setup([accentStep, meddle]);
+    late.context = context;
+    const { generation, sessionId } = await run(context, 'Red');
+    expect(generation).toMatchObject({
+      status: 'failed',
+      recoverable: true,
+      error: { code: 'draft-changed' },
+    });
+    expect(await context.drafts.get(BLOG)).toBe('someone-elses-revision');
+    expect((await context.preview.get(sessionId, USER)).files[THEME]).toContain('#b91c1c');
+  });
+
+  it('does not commit when the content changed during the run', async () => {
+    let changed = false;
+    const other = { ...content, id: 'newer-content' };
+    const context = setup(
+      [
+        accentStep,
+        () => {
+          changed = true;
+          return fauxAssistantMessage('Done.');
+        },
+      ],
+      { current: () => (changed ? other : content) },
+    );
+    const { generation } = await run(context, 'Red');
+    expect(generation).toMatchObject({
+      status: 'failed',
+      recoverable: true,
+      error: { code: 'content-changed' },
+    });
+  });
+
+  it('recovers runs interrupted by a restart', async () => {
+    const store = createMemoryGenerationStore();
+    const first = setup([accentStep, hang], { store });
+    const { session } = await first.preview.open({ userId: USER, blogId: BLOG });
+    const started = await first.generations.start({
+      previewSessionId: session.id,
+      userId: USER,
+      prompt: 'Red',
+    });
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      if ((await events(store, started.id)).some((event) => event.type === 'preview.updated'))
+        break;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    // A second process sharing the stores starts and finds the run without an owner.
+    const second = createGenerationService({
+      preview: first.preview,
+      store,
+      model: () => first.model,
+    });
+    expect(await second.recoverInterrupted()).toBe(1);
+    const recovered = await store.get(started.id);
+    expect(recovered).toMatchObject({
+      status: 'failed',
+      recoverable: true,
+      error: { code: 'interrupted' },
+    });
+    expect((await first.preview.get(session.id, USER)).generationId).toBeNull();
+    // The first process's run then stops without a second terminal event.
+    await first.generations.cancel(started.id, USER);
+    const terminal = (await events(store, started.id)).filter(isTerminalEvent);
+    expect(terminal).toHaveLength(1);
+  });
+});
+
+describe('generation event store', () => {
+  it('numbers events, waits for new ones and reports dropped ones', async () => {
+    const store = createMemoryGenerationStore({ maxEvents: 3 });
+    const generation = {
+      id: 'g',
+      blogId: 'b',
+      status: 'running',
+    } as Generation;
+    expect(await store.create(generation)).toBe(true);
+    expect(await store.create({ ...generation, id: 'h' })).toBe(false);
+    const waiting = store.wait('g', 0, { timeoutMs: 5_000 });
+    await store.append('g', { type: 'session.started', sessionId: 'g' });
+    await waiting;
+    for (let index = 0; index < 4; index += 1)
+      await store.append('g', { type: 'assistant.delta', text: String(index) });
+    const { events: kept, firstSeq } = await store.events('g', 0, 10);
+    expect(kept.map((event) => event.seq)).toEqual([3, 4, 5]);
+    expect(firstSeq).toBe(3);
+    const started = Date.now();
+    await store.wait('g', 5, { timeoutMs: 30 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+  });
+});

@@ -4,7 +4,7 @@ import { error, type Diagnostic } from '../shared/diagnostics.js';
 import { WORKSPACE_LIMITS } from '../design/workspace.js';
 
 /** Liquid tags a design may use. Everything else (include, layout, raw, liquid, echo…) is removed. */
-const ALLOWED_TAGS = new Set([
+export const ALLOWED_TAGS: ReadonlySet<string> = new Set([
   'assign',
   'capture',
   'case',
@@ -20,7 +20,7 @@ const ALLOWED_TAGS = new Set([
 ]);
 
 /** Pure, deterministic filters. `raw`, expression filters, `sample` and `inspect` are removed. */
-const ALLOWED_FILTERS = new Set([
+export const ALLOWED_FILTERS: ReadonlySet<string> = new Set([
   'abs',
   'append',
   'at_least',

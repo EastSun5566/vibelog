@@ -15,6 +15,7 @@ import { DiagnosticError, type Diagnostic } from '../shared/diagnostics.js';
 import { ENGINE_VERSION } from '../version.js';
 import {
   applyTransaction,
+  checkDesign,
   initialWorkspaceState,
   type TransactionResult,
   type WorkspaceState,
@@ -47,6 +48,8 @@ export interface PreviewSession {
   expiresAt: string;
   /** Revisions `undo` stepped back from, newest last; cleared by any new revision. */
   redo: string[];
+  /** The design agent run that holds the session, if any; manual edits wait until it ends. */
+  generationId: string | null;
   /** Increases with every stored change of the session, for compare-and-swap updates. */
   version: number;
 }
@@ -85,7 +88,11 @@ export type PreviewErrorCode =
   | 'unsaved-changes'
   | 'nothing-to-undo'
   | 'nothing-to-redo'
-  | 'invalid-route';
+  | 'invalid-route'
+  /** The design agent is editing this session; manual changes are refused until it ends. */
+  | 'generation-running'
+  /** The blog's content changed since the session opened; an AI commit is refused. */
+  | 'content-changed';
 
 export class PreviewError extends Error {
   constructor(
@@ -119,6 +126,8 @@ export interface PreviewSessionView {
   unsaved: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  /** Set while the design agent edits the session. */
+  generationId: string | null;
   expiresAt: string;
 }
 
@@ -157,8 +166,45 @@ export interface PreviewService {
   save(
     sessionId: string,
     userId: string,
-    input: { expectedSequence: number; source?: DesignRevisionSource; prompt?: string | null },
+    input: {
+      expectedSequence: number;
+      source?: DesignRevisionSource;
+      prompt?: string | null;
+      /** Refuse with `content-changed` when the blog's current content is not the session's. */
+      checkContent?: boolean;
+    },
   ): Promise<{ revision: DesignRevision; session: PreviewSessionView }>;
+  /** Drops the edits that are not saved: the session shows its base revision again. */
+  discard(sessionId: string, userId: string): Promise<PreviewSessionView>;
+  /**
+   * Reserves the session for one design agent run (ADR-022), starting from its committed
+   * design: edits that are not saved must be discarded first (`discard: true`).
+   */
+  beginGeneration(
+    sessionId: string,
+    userId: string,
+    generationId: string,
+    options?: { discard?: boolean },
+  ): Promise<{ session: PreviewSessionView; content: ContentSnapshot; state: WorkspaceState }>;
+  /** A workspace transaction by the agent holding the session. */
+  applyGeneration(
+    sessionId: string,
+    generationId: string,
+    input: ApplyChangesInput,
+  ): Promise<TransactionResult>;
+  /** Checks the session's current design as a transaction would. */
+  validateGeneration(sessionId: string, generationId: string): Promise<Diagnostic[]>;
+  /**
+   * Ends the agent's hold. With `commit`, first saves the design as an `ai` revision with the
+   * prompt, after checking that the draft and the content are still the ones the run started
+   * from. Whatever happens, the hold ends and the agent's last accepted design stays in the
+   * session, so the writer can still accept or discard it.
+   */
+  endGeneration(
+    sessionId: string,
+    generationId: string,
+    commit: { prompt: string } | null,
+  ): Promise<{ revision: DesignRevision; changed: boolean; session: PreviewSessionView }>;
   undo(
     sessionId: string,
     userId: string,
@@ -208,6 +254,7 @@ function view(session: PreviewSession): PreviewSessionView {
     unsaved: session.state.hash !== session.baseWorkspaceHash,
     canUndo: false,
     canRedo: session.redo.length > 0,
+    generationId: session.generationId,
     expiresAt: session.expiresAt,
   };
 }
@@ -312,6 +359,61 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     if (!discard && session.state.hash !== session.baseWorkspaceHash)
       throw new PreviewError('unsaved-changes', 'Save or discard the edits first');
   };
+  const requireIdle = (session: PreviewSession) => {
+    if (session.generationId)
+      throw new PreviewError('generation-running', 'The design agent is editing this design');
+  };
+  /** The session held by `generationId`, without a user check: the id is the capability. */
+  const held = async (sessionId: string, generationId: string): Promise<PreviewSession> => {
+    const session = await sessions.get(sessionId);
+    if (!session || Date.parse(session.expiresAt) <= now().getTime())
+      throw new PreviewError('not-found', 'No such preview session');
+    if (session.generationId !== generationId)
+      throw new PreviewError('conflict', 'The design agent no longer holds this session');
+    return session;
+  };
+
+  /**
+   * Saves the session's current design as a revision on top of its base and moves the draft
+   * pointer with a compare-and-swap. Returns the session fields to store.
+   */
+  const commit = async (
+    session: PreviewSession,
+    input: { source: DesignRevisionSource; prompt: string | null; checkContent: boolean },
+  ): Promise<{ revision: DesignRevision; next: Omit<PreviewSession, 'version'> }> => {
+    const base = await designs.getRevision(session.baseDesignRevisionId);
+    if (!base) throw new PreviewError('not-found', 'The base revision is gone');
+    if (
+      input.checkContent &&
+      (await options.content.current(session.blogId)).id !== session.contentSnapshotId
+    )
+      throw new PreviewError(
+        'content-changed',
+        'The blog’s content changed while this design was made; review it and save again',
+      );
+    const revision = await saveDesignRevision(designs, {
+      blogId: session.blogId,
+      parentId: base.id,
+      engineVersion: ENGINE_VERSION,
+      source: input.source,
+      prompt: input.prompt,
+      workspace: session.state.workspace,
+    });
+    if (!(await drafts.set(session.blogId, revision.id, base.id)))
+      throw new PreviewError(
+        'draft-changed',
+        'Another session changed the draft; reopen the Studio',
+      );
+    return {
+      revision,
+      next: {
+        ...session,
+        baseDesignRevisionId: revision.id,
+        baseWorkspaceHash: revision.workspaceHash,
+        redo: [],
+      },
+    };
+  };
 
   const service: PreviewService = {
     async open({ userId, blogId }) {
@@ -349,6 +451,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
         tokenHash: hashToken(token),
         expiresAt: new Date(now().getTime() + ttl).toISOString(),
         redo: [],
+        generationId: null,
         version: 0,
       };
       await sessions.create(session);
@@ -362,6 +465,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     apply(sessionId, userId, input) {
       return locked(sessionId, async () => {
         const session = await load(sessionId, userId);
+        requireIdle(session);
         const result = await applyTransaction({
           state: session.state,
           input,
@@ -389,38 +493,122 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     save(sessionId, userId, input) {
       return locked(sessionId, async () => {
         const session = await load(sessionId, userId);
+        requireIdle(session);
         if (input.expectedSequence !== session.state.sequence)
           throw new PreviewError('conflict', 'The workspace changed since it was read');
-        const base = await designs.getRevision(session.baseDesignRevisionId);
-        if (!base) throw new PreviewError('not-found', 'The base revision is gone');
-        if (session.state.hash === session.baseWorkspaceHash)
+        if (session.state.hash === session.baseWorkspaceHash) {
+          const base = await designs.getRevision(session.baseDesignRevisionId);
+          if (!base) throw new PreviewError('not-found', 'The base revision is gone');
           return { revision: base, session: await viewOf(session) };
-        const revision = await saveDesignRevision(designs, {
-          blogId: session.blogId,
-          parentId: base.id,
-          engineVersion: ENGINE_VERSION,
+        }
+        const { revision, next } = await commit(session, {
           source: input.source ?? 'manual',
           prompt: input.prompt ?? null,
-          workspace: session.state.workspace,
+          checkContent: input.checkContent ?? false,
         });
-        if (!(await drafts.set(session.blogId, revision.id, base.id)))
-          throw new PreviewError(
-            'draft-changed',
-            'Another session changed the draft; reopen the Studio',
-          );
-        const updated = await store(session, {
-          ...session,
-          baseDesignRevisionId: revision.id,
-          baseWorkspaceHash: revision.workspaceHash,
-          redo: [],
+        return { revision, session: await viewOf(await store(session, next)) };
+      });
+    },
+
+    discard(sessionId, userId) {
+      return locked(sessionId, async () => {
+        const session = await load(sessionId, userId);
+        requireIdle(session);
+        if (session.state.hash === session.baseWorkspaceHash) return viewOf(session);
+        const base = await designs.getRevision(session.baseDesignRevisionId);
+        if (!base) throw new PreviewError('not-found', 'The base revision is gone');
+        const state: WorkspaceState = {
+          sequence: session.state.sequence + 1,
+          workspace: await revisionWorkspace(base),
+          hash: base.workspaceHash,
+        };
+        return viewOf(await store(session, { ...session, ...advance(session, state) }));
+      });
+    },
+
+    beginGeneration(sessionId, userId, generationId, { discard } = {}) {
+      return locked(sessionId, async () => {
+        const session = await load(sessionId, userId);
+        requireIdle(session);
+        requireSaved(session, discard);
+        let next: Omit<PreviewSession, 'version'> = { ...session, generationId };
+        if (session.state.hash !== session.baseWorkspaceHash) {
+          const base = await designs.getRevision(session.baseDesignRevisionId);
+          if (!base) throw new PreviewError('not-found', 'The base revision is gone');
+          next = {
+            ...next,
+            ...advance(session, {
+              sequence: session.state.sequence + 1,
+              workspace: await revisionWorkspace(base),
+              hash: base.workspaceHash,
+            }),
+          };
+        }
+        const updated = await store(session, next);
+        return {
+          session: await viewOf(updated),
+          content: await contentOf(updated.blogId, updated.contentSnapshotId),
+          state: updated.state,
+        };
+      });
+    },
+
+    applyGeneration(sessionId, generationId, input) {
+      return locked(sessionId, async () => {
+        const session = await held(sessionId, generationId);
+        const result = await applyTransaction({
+          state: session.state,
+          input,
+          renderer,
+          content: await contentOf(session.blogId, session.contentSnapshotId),
+          siteUrl: options.siteUrl(session.blogId),
         });
-        return { revision, session: await viewOf(updated) };
+        if (result.ok) await store(session, { ...session, ...advance(session, result.state) });
+        return result;
+      });
+    },
+
+    async validateGeneration(sessionId, generationId) {
+      const session = await held(sessionId, generationId);
+      return checkDesign({
+        workspace: session.state.workspace,
+        renderer,
+        content: await contentOf(session.blogId, session.contentSnapshotId),
+        siteUrl: options.siteUrl(session.blogId),
+      });
+    },
+
+    endGeneration(sessionId, generationId, request) {
+      return locked(sessionId, async () => {
+        const session = await held(sessionId, generationId);
+        const base = await designs.getRevision(session.baseDesignRevisionId);
+        if (!base) throw new PreviewError('not-found', 'The base revision is gone');
+        const changed = session.state.hash !== session.baseWorkspaceHash;
+        let next: Omit<PreviewSession, 'version'> = { ...session, generationId: null };
+        let revision = base;
+        let failure: Error | null = null;
+        if (request && changed) {
+          try {
+            ({ revision, next } = await commit(session, {
+              source: 'ai',
+              prompt: request.prompt,
+              checkContent: true,
+            }));
+            next = { ...next, generationId: null };
+          } catch (cause) {
+            failure = cause instanceof Error ? cause : new Error(String(cause));
+          }
+        }
+        const updated = await store(session, next);
+        if (failure) throw failure;
+        return { revision, changed: Boolean(request) && changed, session: await viewOf(updated) };
       });
     },
 
     undo(sessionId, userId, { discard } = {}) {
       return locked(sessionId, async () => {
         const session = await load(sessionId, userId);
+        requireIdle(session);
         requireSaved(session, discard);
         const base = await designs.getRevision(session.baseDesignRevisionId);
         const parent = base?.parentId ? await designs.getRevision(base.parentId) : null;
@@ -432,6 +620,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     redo(sessionId, userId, { discard } = {}) {
       return locked(sessionId, async () => {
         const session = await load(sessionId, userId);
+        requireIdle(session);
         requireSaved(session, discard);
         const next = session.redo.at(-1);
         const revision = next ? await designs.getRevision(next) : null;
@@ -443,6 +632,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     restore(sessionId, userId, revisionId, { discard } = {}) {
       return locked(sessionId, async () => {
         const session = await load(sessionId, userId);
+        requireIdle(session);
         requireSaved(session, discard);
         const old = await designs.getRevision(revisionId);
         if (old?.blogId !== session.blogId)

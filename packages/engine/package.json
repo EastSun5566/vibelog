@@ -34,6 +34,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@earendil-works/pi-ai": "1.1.0",
     "@vibelog/core": "workspace:*",
     "css-tree": "3.2.1",
     "github-slugger": "2.0.0",

@@ -2,7 +2,7 @@ import * as csstree from 'css-tree';
 import { error, type Diagnostic } from '../shared/diagnostics.js';
 
 /** At-rules a design may use. `@import`, `@font-face`, `@namespace` and the rest are rejected. */
-const ALLOWED_AT_RULES = new Set([
+export const ALLOWED_AT_RULES: ReadonlySet<string> = new Set([
   'media',
   'supports',
   'container',
@@ -18,7 +18,7 @@ const ALLOWED_AT_RULES = new Set([
  * functions (`url`, `src`, `image-set`, `image`, `element`, `cross-fade`, `paint`…) are rejected
  * together with any function added to CSS later.
  */
-const ALLOWED_FUNCTIONS = new Set([
+export const ALLOWED_FUNCTIONS: ReadonlySet<string> = new Set([
   // Math and references
   'calc',
   'min',

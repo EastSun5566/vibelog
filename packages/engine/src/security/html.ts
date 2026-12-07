@@ -10,7 +10,7 @@ export type Element = DefaultTreeAdapterMap['element'];
 export type DocumentFragment = DefaultTreeAdapterMap['documentFragment'];
 
 /** Elements a design may write. No scripts, styles, forms, embeds, frames, SVG or metadata. */
-const DESIGN_ELEMENTS = new Set([
+export const DESIGN_ELEMENTS: ReadonlySet<string> = new Set([
   'a',
   'abbr',
   'address',
@@ -83,7 +83,7 @@ const DESIGN_ELEMENTS = new Set([
   'wbr',
 ]);
 
-const GLOBAL_ATTRIBUTES = new Set([
+export const GLOBAL_ATTRIBUTES: ReadonlySet<string> = new Set([
   'class',
   'id',
   'title',
@@ -95,7 +95,7 @@ const GLOBAL_ATTRIBUTES = new Set([
   'style',
 ]);
 
-const ELEMENT_ATTRIBUTES: Record<string, ReadonlySet<string>> = {
+export const ELEMENT_ATTRIBUTES: Readonly<Record<string, ReadonlySet<string>>> = {
   a: new Set(['href', 'rel', 'hreflang']),
   img: new Set(['src', 'alt', 'width', 'height', 'loading', 'decoding']),
   time: new Set(['datetime']),

@@ -1,0 +1,67 @@
+import { listWorkspaceFiles } from '../design/changes.js';
+import type { WorkspaceState } from '../workspace/transaction.js';
+import { designLanguageGuide } from './docs.js';
+
+/** Budgets of one generation (spec §17). Configurable; tune them with real benchmarks. */
+export interface AgentBudgets {
+  maxModelTurns: number;
+  maxToolCalls: number;
+  /** Input plus output tokens over all model calls. */
+  maxTokens: number;
+  /** Wall-clock limit for the whole generation. */
+  deadlineMs: number;
+}
+
+export const DEFAULT_AGENT_BUDGETS: AgentBudgets = {
+  maxModelTurns: 8,
+  maxToolCalls: 24,
+  maxTokens: 400_000,
+  deadlineMs: 5 * 60 * 1000,
+};
+
+/** Workspaces up to this size are sent with the request, which saves the agent a turn. */
+const INLINE_WORKSPACE_BYTES = 64 * 1024;
+
+export function agentSystemPrompt(budgets: AgentBudgets): string {
+  return `You are VibeLog's blog designer. You change a blog's design by editing its design workspace with the tools you have. You have no shell, filesystem, network, database or publishing access, and you do not need them.
+
+How to work:
+1. Understand the request and the current design (it is in the first message; use read_file for anything else). Use get_content_profile and get_route_context when the design depends on the content.
+2. Make changes with apply_changes. Each call is one transaction that is checked and rendered; the writer sees the preview update after every accepted call.
+3. Show progress early: make a first small, valid change that already reflects the request (often the palette and typography in CSS), then the larger structural changes. Do not split the work into many tiny calls either; group files that depend on each other in one call.
+4. When apply_changes returns diagnostics, nothing was changed: fix the files it names and send the transaction again with the same expectedSequence.
+5. When done, reply with one or two plain sentences on what changed. Do not paste code into the reply.
+
+Rules:
+- For a focused request (a color, a font, one section), change only what it needs and keep everything else exactly as it is.
+- For a redesign, rewrite freely, but keep every route working: the layout needs <vibe-outlet></vibe-outlet>, post pages need <vibe-post-content></vibe-post-content>, the search page needs <vibe-search></vibe-search>.
+- Readable first: body text at least 16px equivalent, line length about 60–80 characters, WCAG AA contrast for text and links, visible focus styles, a layout that works from 320px to wide screens.
+- Write in the blog's language for any text you add to templates; prefer the platform strings in \`text\`.
+- Budgets for this run: ${String(budgets.maxModelTurns)} model turns and ${String(budgets.maxToolCalls)} tool calls. Finish well within them.
+
+${designLanguageGuide()}`;
+}
+
+/** The writer's request, with the current design so the agent can start editing at once. */
+export function agentUserMessage(input: {
+  prompt: string;
+  state: WorkspaceState;
+  currentRoute: string;
+}): string {
+  const files = listWorkspaceFiles(input.state.workspace);
+  const total = files.reduce((sum, file) => sum + file.bytes, 0);
+  const design =
+    total <= INLINE_WORKSPACE_BYTES
+      ? files
+          .map((file) => `--- ${file.path}\n${input.state.workspace.files[file.path] ?? ''}`)
+          .join('\n')
+      : `Files (read them with read_file):\n${files.map((file) => `- ${file.path} (${String(file.bytes)} bytes)`).join('\n')}`;
+  return `Request from the writer:
+${input.prompt}
+
+The writer is looking at ${input.currentRoute}.
+The workspace is at sequence ${String(input.state.sequence)}.
+
+Current design:
+${design}`;
+}

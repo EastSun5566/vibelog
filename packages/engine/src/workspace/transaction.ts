@@ -104,6 +104,48 @@ export function representativeRoutes(
 }
 
 /**
+ * Steps 4 and 5 below, for a workspace that already passed `checkWorkspace`: templates and CSS
+ * compiled, then one route of each kind rendered. Errors mean the design cannot be accepted.
+ */
+export async function checkDesign({
+  workspace,
+  renderer,
+  content,
+  siteUrl,
+}: {
+  workspace: DesignWorkspace;
+  renderer: Renderer;
+  content: ContentSnapshot;
+  siteUrl: string;
+}): Promise<Diagnostic[]> {
+  const shape = checkWorkspace(workspace);
+  if (hasErrors(shape.diagnostics)) return shape.diagnostics;
+  const compiled = await renderer.compile(workspace);
+  if (!compiled.design) return compiled.diagnostics;
+  const diagnostics: Diagnostic[] = [...compiled.diagnostics];
+  const routes = representativeRoutes(renderer.routes(content).routes, content);
+  const rendered = await Promise.all(
+    routes.map(async (route) => {
+      try {
+        const page = await renderer.renderPage({
+          content,
+          design: workspace,
+          route,
+          siteUrl,
+          mode: 'preview',
+        });
+        return page.diagnostics;
+      } catch (cause) {
+        if (cause instanceof DiagnosticError) return onRoute(cause.diagnostics, route.path);
+        throw cause;
+      }
+    }),
+  );
+  for (const items of rendered) diagnostics.push(...items);
+  return diagnostics;
+}
+
+/**
  * Applies a set of workspace changes as one transaction:
  *
  * 1. the expected sequence must be the current one;
@@ -146,29 +188,7 @@ export async function applyTransaction({
   const shape = checkWorkspace(workspace);
   if (hasErrors(shape.diagnostics)) return reject(false, shape.diagnostics);
 
-  const compiled = await renderer.compile(workspace);
-  if (!compiled.design) return reject(false, compiled.diagnostics);
-
-  const diagnostics: Diagnostic[] = [...compiled.diagnostics];
-  const routes = representativeRoutes(renderer.routes(content).routes, content);
-  const rendered = await Promise.all(
-    routes.map(async (route) => {
-      try {
-        const page = await renderer.renderPage({
-          content,
-          design: workspace,
-          route,
-          siteUrl,
-          mode: 'preview',
-        });
-        return page.diagnostics;
-      } catch (cause) {
-        if (cause instanceof DiagnosticError) return onRoute(cause.diagnostics, route.path);
-        throw cause;
-      }
-    }),
-  );
-  for (const items of rendered) diagnostics.push(...items);
+  const diagnostics = await checkDesign({ workspace, renderer, content, siteUrl });
   if (hasErrors(diagnostics)) return reject(false, diagnostics);
 
   return {

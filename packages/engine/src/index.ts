@@ -34,6 +34,7 @@ export type {
 } from './design/revisions.js';
 export {
   applyTransaction,
+  checkDesign,
   initialWorkspaceState,
   representativeRoutes,
 } from './workspace/transaction.js';
@@ -55,3 +56,4 @@ export { DiagnosticError } from './shared/diagnostics.js';
 export type { Diagnostic, DiagnosticSeverity } from './shared/diagnostics.js';
 export * from './publisher/index.js';
 export * from './preview/index.js';
+export * from './agent/index.js';
