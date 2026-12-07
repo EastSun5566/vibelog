@@ -38,6 +38,8 @@ export interface StudioAppOptions {
     /** Read for the event stream; the service checks who may see a generation first. */
     store: GenerationStore;
   };
+  /** Where the Studio's bar links back to, e.g. the application's dashboard. */
+  homeUrl?: string;
   /** How long an idle event stream waits before a keep-alive comment. */
   keepAliveMs?: number;
 }
@@ -180,7 +182,7 @@ export function createStudioApp(
 <script type="module" src="assets/studio.js"></script>
 </head>
 <body>
-<div id="studio" data-blog="${escapeHtml(blogId)}" data-preview-origin="${escapeHtml(previewOrigin)}" data-ai="${options.generations ? 'true' : 'false'}"></div>
+<div id="studio" data-blog="${escapeHtml(blogId)}" data-preview-origin="${escapeHtml(previewOrigin)}" data-ai="${options.generations ? 'true' : 'false'}"${options.homeUrl ? ` data-home="${escapeHtml(options.homeUrl)}"` : ''}></div>
 </body>
 </html>
 `,

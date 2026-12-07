@@ -21,6 +21,7 @@ import {
   user,
   verification,
 } from '../src/schema.js';
+import type { V3Runtime } from '../src/v3/runtime.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const apiUrl = 'https://api.hackmd.test/v1';
@@ -48,6 +49,7 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     artifactStore: {} as ArtifactStore,
     emailSender: { sendMagicLink: send },
     dispatcher: { dispatch: () => Promise.resolve(0) },
+    v3: {} as V3Runtime,
   });
   const headers = { Host: 'localhost:3000', Origin: config.appOrigin };
   const emails: string[] = [];

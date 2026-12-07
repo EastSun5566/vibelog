@@ -81,7 +81,7 @@ const release = (
 describe('publication diff', () => {
   it('describes a first publication without exposing internal identifiers', () => {
     const draft = blog([post('one'), post('hidden', { included: false })]);
-    expect(calculatePublicationDiff(draft, theme(), null)).toMatchObject({
+    expect(calculatePublicationDiff(draft, theme().id, null)).toMatchObject({
       mode: 'first',
       includedCount: 1,
       rebuilt: false,
@@ -104,7 +104,7 @@ describe('publication diff', () => {
       post('renamed-new'),
       post('excluded-both', { included: false }),
     ]);
-    const diff = calculatePublicationDiff(draft, theme(), release(liveBlog));
+    const diff = calculatePublicationDiff(draft, theme().id, release(liveBlog));
     expect(diff.added.map(({ slug }) => slug)).toEqual(['renamed-new']);
     expect(diff.updated.map(({ slug }) => slug)).toEqual(['changed']);
     expect(diff.removed.map(({ slug }) => slug)).toEqual(['renamed-old']);
@@ -120,7 +120,7 @@ describe('publication diff', () => {
     });
     const diff = calculatePublicationDiff(
       blog([post('one')]),
-      theme({ id: '55555555-5555-4555-8555-555555555555' }),
+      '55555555-5555-4555-8555-555555555555',
       release(liveBlog),
     );
     expect(diff.identityChanges).toEqual(['title', 'description', 'author', 'language']);
@@ -144,7 +144,7 @@ describe('publication diff', () => {
     });
     const diff = calculatePublicationDiff(
       blog([draftPost]),
-      theme(),
+      theme().id,
       release(blog([livePost], { contentVersion: 1 })),
     );
     expect(diff.updated).toEqual([]);
@@ -155,16 +155,16 @@ describe('publication diff', () => {
     const liveBlog = blog([post('one', { description: 'Old summary' })], { contentVersion: 1 });
     const draft = blog([post('one', { description: 'New summary' })]);
 
-    const diff = calculatePublicationDiff(draft, theme(), release(liveBlog));
+    const diff = calculatePublicationDiff(draft, theme().id, release(liveBlog));
 
     expect(diff.updated.map(({ slug }) => slug)).toEqual(['one']);
   });
 
   it('marks semantic-equivalent content-version changes as a rebuilt draft', () => {
     const liveBlog = blog([post('one')], { contentVersion: 1 });
-    expect(calculatePublicationDiff(blog([post('one')]), theme(), release(liveBlog))).toMatchObject(
-      { mode: 'tracked', rebuilt: true },
-    );
+    expect(
+      calculatePublicationDiff(blog([post('one')]), theme().id, release(liveBlog)),
+    ).toMatchObject({ mode: 'tracked', rebuilt: true });
   });
 
   it('falls back safely for releases created before snapshot tracking', () => {
@@ -172,7 +172,7 @@ describe('publication diff', () => {
     expect(
       calculatePublicationDiff(
         draft,
-        theme(),
+        theme().id,
         release(draft, { snapshot: null, contentVersion: 1 }),
       ),
     ).toMatchObject({

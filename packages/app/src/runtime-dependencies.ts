@@ -15,7 +15,10 @@ import { ProfilePreviewStore } from './profile-preview.js';
 import { createV3Runtime } from './v3/runtime.js';
 import { createPlaywrightInspector } from '@vibelog/engine/inspection';
 
-function createCoreRuntimeDependencies(config: OperationRuntimeConfig) {
+function createCoreRuntimeDependencies(
+  config: OperationRuntimeConfig,
+  dispatch?: () => Promise<unknown>,
+) {
   const database = new AppDatabase(config.databaseUrl);
   const artifactStore = createArtifactStore(config.objectStore);
   const v3 = createV3Runtime({
@@ -25,6 +28,7 @@ function createCoreRuntimeDependencies(config: OperationRuntimeConfig) {
     studioOrigin: config.appOrigin,
     // The web process queues generations; whichever process runs the operation executes them.
     scheduleGenerations: true,
+    dispatch,
     inspector:
       config.inspection === 'chromium'
         ? createPlaywrightInspector({ executablePath: process.env.CHROMIUM_PATH })
@@ -36,7 +40,12 @@ function createCoreRuntimeDependencies(config: OperationRuntimeConfig) {
   return { database, artifactStore, v3, executor, previews, previewExecutor };
 }
 export function createWebRuntimeDependencies(config: AppConfig) {
-  const core = createCoreRuntimeDependencies(config);
+  // Generations queued by the Studio are handed to the worker by this process's dispatcher.
+  const queued: { dispatcher?: OutboxDispatcher } = {};
+  const core = createCoreRuntimeDependencies(
+    config,
+    () => queued.dispatcher?.dispatch() ?? Promise.resolve(),
+  );
   const emailSender =
     config.email.provider === 'mailpit'
       ? new MailpitTransactionalEmailSender(
@@ -67,13 +76,9 @@ export function createWebRuntimeDependencies(config: AppConfig) {
     : new DirectOperationQueue(async (message) => {
         await core.previewExecutor.execute(message.operationId);
       });
-  return {
-    ...core,
-    queue,
-    dispatcher: new OutboxDispatcher(core.database, queue),
-    previewQueue,
-    emailSender,
-  };
+  const dispatcher = new OutboxDispatcher(core.database, queue);
+  queued.dispatcher = dispatcher;
+  return { ...core, queue, dispatcher, previewQueue, emailSender };
 }
 export function createWorkerRuntimeDependencies(config: OperationRuntimeConfig) {
   const core = createCoreRuntimeDependencies(config);

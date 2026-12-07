@@ -1,0 +1,290 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { eq, like } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ContentSourceName } from '@vibelog/core';
+import { CONTENT_SECURITY_POLICY } from '@vibelog/engine';
+import { FilesystemArtifactStore } from '../src/adapters/filesystem-artifact-store.js';
+import { loadAppConfig } from '../src/config.js';
+import { AppDatabase } from '../src/database.js';
+import { createApp } from '../src/index.js';
+import { AppOperationExecutor } from '../src/jobs.js';
+import type { TransactionalEmailSender } from '../src/ports/transactional-email.js';
+import { user, verification } from '../src/schema.js';
+import { createV3Runtime, type V3Runtime } from '../src/v3/runtime.js';
+
+const url = process.env.TEST_DATABASE_URL;
+const THEME = 'styles/theme.css';
+
+/** The web app on V3: dashboard, Studio, preview origin, publish and the public host. */
+describe.skipIf(!url)('V3 in the web app', () => {
+  const database = new AppDatabase(url ?? 'postgresql://unused');
+  const config = loadAppConfig({
+    APP_ORIGIN: 'http://vibelog.localhost:3000',
+    DATABASE_URL: url ?? 'postgresql://unused',
+    BETTER_AUTH_SECRET: 'v3-web-test-secret-at-least-thirty-two-characters',
+    OBJECT_STORE: 'filesystem',
+    OBJECT_STORE_DIRECTORY: '/unused',
+    EMAIL_PROVIDER: 'mailpit',
+    MAILPIT_API_URL: 'http://localhost:8025',
+    EMAIL_FROM: 'login@example.com',
+  });
+  const address = `${randomUUID()}@example.com`;
+  const send = vi.fn<TransactionalEmailSender['sendMagicLink']>(() => Promise.resolve());
+  const appHost = { Host: 'vibelog.localhost:3000', Origin: config.appOrigin };
+  let directory: string;
+  let v3: V3Runtime;
+  let executor: AppOperationExecutor;
+  let app: ReturnType<typeof createApp>['app'];
+  let cookie: string;
+  let csrfToken: string;
+  let blogId: string;
+  let username: string;
+  const queued: string[] = [];
+
+  /** Runs what the web process queued, as the worker would. */
+  const drain = async () => {
+    while (queued.length) {
+      const id = queued.shift();
+      if (id) await executor.execute(id);
+    }
+  };
+  const page = (path: string, init: RequestInit = {}) =>
+    app.request(path, {
+      ...init,
+      headers: { ...appHost, Cookie: cookie, ...(init.headers as Record<string, string>) },
+    });
+  const studioJson = (path: string, body: unknown) =>
+    page(`/studio/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const form = (path: string, fields: Record<string, string>) =>
+    page(path, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: new URLSearchParams({ csrfToken, ...fields }),
+    });
+  const live = async (path: string) =>
+    app.request(path, { headers: { Host: `${username}.vibelog.localhost:3000` } });
+
+  beforeAll(async () => {
+    await migrate(database.db, {
+      migrationsFolder: fileURLToPath(new URL('../src/drizzle', import.meta.url)),
+    });
+    directory = await mkdtemp(join(tmpdir(), 'vibelog-v3-web-'));
+    const artifacts = new FilesystemArtifactStore(join(directory, 'objects'));
+    v3 = createV3Runtime({
+      database,
+      artifacts,
+      config,
+      studioOrigin: config.appOrigin,
+      scheduleGenerations: false,
+      rendererIsolation: 'inline',
+    });
+    executor = new AppOperationExecutor(database, artifacts, config, v3, {
+      contentSource: () => ({
+        name: ContentSourceName.HACKMD,
+        getAuthor: () => Promise.resolve({ name: 'Alice', bio: '' }),
+        getPosts: () =>
+          Promise.resolve({
+            posts: [
+              {
+                id: 'one',
+                title: 'First steep',
+                slug: 'first-steep',
+                date: '2026-01-02T00:00:00.000Z',
+                content: '# First steep\n\nGreen tea at 80 °C.',
+                tags: ['tea'],
+              },
+            ],
+          }),
+      }),
+    });
+    app = createApp({
+      config,
+      database,
+      artifactStore: artifacts,
+      emailSender: { sendMagicLink: send },
+      dispatcher: {
+        dispatch: async () => {
+          const [operation] = await database.db
+            .execute<{ id: string }>(
+              "select id from operations where status = 'queued' order by created_at limit 1",
+            )
+            .then((result) => result.rows);
+          if (operation) queued.push(operation.id);
+          return queued.length;
+        },
+      },
+      v3,
+    }).app;
+
+    // Sign in with a magic link, then claim and sync a blog.
+    await app.request('/api/auth/sign-in/magic-link', {
+      method: 'POST',
+      headers: { ...appHost, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: address, callbackURL: '/editor' }),
+    });
+    const link = send.mock.calls[0]?.[0].url;
+    if (!link) throw new Error('No sign-in link');
+    const signedIn = await app.request(link, { headers: appHost });
+    cookie =
+      signedIn.headers
+        .getSetCookie()
+        .find((value) => value.startsWith('vibelog.session_token='))
+        ?.split(';')[0] ?? '';
+    const session = (await (await page('/api/session')).json()) as {
+      user: { id: string };
+      csrfToken: string;
+    };
+    csrfToken = session.csrfToken;
+    username = `alice-${session.user.id.slice(0, 8).toLowerCase()}`;
+    const created = await database.createBlog(session.user.id, username, 'alice');
+    blogId = created.blog.id;
+    await executor.execute(created.operation.id);
+    await database.verifyBlogHackmd(session.user.id, blogId, 'alice');
+  });
+  afterAll(async () => {
+    await v3.close();
+    await database.db.delete(verification).where(like(verification.value, `%${address}%`));
+    await database.db.delete(user).where(eq(user.email, address));
+    await database.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it('opens the Studio from the dashboard, previews on the preview origin, publishes and restores', async () => {
+    const dashboard = await page('/editor');
+    expect(dashboard.status).toBe(200);
+    const html = await dashboard.text();
+    expect(html).toContain('href="/studio/"');
+    expect(html).toContain('Default design');
+    expect(html).toContain('Publish first release');
+
+    // The Studio page: its own policy, not the app's.
+    const studio = await page('/studio/');
+    expect(studio.status).toBe(200);
+    expect(studio.headers.get('content-security-policy')).toContain(
+      `frame-src ${config.previewOrigin}`,
+    );
+    const studioHtml = await studio.text();
+    expect(studioHtml).toContain(`data-blog="${blogId}"`);
+    expect(studioHtml).toContain('data-home="/editor"');
+    expect((await page('/studio')).headers.get('location')).toBe('/studio/');
+
+    // A session, an edit and its preview on the preview origin.
+    const opened = await studioJson('api/sessions', { blogId });
+    expect(opened.status).toBe(201);
+    const { session, previewBase } = (await opened.json()) as {
+      session: { id: string; sequence: number; files: Record<string, string> };
+      previewBase: string;
+    };
+    expect(previewBase.startsWith(`${config.previewOrigin}/s/`)).toBe(true);
+    const changed = await studioJson(`api/sessions/${session.id}/changes`, {
+      expectedSequence: session.sequence,
+      changes: [
+        {
+          type: 'write',
+          path: THEME,
+          content: `${session.files[THEME] ?? ''}\n:root { --v3-web-marker: 1; }\n`,
+        },
+      ],
+    });
+    expect(changed.status).toBe(200);
+    const previewUrl = new URL(`${previewBase}/${String(session.sequence + 1)}/`);
+    const preview = await app.request(previewUrl.pathname, {
+      headers: { Host: previewUrl.host },
+    });
+    expect(preview.status).toBe(200);
+    expect(preview.headers.get('content-security-policy')).toContain(
+      `frame-ancestors ${config.appOrigin}`,
+    );
+    expect(await preview.text()).toContain('First steep');
+    expect(
+      (
+        await studioJson(`api/sessions/${session.id}/save`, {
+          expectedSequence: session.sequence + 1,
+        })
+      ).status,
+    ).toBe(200);
+
+    // Writes from another origin are refused; so is the Studio without a session.
+    const foreign = await app.request(`/studio/api/sessions/${session.id}/discard`, {
+      method: 'POST',
+      headers: {
+        Host: appHost.Host,
+        Cookie: cookie,
+        Origin: 'https://evil.example',
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    });
+    expect(foreign.status).toBe(403);
+    expect(
+      (await app.request('/studio/api/sessions', { method: 'POST', headers: appHost })).status,
+    ).toBe(401);
+
+    // Publish from the dashboard; the public host serves it with the V3 policy.
+    const first = await form('/actions/publish', { expectedLiveId: '' });
+    expect(first.status).toBe(202);
+    await drain();
+    const firstRelease = await database.getActiveRelease(blogId);
+    expect(firstRelease?.engineVersion).not.toBeNull();
+    const home = await live('/');
+    expect(home.status).toBe(200);
+    expect(home.headers.get('content-security-policy')).toBe(
+      `${CONTENT_SECURITY_POLICY}; frame-ancestors 'none'`,
+    );
+    expect(await home.text()).toContain('First steep');
+    expect(
+      (await form('/actions/publish', { expectedLiveId: firstRelease?.id ?? '' })).status,
+    ).toBe(409);
+
+    // A second design, published; then the first restored.
+    const again = (await (await studioJson('api/sessions', { blogId })).json()) as {
+      session: { id: string; sequence: number; files: Record<string, string> };
+    };
+    await studioJson(`api/sessions/${again.session.id}/changes`, {
+      expectedSequence: again.session.sequence,
+      changes: [
+        {
+          type: 'write',
+          path: THEME,
+          content: `${again.session.files[THEME] ?? ''}\n:root { --v3-web-second: 2; }\n`,
+        },
+      ],
+    });
+    await studioJson(`api/sessions/${again.session.id}/save`, {
+      expectedSequence: again.session.sequence + 1,
+    });
+    expect(
+      (await form('/actions/publish', { expectedLiveId: '00000000-0000-4000-8000-000000000000' }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await form('/actions/publish', { expectedLiveId: firstRelease?.id ?? '' })).status,
+    ).toBe(202);
+    await drain();
+    const second = await database.getActiveRelease(blogId);
+    expect(second?.id).not.toBe(firstRelease?.id);
+    const restore = await page(`/actions/releases/${firstRelease?.id ?? ''}/activate`, {
+      method: 'POST',
+      body: new URLSearchParams({ csrfToken }),
+    });
+    expect(restore.status).toBe(303);
+    expect((await database.getActiveRelease(blogId))?.id).toBe(firstRelease?.id);
+    const restored = await (await page('/editor')).text();
+    expect(restored).toContain('Unpublished changes');
+  });
+
+  it('keeps the V2 design routes and preview cookies retired', async () => {
+    for (const path of ['/actions/design/apply', '/api/design/preview', '/actions/design/generate'])
+      expect((await form(path, {})).status).toBe(404);
+    expect((await page('/preview-access/anything')).status).toBe(404);
+  });
+});

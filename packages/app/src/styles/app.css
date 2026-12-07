@@ -238,6 +238,11 @@ body:has(.editor) .app-main { padding-block-start: 0.25rem; }
 .preview-widths .btn { min-height: 1.9rem; }
 .preview-widths .btn[aria-pressed="true"] { background: var(--muted); }
 
+/* The dashboard: one column of workflow cards. Design work happens in the Studio. */
+.dashboard { display: grid; gap: 1.5rem; width: min(100%, 46rem); margin-inline: auto; }
+.dashboard-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.dashboard-header > .alert { flex-basis: 100%; }
+
 .controls { grid-area: controls; display: grid; align-content: start; gap: 1rem; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-inline-end: 0.15rem; }
 .controls[hidden] { display: none; }
 /* Tabs stay at the top of the panel while it scrolls; each tab shows one workflow. */

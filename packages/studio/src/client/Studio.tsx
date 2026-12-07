@@ -24,7 +24,16 @@ interface Target {
 
 const APPLY_DELAY_MS = 250;
 
-export function Studio({ blogId, ai }: { blogId: string; ai: boolean }) {
+export function Studio({
+  blogId,
+  ai,
+  homeUrl,
+}: {
+  blogId: string;
+  ai: boolean;
+  /** The application page the Studio was opened from. */
+  homeUrl?: string;
+}) {
   const [session, setSession] = useState<PreviewSessionView | null>(null);
   const [previewBase, setPreviewBase] = useState('');
   const [status, setStatus] = useState<Status>('loading');
@@ -402,6 +411,11 @@ export function Studio({ blogId, ai }: { blogId: string; ai: boolean }) {
   return (
     <div className="studio">
       <header className="studio-bar">
+        {homeUrl ? (
+          <a className="studio-home" href={homeUrl}>
+            ← Dashboard
+          </a>
+        ) : null}
         <strong className="studio-title">Studio</strong>
         <span className="studio-status" data-status={status} role="status" aria-live="polite">
           {statusText}

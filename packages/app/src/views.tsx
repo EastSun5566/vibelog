@@ -1,19 +1,15 @@
 import type { AppSession } from './auth.js';
-import type { BlogDesignSpecV2, PresentationSpec } from '@vibelog/core';
 import type {
   BlogRecord,
-  DesignRevisionRecord,
   OperationRecord,
   PublishedReleaseRecord,
   SyncedPostSummary,
+  V3DraftRecord,
 } from './database.js';
 import { blogStateVersion, canRecoverInitialSync } from './database.js';
 import { syncOperationIntent } from './blog-sync.js';
 import { operationLabel, operationMessage, operationProgress } from './operation-status.js';
-import { editorUrlWithPreviewPath } from './preview-path.js';
-import { DESIGN_PRESETS } from './design-presets.js';
 import { calculatePublicationDiff } from './publication-diff.js';
-import { PRESENTATION_OPTIONS, THEME_PALETTES, themeControlValues } from './theme-studio.js';
 
 export interface AnalyticsDocumentConfig {
   measurementId: string;
@@ -467,10 +463,6 @@ function BlogLanguageField({ value, id, listId }: { value: string; id: string; l
   );
 }
 
-function PreviewPathInput({ value }: { value: string }) {
-  return <input type="hidden" name="previewPath" value={value} data-preview-path-input />;
-}
-
 function deletionErrorMessage(error?: DeletionError): string | null {
   if (error === 'confirmation') return 'Confirmation did not match. Nothing was deleted.';
   if (error === 'busy') return 'Wait for the current operation to finish, then try again.';
@@ -706,335 +698,17 @@ export function onboardingPage(
   );
 }
 
-interface EditorPageInput {
+interface DashboardPageInput {
   session: AppSession;
   blog: BlogRecord;
-  designs: DesignRevisionRecord[];
-  activeDesign: DesignRevisionRecord;
+  draft: V3DraftRecord | null;
   published: PublishedReleaseRecord | null;
   releases: PublishedReleaseRecord[];
-  previewUrl: string | null;
-  previewToken: string;
-  previewOrigin: string;
-  previewPath: string;
   publicUrl: string;
   appHostname: string;
   operation?: OperationRecord | null;
   deletionError?: DeletionError;
   agentPrompt?: string;
-}
-
-const CONTROL_OPTIONS = {
-  preset: [
-    ['minimal', 'Minimal'],
-    ['editorial', 'Editorial'],
-    ['notebook', 'Notebook'],
-  ],
-  bodyFont: [
-    ['system-sans', 'Sans'],
-    ['system-serif', 'Serif'],
-    ['system-mono', 'Mono'],
-  ],
-  headingFont: [
-    ['system-sans', 'Sans'],
-    ['system-serif', 'Serif'],
-    ['system-mono', 'Mono'],
-  ],
-  scale: [
-    ['compact', 'Compact'],
-    ['comfortable', 'Medium'],
-    ['large', 'Large'],
-  ],
-  contentWidth: [
-    ['narrow', 'Narrow'],
-    ['medium', 'Medium'],
-    ['wide', 'Wide'],
-  ],
-  density: [
-    ['compact', 'Compact'],
-    ['comfortable', 'Comfortable'],
-  ],
-  radius: [
-    ['none', 'Square'],
-    ['soft', 'Soft'],
-    ['round', 'Round'],
-  ],
-  headerStyle: [
-    ['compact', 'Compact'],
-    ['centered', 'Centered'],
-    ['masthead', 'Masthead'],
-  ],
-  footerStyle: [
-    ['minimal', 'Minimal'],
-    ['profile', 'Profile'],
-  ],
-  postListStyle: [
-    ['divided', 'Divided'],
-    ['cards', 'Cards'],
-    ['numbered', 'Numbered'],
-  ],
-  indexLayout: [
-    ['list', 'List'],
-    ['grid', 'Grid'],
-    ['magazine', 'Magazine'],
-  ],
-  articleLayout: [
-    ['reading', 'Reading'],
-    ['wide', 'Wide'],
-    ['with-aside', 'With aside'],
-  ],
-  articleToc: [
-    ['auto-inline', 'Inline'],
-    ['auto-aside', 'Aside'],
-    ['hidden', 'Hidden'],
-  ],
-  articleHeader: [
-    ['simple', 'Simple'],
-    ['editorial', 'Editorial'],
-  ],
-  articleMetadata: [
-    ['compact', 'Compact'],
-    ['detailed', 'Detailed'],
-  ],
-  articleNavigation: [
-    ['links', 'Links'],
-    ['cards', 'Cards'],
-  ],
-  codeBlockStyle: [
-    ['plain', 'Plain'],
-    ['panel', 'Panel'],
-  ],
-} as const;
-
-type PreviewKind = 'visual' | 'structural';
-
-function ChoiceGroup({
-  legend,
-  name,
-  options,
-  value,
-  previewKind = 'structural',
-}: {
-  legend: string;
-  name: string;
-  options: readonly (readonly [string, string])[];
-  value: string;
-  previewKind?: PreviewKind;
-}) {
-  return (
-    <fieldset class="fieldset">
-      <legend>{legend}</legend>
-      <div class="choice-grid">
-        {options.map(([option, label]) => (
-          <label class="choice">
-            <input
-              type="radio"
-              name={name}
-              value={option}
-              checked={value === option}
-              data-theme-control
-              data-preview-kind={previewKind}
-            />
-            <span>{label}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
-function SelectField({
-  label,
-  name,
-  value,
-  options,
-  previewKind = 'structural',
-}: {
-  label: string;
-  name: string;
-  value: string | number;
-  options: readonly (readonly [string | number, string])[];
-  previewKind?: PreviewKind;
-}) {
-  return (
-    <label class="field">
-      <span>{label}</span>
-      <select name={name} data-theme-control data-preview-kind={previewKind}>
-        {options.map(([option, text]) => (
-          <option value={String(option)} selected={String(value) === String(option)}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function HomeSectionControls({
-  id,
-  section,
-  region,
-  regions,
-}: {
-  id: string;
-  section: BlogDesignSpecV2['pages']['home']['sections'][string];
-  region: string;
-  regions: string[];
-}) {
-  const prefix = `home:${id}:`;
-  return (
-    <div class="composition-fields">
-      <SelectField
-        label="Region"
-        name={`${prefix}region`}
-        value={region}
-        options={regions.map((name) => [name, name])}
-      />
-      {section.type === 'intro' ? (
-        <>
-          <SelectField
-            label="Variant"
-            name={`${prefix}variant`}
-            value={section.variant}
-            options={[
-              ['minimal', 'Minimal'],
-              ['centered', 'Centered'],
-              ['split', 'Split'],
-            ]}
-          />
-          <SelectField
-            label="Show author"
-            name={`${prefix}showAuthor`}
-            value={String(section.showAuthor)}
-            options={[
-              ['true', 'Yes'],
-              ['false', 'No'],
-            ]}
-          />
-        </>
-      ) : null}
-      {section.type === 'posts' ? (
-        <>
-          <SelectField
-            label="Variant"
-            name={`${prefix}variant`}
-            value={section.variant}
-            options={[
-              ['hero', 'Hero'],
-              ['split', 'Split'],
-              ['list', 'List'],
-              ['cards', 'Cards'],
-              ['grid', 'Grid'],
-            ]}
-          />
-          <SelectField
-            label="Source"
-            name={`${prefix}source`}
-            value={section.source.strategy}
-            options={[
-              ['latest', 'Latest'],
-              ['recently-updated', 'Recently updated'],
-            ]}
-          />
-          <SelectField
-            label="Posts"
-            name={`${prefix}limit`}
-            value={section.limit}
-            options={[
-              [1, '1'],
-              [2, '2'],
-              [3, '3'],
-              [5, '5'],
-              [6, '6'],
-              [9, '9'],
-            ]}
-          />
-          <SelectField
-            label="Columns"
-            name={`${prefix}columns`}
-            value={section.columns ?? 1}
-            options={[
-              [1, '1'],
-              [2, '2'],
-              [3, '3'],
-            ]}
-          />
-        </>
-      ) : null}
-      {section.type === 'topics' ? (
-        <>
-          <SelectField
-            label="Variant"
-            name={`${prefix}variant`}
-            value={section.variant}
-            options={[
-              ['list', 'List'],
-              ['cloud', 'Cloud'],
-            ]}
-          />
-          <SelectField
-            label="Topics"
-            name={`${prefix}limit`}
-            value={section.limit}
-            options={[
-              [6, '6'],
-              [12, '12'],
-              [24, '24'],
-            ]}
-          />
-        </>
-      ) : null}
-      {section.type === 'author' && (
-        <SelectField
-          label="Variant"
-          name={`${prefix}variant`}
-          value={section.variant}
-          options={[
-            ['compact', 'Compact'],
-            ['profile', 'Profile'],
-          ]}
-        />
-      )}
-    </div>
-  );
-}
-
-function PresentationControls({
-  label,
-  path,
-  presentation,
-}: {
-  label: string;
-  path: string;
-  presentation?: PresentationSpec;
-}) {
-  const labels: Record<keyof PresentationSpec, string> = {
-    emphasis: 'Emphasis',
-    width: 'Width',
-    align: 'Align',
-    surface: 'Surface',
-    density: 'Density',
-    spacing: 'Spacing',
-    frame: 'Frame',
-  };
-  return (
-    <fieldset class="style-rule-controls">
-      <legend>{label}</legend>
-      <div class="composition-fields">
-        {(
-          Object.entries(PRESENTATION_OPTIONS) as [keyof PresentationSpec, readonly string[]][]
-        ).map(([field, values]) => (
-          <SelectField
-            label={labels[field]}
-            name={`presentation:${path}:${field}`}
-            value={presentation?.[field] ?? ''}
-            options={values.map((value) => [value, value || 'Default'])}
-            previewKind="visual"
-          />
-        ))}
-      </div>
-    </fieldset>
-  );
 }
 
 function isUpdatedOnAnotherUtcDate(publishedAt: string, updatedAt?: string): updatedAt is string {
@@ -1073,18 +747,17 @@ function PublicationArticles({
 
 function PublicationSummary({
   blog,
-  activeDesign,
+  draft,
   published,
-  liveDesign,
   hasChanges,
 }: {
   blog: BlogRecord;
-  activeDesign: DesignRevisionRecord;
+  draft: V3DraftRecord | null;
   published: PublishedReleaseRecord | null;
-  liveDesign?: DesignRevisionRecord;
   hasChanges: boolean;
 }) {
-  const diff = calculatePublicationDiff(blog, activeDesign, published);
+  const designLabel = draftDesignLabel(draft);
+  const diff = calculatePublicationDiff(blog, draft?.designRevisionId ?? null, published);
   const articleChangeCount = diff.added.length + diff.updated.length + diff.removed.length;
   if (diff.mode === 'tracked' && !hasChanges) return null;
 
@@ -1097,18 +770,14 @@ function PublicationSummary({
               {diff.includedCount} articles
             </span>
           </div>
-          <p>Design: {activeDesign.description}</p>
+          <p>Design: {designLabel}</p>
         </>
       ) : null}
       {diff.mode === 'legacy' ? (
         <div class="alert">
           <section>
             <p>This release has no change list. Publish again to track changes.</p>
-            {diff.themeChanged ? (
-              <p>
-                Design: {liveDesign?.description ?? 'Previous design'} → {activeDesign.description}
-              </p>
-            ) : null}
+            {diff.themeChanged ? <p>Design: {designLabel}</p> : null}
             {diff.rebuilt ? <p>The draft was rebuilt after the last release.</p> : null}
           </section>
         </div>
@@ -1147,11 +816,7 @@ function PublicationSummary({
               </span>
             ) : null}
           </div>
-          {diff.themeChanged ? (
-            <p>
-              Design: {liveDesign?.description ?? 'Published design'} → {activeDesign.description}
-            </p>
-          ) : null}
+          {diff.themeChanged ? <p>Design: {designLabel}</p> : null}
           {articleChangeCount ? (
             <details class="publication-details">
               <summary>Article changes ({articleChangeCount})</summary>
@@ -1168,25 +833,17 @@ function PublicationSummary({
   );
 }
 
-export function editorPage(input: EditorPageInput) {
-  const { blog, designs, activeDesign, published, releases } = input;
-  const controls = themeControlValues(activeDesign.config);
-  const home = activeDesign.config.pages.home;
-  const homeEntries = Object.entries(home.regions).flatMap(([region, ids]) =>
-    ids.map((id, index) => ({ id, index, region, count: ids.length, section: home.sections[id] })),
-  );
-  const designsById = new Map(designs.map((design) => [design.id, design]));
-  const liveDesign = published?.themeRevisionId
-    ? designsById.get(published.themeRevisionId)
-    : undefined;
+export function dashboardPage(input: DashboardPageInput) {
+  const { blog, draft, published, releases } = input;
   const busy = Boolean(
     input.operation &&
     (input.operation.status === 'queued' || input.operation.status === 'running'),
   );
+  const draftReady = Boolean(draft?.contentSnapshotId && draft.designRevisionId);
   const hasChanges =
     !published ||
-    published.contentVersion !== blog.contentVersion ||
-    published.themeRevisionId !== activeDesign.id;
+    published.contentSnapshotId !== (draft?.contentSnapshotId ?? null) ||
+    published.designRevisionV3Id !== (draft?.designRevisionId ?? null);
   const publication = !published
     ? { label: 'Not published', variant: 'pending' }
     : hasChanges
@@ -1209,78 +866,37 @@ export function editorPage(input: EditorPageInput) {
     input.operation?.type === 'sync' && syncOperationIntent(input.operation.payload) === 'selection'
       ? input.operation
       : undefined;
+  const generationOperation =
+    input.operation?.type === 'design_generation' ? input.operation : undefined;
   const includedPosts = blog.contentManifest?.filter((post) => post.included).length ?? 0;
-  const designSuccessUrl = editorUrlWithPreviewPath(input.previewPath);
 
   return document(
-    'Edit blog',
+    'Your blog',
     <>
       <p class="visually-hidden" aria-live="polite" data-page-status></p>
-      <div class="editor" data-editor-root data-inspector="open">
-        <header class="editor-bar">
+      <div class="dashboard">
+        <header class="dashboard-header">
           <div class="workspace-title-row">
             <h1 class="workspace-title">{blog.title ?? blog.username}</h1>
             <span class="badge" data-variant={publication.variant}>
               {publication.label}
             </span>
-            <span class="preview-address" aria-hidden="true">
+            <span class="preview-address">
               {blog.username}.{input.appHostname}
             </span>
           </div>
-          <div class="editor-bar-actions">
-            <div
-              class="preview-widths"
-              role="group"
-              aria-label="Preview width"
-              data-preview-widths
-              hidden
-            >
-              {(
-                [
-                  ['desktop', 'Desktop'],
-                  ['tablet', 'Tablet'],
-                  ['mobile', 'Mobile'],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  class="btn"
-                  data-variant="ghost"
-                  data-size="compact"
-                  type="button"
-                  data-preview-width={value}
-                  aria-pressed={value === 'desktop' ? 'true' : 'false'}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {published ? (
-              <a
-                class="btn"
-                data-variant="outline"
-                data-size="compact"
-                href={input.publicUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                View live site <span aria-hidden="true">↗</span>
-              </a>
-            ) : null}
-            <button
-              class="btn inspector-toggle"
+          {published ? (
+            <a
+              class="btn"
               data-variant="outline"
               data-size="compact"
-              type="button"
-              aria-controls="blog-controls"
-              aria-expanded="true"
-              aria-keyshortcuts={'\\'}
-              title={'Show or hide the panel (\\)'}
-              data-inspector-toggle
-              hidden
+              href={input.publicUrl}
+              target="_blank"
+              rel="noreferrer"
             >
-              Hide panel
-            </button>
-          </div>
+              View live site <span aria-hidden="true">↗</span>
+            </a>
+          ) : null}
           {blog.lastError ? (
             <div class="alert" data-variant="destructive" role="alert">
               <section>{blog.lastError}</section>
@@ -1288,957 +904,350 @@ export function editorPage(input: EditorPageInput) {
           ) : null}
         </header>
 
-        <section class="preview-panel" aria-label="Blog preview">
-          <div class="preview-frame" data-preview-frame>
-            {input.previewUrl ? (
-              <iframe
-                class="preview"
-                src={input.previewUrl}
-                data-preview-url={input.previewUrl}
-                data-preview-origin={input.previewOrigin}
-                title={`Live preview of ${blog.title ?? blog.username}`}
-                sandbox="allow-same-origin allow-scripts"
-              ></iframe>
-            ) : (
-              <div class="preview-empty">
-                <p>Your preview appears after the first content sync.</p>
-                <a href="#content">Go to content</a>
+        <section class="workflow-section" id="design" aria-labelledby="design-title">
+          <header class="workflow-heading">
+            <div>
+              <h2 id="design-title">Design</h2>
+            </div>
+          </header>
+          <div class="card workflow-card">
+            <section class="action-row">
+              <div>
+                <strong>{draftDesignLabel(draft)}</strong>
+                {draft?.design ? (
+                  <p class="muted">
+                    Saved{' '}
+                    <time datetime={draft.design.createdAt}>
+                      {new Date(draft.design.createdAt).toLocaleString('en')}
+                    </time>
+                  </p>
+                ) : null}
+                <p class="muted">
+                  Edit the templates and styles, preview every page, and ask the AI for a new look
+                  in the Studio.
+                </p>
               </div>
-            )}
+              <a class="btn" href="/studio/" data-focus-key="studio">
+                Open Studio
+              </a>
+            </section>
+            {generationOperation ? <OperationOutput operation={generationOperation} /> : null}
           </div>
         </section>
 
-        <section
-          class="controls"
-          id="blog-controls"
-          aria-label="Blog controls"
-          data-default-tab={blog.draftArtifactId ? 'appearance' : 'content'}
-        >
-          <div
-            class="inspector-tabs"
-            role="tablist"
-            aria-label="Blog controls"
-            data-inspector-tabs
-            hidden
-          >
-            {(
-              [
-                ['content', 'Content'],
-                ['appearance', 'Design'],
-                ['publish', 'Publish'],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                class="inspector-tab"
-                type="button"
-                role="tab"
-                id={`${id}-tab`}
-                aria-controls={id}
-                aria-selected="false"
-                data-tab={id}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {input.agentPrompt ? agentPromptEntry(input.agentPrompt, 'editor') : null}
-          <section
-            class="workflow-section"
-            id="content"
-            aria-labelledby="content-title"
-            data-tab-panel="content"
-          >
-            <header class="workflow-heading">
+        <section class="workflow-section" id="content" aria-labelledby="content-title">
+          <header class="workflow-heading">
+            <div>
+              <h2 id="content-title">Content</h2>
+            </div>
+          </header>
+          <div class="card workflow-card">
+            <section class="action-row">
               <div>
-                <h2 id="content-title">Content</h2>
-              </div>
-            </header>
-            <div class="card workflow-card">
-              <section class="action-row">
-                <div>
-                  <a
-                    href={`https://hackmd.io/@${encodeURIComponent(blog.hackmdUsername)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    @{blog.hackmdUsername} on HackMD
-                  </a>
-                  {blog.lastSyncedAt ? (
-                    <p class="muted">
-                      <time datetime={blog.lastSyncedAt}>
-                        {new Date(blog.lastSyncedAt).toLocaleString('en')}
-                      </time>
-                    </p>
-                  ) : null}
-                </div>
-                <form
-                  class="compact-stack action-form"
-                  method="post"
-                  action="/actions/blog/sync"
-                  data-operation
-                  aria-busy={contentOperation ? 'true' : undefined}
+                <a
+                  href={`https://hackmd.io/@${encodeURIComponent(blog.hackmdUsername)}`}
+                  target="_blank"
+                  rel="noreferrer"
                 >
-                  <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                  <PreviewPathInput value={input.previewPath} />
-                  <button
-                    class="btn"
-                    data-variant="outline"
-                    type="submit"
-                    disabled={busy}
-                    data-focus-key="sync"
-                  >
-                    Sync now
-                  </button>
-                  <OperationOutput operation={contentOperation} />
-                </form>
-              </section>
+                  @{blog.hackmdUsername} on HackMD
+                </a>
+                {blog.lastSyncedAt ? (
+                  <p class="muted">
+                    <time datetime={blog.lastSyncedAt}>
+                      {new Date(blog.lastSyncedAt).toLocaleString('en')}
+                    </time>
+                  </p>
+                ) : null}
+              </div>
+              <form
+                class="compact-stack action-form"
+                method="post"
+                action="/actions/blog/sync"
+                data-operation
+                aria-busy={contentOperation ? 'true' : undefined}
+              >
+                <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
+                <button
+                  class="btn"
+                  data-variant="outline"
+                  type="submit"
+                  disabled={busy}
+                  data-focus-key="sync"
+                >
+                  Sync now
+                </button>
+                <OperationOutput operation={contentOperation} />
+              </form>
+            </section>
 
-              {blog.contentManifest ? (
-                <details class="editor-disclosure" data-disclosure-key="articles">
-                  <summary>
-                    <span>Articles</span>
-                    <small>
-                      {includedPosts} of {blog.contentManifest.length} included
-                    </small>
-                  </summary>
-                  <div class="disclosure-body">
-                    <form
-                      method="post"
-                      action="/actions/blog/selection"
-                      data-operation
-                      aria-busy={selectionOperation ? 'true' : undefined}
-                    >
-                      <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                      <PreviewPathInput value={input.previewPath} />
-                      {blog.contentManifest.length > 0 ? (
-                        <fieldset class="fieldset content-list">
-                          <legend class="visually-hidden">Select articles for the blog</legend>
-                          {blog.contentManifest.map((post) => (
-                            <label class="content-choice">
-                              <input
-                                type="checkbox"
-                                name={`article:${post.slug}`}
-                                value="included"
-                                checked={post.included}
-                              />
-                              <span class="content-choice-main">
-                                <span>{post.title}</span>
-                                <span class="content-dates">
-                                  <time datetime={post.publishedAt}>
-                                    {new Date(post.publishedAt).toLocaleDateString('en')}
-                                  </time>
-                                  {isUpdatedOnAnotherUtcDate(post.publishedAt, post.updatedAt) ? (
-                                    <>
-                                      {' '}
-                                      · Updated{' '}
-                                      <time datetime={post.updatedAt}>
-                                        {new Date(post.updatedAt).toLocaleDateString('en')}
-                                      </time>
-                                    </>
-                                  ) : null}
-                                </span>
-                                {(post.tags?.length ?? 0) > 0 ? (
-                                  <span class="content-tags" aria-label="Article topics">
-                                    {post.tags?.map((tag) => (
-                                      <span class="badge" data-variant="neutral">
-                                        {tag.name}
-                                      </span>
-                                    ))}
-                                  </span>
-                                ) : null}
-                              </span>
-                            </label>
-                          ))}
-                        </fieldset>
-                      ) : (
-                        <p class="muted">This sync contains no articles.</p>
-                      )}
-                      <button
-                        class="btn"
-                        type="submit"
-                        disabled={busy || blog.contentManifest.length === 0}
-                        data-focus-key="selection"
-                      >
-                        Save article selection
-                      </button>
-                      <OperationOutput operation={selectionOperation} />
-                    </form>
-                  </div>
-                </details>
-              ) : null}
-
-              <details class="editor-disclosure" data-disclosure-key="blog-details">
+            {blog.contentManifest ? (
+              <details class="editor-disclosure" data-disclosure-key="articles">
                 <summary>
-                  <span>Blog details</span>
+                  <span>Articles</span>
+                  <small>
+                    {includedPosts} of {blog.contentManifest.length} included
+                  </small>
                 </summary>
                 <div class="disclosure-body">
                   <form
                     method="post"
-                    action="/actions/blog/identity"
+                    action="/actions/blog/selection"
                     data-operation
-                    aria-busy={identityOperation ? 'true' : undefined}
+                    aria-busy={selectionOperation ? 'true' : undefined}
                   >
                     <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                    <PreviewPathInput value={input.previewPath} />
-                    <div class="field">
-                      <label for="blogTitle">Blog title</label>
-                      <input
-                        id="blogTitle"
-                        name="title"
-                        required
-                        minlength={1}
-                        maxlength={80}
-                        value={blog.title ?? ''}
-                        aria-errormessage="blog-title-error"
-                      />
-                      <span id="blog-title-error" class="validation-error">
-                        <span aria-hidden="true">!</span> Enter a title between 1 and 80 characters.
-                      </span>
-                    </div>
-                    <div class="field">
-                      <label for="blogDescription">Blog description</label>
-                      <textarea id="blogDescription" name="description" maxlength={240}>
-                        {blog.description ?? ''}
-                      </textarea>
-                    </div>
-                    <BlogLanguageField
-                      id="editorBlogLanguage"
-                      listId="editor-language-suggestions"
-                      value={blog.language}
-                    />
-                    <button class="btn" type="submit" disabled={busy} data-focus-key="identity">
-                      Save blog details
-                    </button>
-                    <OperationOutput operation={identityOperation} />
-                  </form>
-                </div>
-              </details>
-            </div>
-          </section>
-
-          <section
-            class="workflow-section"
-            id="appearance"
-            aria-labelledby="appearance-title"
-            data-tab-panel="appearance"
-          >
-            <header class="workflow-heading">
-              <div>
-                <h2 id="appearance-title">Design</h2>
-              </div>
-            </header>
-            <div class="card workflow-card">
-              <section class="theme-summary">
-                <strong>{activeDesign.description}</strong>
-              </section>
-              <form
-                method="post"
-                action="/actions/design/apply"
-                data-operation
-                data-editor-submit
-                data-mixed-actions
-                data-theme-studio
-              >
-                <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                <input type="hidden" name="previewToken" value={input.previewToken} />
-                <PreviewPathInput value={input.previewPath} />
-
-                <section class="studio-primary">
-                  <div class="studio-primary-body">
-                    <div class="field">
-                      <label for="prompt">Describe the reading experience</label>
-                      <textarea
-                        id="prompt"
-                        name="prompt"
-                        required
-                        minlength={1}
-                        maxlength={1000}
-                        placeholder="A restrained independent magazine for long articles"
-                      ></textarea>
-                    </div>
-                    <button
-                      class="btn studio-primary-action"
-                      type="submit"
-                      formaction="/actions/design/generate"
-                      data-operation-submit
-                      data-feedback-target="ai"
-                      data-focus-key="generate"
-                      aria-keyshortcuts="Meta+Enter Control+Enter"
-                      disabled={busy}
-                    >
-                      Generate with AI <kbd aria-hidden="true">⌘/Ctrl + Enter</kbd>
-                    </button>
-                    <div class="design-presets" role="group" aria-labelledby="design-presets-title">
-                      <p class="design-presets-heading" id="design-presets-title">
-                        Instant styles
-                      </p>
-                      <div class="prompt-starters">
-                        {Object.entries(DESIGN_PRESETS).map(([id, preset]) => (
-                          <button
-                            class="btn prompt-chip"
-                            data-variant="outline"
-                            data-size="compact"
-                            type="submit"
-                            formaction="/actions/design/preset"
-                            formnovalidate
-                            name="designPreset"
-                            value={id}
-                            data-operation-submit
-                            data-feedback-target="ai"
-                            data-design-preset={id}
-                            disabled={busy}
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <OperationOutput
-                      operation={
-                        input.operation?.type === 'generate_design' ? input.operation : undefined
-                      }
-                      successUrl={designSuccessUrl}
-                      feedbackKey="ai"
-                    />
-                  </div>
-                </section>
-
-                <section class="fine-tune" aria-labelledby="fine-tune-title">
-                  <h3 id="fine-tune-title" class="fine-tune-title">
-                    Fine-tune
-                  </h3>
-                  <details
-                    class="editor-disclosure fine-tune-group"
-                    data-disclosure-key="fine-layout"
-                  >
-                    <summary>
-                      <span>Layout</span>
-                    </summary>
-                    <div class="disclosure-body theme-control-stack">
-                      <ChoiceGroup
-                        legend="Layout preset"
-                        name="preset"
-                        options={CONTROL_OPTIONS.preset}
-                        value={controls.preset}
-                        previewKind="visual"
-                      />
-                      <ChoiceGroup
-                        legend="Header"
-                        name="headerStyle"
-                        options={CONTROL_OPTIONS.headerStyle}
-                        value={controls.headerStyle}
-                      />
-                      <ChoiceGroup
-                        legend="Footer"
-                        name="footerStyle"
-                        options={CONTROL_OPTIONS.footerStyle}
-                        value={controls.footerStyle}
-                      />
-                      <ChoiceGroup
-                        legend="Posts page"
-                        name="indexLayout"
-                        options={CONTROL_OPTIONS.indexLayout}
-                        value={controls.indexLayout}
-                      />
-                      <ChoiceGroup
-                        legend="Article list"
-                        name="postListStyle"
-                        options={CONTROL_OPTIONS.postListStyle}
-                        value={controls.postListStyle}
-                      />
-                      <fieldset class="fieldset">
-                        <legend>Posts page metadata</legend>
-                        <div class="composition-fields">
-                          <SelectField
-                            label="Columns"
-                            name="indexColumns"
-                            value={activeDesign.config.pages.index.columns ?? 1}
-                            options={[
-                              [1, '1'],
-                              [2, '2'],
-                              [3, '3'],
-                            ]}
-                          />
-                          <SelectField
-                            label="Descriptions"
-                            name="indexShowDescription"
-                            value={String(activeDesign.config.pages.index.item.showDescription)}
-                            options={[
-                              ['true', 'Show'],
-                              ['false', 'Hide'],
-                            ]}
-                          />
-                          <SelectField
-                            label="Topics"
-                            name="indexShowTags"
-                            value={String(activeDesign.config.pages.index.item.showTags)}
-                            options={[
-                              ['true', 'Show'],
-                              ['false', 'Hide'],
-                            ]}
-                          />
-                        </div>
-                      </fieldset>
-                    </div>
-                  </details>
-
-                  <details
-                    class="editor-disclosure fine-tune-group"
-                    data-disclosure-key="fine-home"
-                  >
-                    <summary>
-                      <span>Homepage</span>
-                    </summary>
-                    <div class="disclosure-body theme-control-stack">
-                      <fieldset class="fieldset">
-                        <legend>Homepage sections</legend>
-                        <SelectField
-                          label="Page layout"
-                          name="homeLayout"
-                          value={home.layout}
-                          options={[
-                            ['stack', 'Stack'],
-                            ['sidebar', 'Sidebar'],
-                            ['magazine', 'Magazine'],
-                          ]}
-                        />
-                        <ol class="composition-list">
-                          {homeEntries.map(
-                            ({ id, index, region, count, section }) =>
-                              section && (
-                                <li class="composition-item">
-                                  <div class="composition-head">
-                                    <strong>
-                                      {section.type} · {id}
-                                    </strong>
-                                    <span class="composition-actions">
-                                      <button
-                                        class="btn"
-                                        data-variant="ghost"
-                                        data-size="compact"
-                                        type="submit"
-                                        formnovalidate
-                                        name="compositionAction"
-                                        value={`up:${id}`}
-                                        title="Move up"
-                                        data-operation-submit
-                                        data-feedback-target="fine-tune"
-                                        disabled={busy || index === 0}
-                                      >
-                                        <span aria-hidden="true">↑</span>
-                                        <span class="visually-hidden">Move up</span>
-                                      </button>
-                                      <button
-                                        class="btn"
-                                        data-variant="ghost"
-                                        data-size="compact"
-                                        type="submit"
-                                        formnovalidate
-                                        name="compositionAction"
-                                        value={`down:${id}`}
-                                        title="Move down"
-                                        data-operation-submit
-                                        data-feedback-target="fine-tune"
-                                        disabled={busy || index === count - 1}
-                                      >
-                                        <span aria-hidden="true">↓</span>
-                                        <span class="visually-hidden">Move down</span>
-                                      </button>
-                                      <button
-                                        class="btn"
-                                        data-variant="ghost"
-                                        data-size="compact"
-                                        type="submit"
-                                        formnovalidate
-                                        name="compositionAction"
-                                        value={`remove:${id}`}
-                                        title="Remove"
-                                        data-operation-submit
-                                        data-feedback-target="fine-tune"
-                                        disabled={busy}
-                                      >
-                                        <span aria-hidden="true">✕</span>
-                                        <span class="visually-hidden">Remove</span>
-                                      </button>
-                                    </span>
-                                  </div>
-                                  <HomeSectionControls
-                                    id={id}
-                                    section={section}
-                                    region={region}
-                                    regions={Object.keys(home.regions)}
-                                  />
-                                </li>
-                              ),
-                          )}
-                        </ol>
-                        <div class="field">
-                          <label for="addSectionType">Add section</label>
-                          <select id="addSectionType" name="addSectionType">
-                            <option value="intro">Intro</option>
-                            <option value="posts">Posts</option>
-                            <option value="topics">Topics</option>
-                            <option value="author">Author</option>
-                          </select>
-                        </div>
-                        <button
-                          class="btn"
-                          data-variant="outline"
-                          type="submit"
-                          formnovalidate
-                          name="compositionAction"
-                          value="add"
-                          data-operation-submit
-                          data-feedback-target="fine-tune"
-                          disabled={busy || homeEntries.length >= 8}
-                        >
-                          Add section
-                        </button>
-                      </fieldset>
-                    </div>
-                  </details>
-
-                  <details
-                    class="editor-disclosure fine-tune-group"
-                    data-disclosure-key="fine-article"
-                  >
-                    <summary>
-                      <span>Article pages</span>
-                    </summary>
-                    <div class="disclosure-body theme-control-stack">
-                      <ChoiceGroup
-                        legend="Article layout"
-                        name="articleLayout"
-                        options={CONTROL_OPTIONS.articleLayout}
-                        value={controls.articleLayout}
-                      />
-                      <ChoiceGroup
-                        legend="Article header"
-                        name="articleHeader"
-                        options={CONTROL_OPTIONS.articleHeader}
-                        value={controls.articleHeader}
-                      />
-                      <ChoiceGroup
-                        legend="Table of contents"
-                        name="articleToc"
-                        options={CONTROL_OPTIONS.articleToc}
-                        value={controls.articleToc}
-                      />
-                      <ChoiceGroup
-                        legend="Article metadata"
-                        name="articleMetadata"
-                        options={CONTROL_OPTIONS.articleMetadata}
-                        value={controls.articleMetadata}
-                      />
-                      <ChoiceGroup
-                        legend="Article navigation"
-                        name="articleNavigation"
-                        options={CONTROL_OPTIONS.articleNavigation}
-                        value={controls.articleNavigation}
-                      />
-                      <ChoiceGroup
-                        legend="Code blocks"
-                        name="codeBlockStyle"
-                        options={CONTROL_OPTIONS.codeBlockStyle}
-                        value={controls.codeBlockStyle}
-                      />
-                    </div>
-                  </details>
-
-                  <details
-                    class="editor-disclosure fine-tune-group"
-                    data-disclosure-key="fine-type"
-                  >
-                    <summary>
-                      <span>Colors &amp; type</span>
-                    </summary>
-                    <div class="disclosure-body theme-control-stack">
-                      <fieldset class="fieldset">
-                        <legend>Color palette</legend>
-                        <div class="choice-grid">
-                          {Object.entries(THEME_PALETTES).map(([name, palette]) => (
-                            <label class={`choice palette-choice palette-${name}`}>
-                              <span class="palette-label">
-                                <input
-                                  type="radio"
-                                  name="palette"
-                                  value={name}
-                                  checked={controls.palette === name}
-                                  data-theme-control
-                                  data-preview-kind="visual"
-                                />{' '}
-                                {palette.label}
-                              </span>
-                              <span class="swatches" aria-hidden="true">
-                                <span class="swatch"></span>
-                                <span class="swatch"></span>
-                                <span class="swatch"></span>
-                              </span>
-                            </label>
-                          ))}
-                        </div>
-                      </fieldset>
-                      <ChoiceGroup
-                        legend="Body font"
-                        name="bodyFont"
-                        options={CONTROL_OPTIONS.bodyFont}
-                        value={controls.bodyFont}
-                        previewKind="visual"
-                      />
-                      <ChoiceGroup
-                        legend="Heading font"
-                        name="headingFont"
-                        options={CONTROL_OPTIONS.headingFont}
-                        value={controls.headingFont}
-                        previewKind="visual"
-                      />
-                      <ChoiceGroup
-                        legend="Type scale"
-                        name="scale"
-                        options={CONTROL_OPTIONS.scale}
-                        value={controls.scale}
-                        previewKind="visual"
-                      />
-                      <ChoiceGroup
-                        legend="Content width"
-                        name="contentWidth"
-                        options={CONTROL_OPTIONS.contentWidth}
-                        value={controls.contentWidth}
-                        previewKind="visual"
-                      />
-                      <ChoiceGroup
-                        legend="Spacing"
-                        name="density"
-                        options={CONTROL_OPTIONS.density}
-                        value={controls.density}
-                        previewKind="visual"
-                      />
-                      <ChoiceGroup
-                        legend="Corners"
-                        name="radius"
-                        options={CONTROL_OPTIONS.radius}
-                        value={controls.radius}
-                        previewKind="visual"
-                      />
-                    </div>
-                  </details>
-
-                  <details
-                    class="editor-disclosure fine-tune-group"
-                    data-disclosure-key="advanced-styles"
-                  >
-                    <summary>
-                      <span>Presentation details</span>
-                    </summary>
-                    <div class="disclosure-body style-rule-list">
-                      <PresentationControls
-                        label="Site header"
-                        path="chrome.header"
-                        presentation={activeDesign.config.chrome.header.presentation}
-                      />
-                      <PresentationControls
-                        label="Site footer"
-                        path="chrome.footer"
-                        presentation={activeDesign.config.chrome.footer.presentation}
-                      />
-                      <PresentationControls
-                        label="Homepage"
-                        path="home"
-                        presentation={home.presentation}
-                      />
-                      {homeEntries.map(
-                        ({ id, section }) =>
-                          section && (
-                            <PresentationControls
-                              label={`Homepage: ${id}`}
-                              path={`home.${id}`}
-                              presentation={section.presentation}
+                    {blog.contentManifest.length > 0 ? (
+                      <fieldset class="fieldset content-list">
+                        <legend class="visually-hidden">Select articles for the blog</legend>
+                        {blog.contentManifest.map((post) => (
+                          <label class="content-choice">
+                            <input
+                              type="checkbox"
+                              name={`article:${post.slug}`}
+                              value="included"
+                              checked={post.included}
                             />
-                          ),
-                      )}
-                      <PresentationControls
-                        label="Posts page"
-                        path="index"
-                        presentation={activeDesign.config.pages.index.presentation}
-                      />
-                      <PresentationControls
-                        label="Post items"
-                        path="index.item"
-                        presentation={activeDesign.config.pages.index.item.presentation}
-                      />
-                      <PresentationControls
-                        label="Article page"
-                        path="article"
-                        presentation={activeDesign.config.pages.article.presentation}
-                      />
-                      <PresentationControls
-                        label="Article header"
-                        path="article.header"
-                        presentation={activeDesign.config.pages.article.header.presentation}
-                      />
-                      <PresentationControls
-                        label="Article body"
-                        path="article.prose"
-                        presentation={activeDesign.config.pages.article.prose.presentation}
-                      />
-                      {Object.entries(activeDesign.config.pages.article.modules).map(
-                        ([id, module]) => (
-                          <PresentationControls
-                            label={`Article: ${id}`}
-                            path={`article.${id}`}
-                            presentation={module.presentation}
-                          />
-                        ),
-                      )}
-                    </div>
-                  </details>
-
-                  <div class="fine-tune-actions">
+                            <span class="content-choice-main">
+                              <span>{post.title}</span>
+                              <span class="content-dates">
+                                <time datetime={post.publishedAt}>
+                                  {new Date(post.publishedAt).toLocaleDateString('en')}
+                                </time>
+                                {isUpdatedOnAnotherUtcDate(post.publishedAt, post.updatedAt) ? (
+                                  <>
+                                    {' '}
+                                    · Updated{' '}
+                                    <time datetime={post.updatedAt}>
+                                      {new Date(post.updatedAt).toLocaleDateString('en')}
+                                    </time>
+                                  </>
+                                ) : null}
+                              </span>
+                              {(post.tags?.length ?? 0) > 0 ? (
+                                <span class="content-tags" aria-label="Article topics">
+                                  {post.tags?.map((tag) => (
+                                    <span class="badge" data-variant="neutral">
+                                      {tag.name}
+                                    </span>
+                                  ))}
+                                </span>
+                              ) : null}
+                            </span>
+                          </label>
+                        ))}
+                      </fieldset>
+                    ) : (
+                      <p class="muted">This sync contains no articles.</p>
+                    )}
                     <button
                       class="btn"
                       type="submit"
-                      formnovalidate
-                      disabled={busy}
-                      data-operation-submit
-                      data-feedback-target="fine-tune"
-                      data-focus-key="save-theme"
+                      disabled={busy || blog.contentManifest.length === 0}
+                      data-focus-key="selection"
                     >
-                      Save design version
+                      Save article selection
                     </button>
-                    <OperationOutput
-                      operation={
-                        input.operation?.type === 'apply_design' ||
-                        input.operation?.type === 'activate_design'
-                          ? input.operation
-                          : undefined
-                      }
-                      feedbackKey="fine-tune"
-                    />
-                  </div>
-                </section>
-                <p class="unsaved-note" data-unsaved-note hidden>
-                  Build these design changes before publishing.
-                </p>
-              </form>
+                    <OperationOutput operation={selectionOperation} />
+                  </form>
+                </div>
+              </details>
+            ) : null}
 
-              {designs.length > 1 ? (
-                <details class="editor-disclosure history" data-disclosure-key="design-history">
-                  <summary>
-                    <span>Design history</span>
-                    <small>
-                      {designs.length}
-                      <span class="visually-hidden"> versions</span>
-                    </small>
-                  </summary>
-                  <div class="disclosure-body revision-list">
-                    {designs.map((theme) => (
-                      <div class="revision">
-                        <div>
-                          <strong>{theme.description}</strong>
-                          <div class="markers">
-                            {theme.active ? (
-                              <span class="badge" data-variant="pending">
-                                Previewing
-                              </span>
-                            ) : null}
-                            {published?.themeRevisionId === theme.id ? (
-                              <span class="badge" data-variant="live">
-                                Published
-                              </span>
-                            ) : null}
-                          </div>
-                          <small class="muted">
-                            {new Date(theme.createdAt).toLocaleString('en')}
-                          </small>
-                        </div>
-                        {theme.active ? null : (
-                          <form
-                            method="post"
-                            action={`/actions/design/${theme.id}/activate`}
-                            data-operation
-                          >
-                            <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                            <PreviewPathInput value={input.previewPath} />
-                            <button
-                              class="btn"
-                              data-variant="outline"
-                              data-size="compact"
-                              type="submit"
-                              disabled={busy}
-                              data-focus-key="activate-theme"
-                            >
-                              Preview version
-                            </button>
-                          </form>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              ) : null}
-            </div>
-          </section>
-
-          <section
-            class="workflow-section"
-            id="publish"
-            aria-labelledby="publish-title"
-            data-tab-panel="publish"
-          >
-            <header class="workflow-heading">
-              <div>
-                <h2 id="publish-title">Publish</h2>
-              </div>
-            </header>
-            <div class="card workflow-card publish-card">
-              <section>
-                <PublicationSummary
-                  blog={blog}
-                  activeDesign={activeDesign}
-                  published={published}
-                  liveDesign={liveDesign}
-                  hasChanges={hasChanges}
-                />
-                {blog.hackmdVerifiedAt ? null : (
-                  <div class="alert" role="status">
-                    <section>
-                      Confirm your HackMD account to publish.{' '}
-                      <a href={`/@${encodeURIComponent(blog.hackmdUsername)}/edit`}>
-                        Confirm @{blog.hackmdUsername}
-                      </a>
-                    </section>
-                  </div>
-                )}
-                <form class="stack" method="post" action="/actions/publish" data-operation>
+            <details class="editor-disclosure" data-disclosure-key="blog-details">
+              <summary>
+                <span>Blog details</span>
+              </summary>
+              <div class="disclosure-body">
+                <form
+                  method="post"
+                  action="/actions/blog/identity"
+                  data-operation
+                  aria-busy={identityOperation ? 'true' : undefined}
+                >
                   <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                  <input type="hidden" name="previewToken" value={input.previewToken} />
-                  <PreviewPathInput value={input.previewPath} />
-                  <button
-                    class="btn"
-                    data-variant="publish"
-                    type="submit"
-                    data-publish-button
-                    data-focus-key="publish"
-                    disabled={
-                      !blog.hackmdVerifiedAt ||
-                      !blog.sourceArtifactId ||
-                      !blog.draftArtifactId ||
-                      !hasChanges ||
-                      busy
-                    }
-                  >
-                    {publishLabel}
-                  </button>
-                  <p class="publish-destination">
-                    {published ? (
-                      <a href={input.publicUrl} target="_blank" rel="noreferrer">
-                        {input.publicUrl}
-                      </a>
-                    ) : (
-                      input.publicUrl
-                    )}
-                  </p>
-                  {published ? (
-                    <a
-                      class="btn export-link"
-                      data-variant="outline"
-                      data-size="compact"
-                      href="/api/export"
-                    >
-                      Download site ZIP
-                    </a>
-                  ) : null}
-                  <OperationOutput
-                    operation={input.operation?.type === 'publish' ? input.operation : undefined}
-                  />
-                </form>
-              </section>
-              {releases.length > 1 ? (
-                <details class="editor-disclosure history" data-disclosure-key="release-history">
-                  <summary>
-                    <span>Release history</span>
-                    <small>
-                      {releases.length}
-                      <span class="visually-hidden"> saved</span>
-                    </small>
-                  </summary>
-                  <div class="disclosure-body revision-list">
-                    {releases.map((release) => {
-                      const theme = release.themeRevisionId
-                        ? designsById.get(release.themeRevisionId)
-                        : undefined;
-                      return (
-                        <div class="revision">
-                          <div>
-                            <strong>{theme?.description ?? 'Published design'}</strong>
-                            <div class="markers">
-                              {release.active ? (
-                                <span class="badge" data-variant="live">
-                                  Live now
-                                </span>
-                              ) : null}
-                            </div>
-                            <small class="muted">
-                              {new Date(release.createdAt).toLocaleString('en')}
-                            </small>
-                          </div>
-                          {release.active ? null : (
-                            <form
-                              method="post"
-                              action={`/actions/releases/${release.id}/activate`}
-                              data-editor-submit
-                            >
-                              <input
-                                type="hidden"
-                                name="csrfToken"
-                                value={input.session.csrfToken}
-                              />
-                              <PreviewPathInput value={input.previewPath} />
-                              <button
-                                class="btn"
-                                data-variant="outline"
-                                data-size="compact"
-                                type="submit"
-                                disabled={busy || !blog.hackmdVerifiedAt}
-                                data-focus-key="restore-release"
-                              >
-                                Restore live
-                              </button>
-                            </form>
-                          )}
-                        </div>
-                      );
-                    })}
+                  <div class="field">
+                    <label for="blogTitle">Blog title</label>
+                    <input
+                      id="blogTitle"
+                      name="title"
+                      required
+                      minlength={1}
+                      maxlength={80}
+                      value={blog.title ?? ''}
+                      aria-errormessage="blog-title-error"
+                    />
+                    <span id="blog-title-error" class="validation-error">
+                      <span aria-hidden="true">!</span> Enter a title between 1 and 80 characters.
+                    </span>
                   </div>
-                </details>
-              ) : null}
-            </div>
-          </section>
-
-          <details
-            class="editor-disclosure danger-zone"
-            data-disclosure-key="danger-zone"
-            data-tab-panel="publish"
-            open={Boolean(input.deletionError)}
-          >
-            <summary>
-              <span>Danger zone</span>
-            </summary>
-            <div class="disclosure-body">
-              <DeletionForms
-                session={input.session}
-                blog={blog}
-                appHostname={input.appHostname}
-                error={input.deletionError}
-              />
-            </div>
-          </details>
+                  <div class="field">
+                    <label for="blogDescription">Blog description</label>
+                    <textarea id="blogDescription" name="description" maxlength={240}>
+                      {blog.description ?? ''}
+                    </textarea>
+                  </div>
+                  <BlogLanguageField
+                    id="editorBlogLanguage"
+                    listId="editor-language-suggestions"
+                    value={blog.language}
+                  />
+                  <button class="btn" type="submit" disabled={busy} data-focus-key="identity">
+                    Save blog details
+                  </button>
+                  <OperationOutput operation={identityOperation} />
+                </form>
+              </div>
+            </details>
+          </div>
         </section>
+
+        <section class="workflow-section" id="publish" aria-labelledby="publish-title">
+          <header class="workflow-heading">
+            <div>
+              <h2 id="publish-title">Publish</h2>
+            </div>
+          </header>
+          <div class="card workflow-card publish-card">
+            <section>
+              <PublicationSummary
+                blog={blog}
+                draft={draft}
+                published={published}
+                hasChanges={hasChanges}
+              />
+              {blog.hackmdVerifiedAt ? null : (
+                <div class="alert" role="status">
+                  <section>
+                    Confirm your HackMD account to publish.{' '}
+                    <a href={`/@${encodeURIComponent(blog.hackmdUsername)}/edit`}>
+                      Confirm @{blog.hackmdUsername}
+                    </a>
+                  </section>
+                </div>
+              )}
+              <form class="stack" method="post" action="/actions/publish" data-operation>
+                <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
+                <input type="hidden" name="expectedLiveId" value={published?.id ?? ''} />
+                <button
+                  class="btn"
+                  data-variant="publish"
+                  type="submit"
+                  data-publish-button
+                  data-focus-key="publish"
+                  disabled={!blog.hackmdVerifiedAt || !draftReady || !hasChanges || busy}
+                >
+                  {publishLabel}
+                </button>
+                <p class="publish-destination">
+                  {published ? (
+                    <a href={input.publicUrl} target="_blank" rel="noreferrer">
+                      {input.publicUrl}
+                    </a>
+                  ) : (
+                    input.publicUrl
+                  )}
+                </p>
+                {published ? (
+                  <a
+                    class="btn export-link"
+                    data-variant="outline"
+                    data-size="compact"
+                    href="/api/export"
+                  >
+                    Download site ZIP
+                  </a>
+                ) : null}
+                <OperationOutput
+                  operation={input.operation?.type === 'publish' ? input.operation : undefined}
+                />
+              </form>
+            </section>
+            {releases.length > 1 ? (
+              <details class="editor-disclosure history" data-disclosure-key="release-history">
+                <summary>
+                  <span>Release history</span>
+                  <small>
+                    {releases.length}
+                    <span class="visually-hidden"> saved</span>
+                  </small>
+                </summary>
+                <div class="disclosure-body revision-list">
+                  {releases.map((release) => (
+                    <div class="revision">
+                      <div>
+                        <strong>{releaseLabel(release)}</strong>
+                        <div class="markers">
+                          {release.active ? (
+                            <span class="badge" data-variant="live">
+                              Live now
+                            </span>
+                          ) : null}
+                        </div>
+                        <small class="muted">
+                          {new Date(release.createdAt).toLocaleString('en')}
+                        </small>
+                      </div>
+                      {release.active ? null : (
+                        <form method="post" action={`/actions/releases/${release.id}/activate`}>
+                          <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
+                          <button
+                            class="btn"
+                            data-variant="outline"
+                            data-size="compact"
+                            type="submit"
+                            disabled={busy || !blog.hackmdVerifiedAt}
+                            data-focus-key="restore-release"
+                          >
+                            Restore live
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : null}
+          </div>
+        </section>
+
+        {input.agentPrompt ? agentPromptEntry(input.agentPrompt, 'editor') : null}
+
+        <details
+          class="editor-disclosure danger-zone"
+          data-disclosure-key="danger-zone"
+          open={Boolean(input.deletionError)}
+        >
+          <summary>
+            <span>Danger zone</span>
+          </summary>
+          <div class="disclosure-body">
+            <DeletionForms
+              session={input.session}
+              blog={blog}
+              appHostname={input.appHostname}
+              error={input.deletionError}
+            />
+          </div>
+        </details>
       </div>
     </>,
     input.session,
-    true,
   );
+}
+
+/** How the dashboard names the draft design. */
+function draftDesignLabel(draft: V3DraftRecord | null): string {
+  const design = draft?.design;
+  if (!design) return 'Default design';
+  if (design.source === 'system') return 'Default design';
+  if (design.source === 'ai') return design.prompt ? `AI design: ${design.prompt}` : 'AI design';
+  if (design.source === 'agent') return 'Design from your coding agent';
+  return 'Your design';
+}
+
+function releaseLabel(release: PublishedReleaseRecord): string {
+  if (!release.engineVersion) return 'Earlier editor release';
+  return release.fileCount ? `Release · ${String(release.fileCount)} files` : 'Release';
 }
 
 export function deletionPage(

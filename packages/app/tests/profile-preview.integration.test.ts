@@ -11,6 +11,7 @@ import type { ArtifactStore } from '../src/ports/artifact-store.js';
 import type { OperationMessage } from '../src/ports/operation-queue.js';
 import { PREVIEW_TIMINGS, ProfilePreviewStore, previewNameKey } from '../src/profile-preview.js';
 import { profilePreviews, rateLimit } from '../src/schema.js';
+import type { V3Runtime } from '../src/v3/runtime.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const contentProfile = {
@@ -148,6 +149,7 @@ describe.skipIf(!url)('anonymous profile previews', () => {
       artifactStore: { readObject } as unknown as ArtifactStore,
       emailSender: { sendMagicLink: () => Promise.resolve() },
       dispatcher: { dispatch: () => Promise.resolve(0) },
+      v3: {} as V3Runtime,
       previewQueue: { enqueue },
     });
     const visit = (path: string, host = 'app.localtest.me:3000') =>

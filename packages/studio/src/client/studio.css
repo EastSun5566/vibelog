@@ -42,6 +42,8 @@ button[aria-pressed="true"], button[aria-selected="true"], button[aria-current="
   border-bottom: 1px solid var(--line);
 }
 .studio-title { font-size: 15px; }
+.studio-home { color: inherit; font-size: 13px; text-decoration: none; }
+.studio-home:hover { text-decoration: underline; }
 .studio-status { color: var(--muted); }
 .studio-status[data-status="invalid"], .studio-status[data-status="error"], .studio-problem { color: var(--danger); }
 .studio-spacer { flex: 1; }

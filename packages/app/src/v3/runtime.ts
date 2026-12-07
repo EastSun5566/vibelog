@@ -13,6 +13,8 @@ import {
   loadBundledDesign,
   publishSite,
   readSourceArtifact,
+  saveDesignRevision,
+  ENGINE_VERSION,
   type AgentModel,
   type GenerationService,
   type GenerationStore,
@@ -78,6 +80,8 @@ export interface V3RuntimeOptions {
    * In the worker: run them here (`generations.execute`).
    */
   scheduleGenerations: boolean;
+  /** Hands queued operations to the worker; called after a generation is queued. */
+  dispatch?: () => Promise<unknown>;
   /** The design agent's model; by default the configured provider and model. */
   model?: (blogId: string) => AgentModel;
   /** Browser inspection for the agent; off unless configured (Phase 6, ADR-024). */
@@ -92,7 +96,10 @@ export interface V3Runtime {
   generations: GenerationService;
   generationStore: GenerationStore;
   renderer: Renderer;
-  /** Makes sure the blog has V3 content, building it from its source artifact once if not. */
+  /**
+   * Makes sure the blog has V3 content, building it from its source artifact once if not, and a
+   * draft design: the default one until the writer saves another.
+   */
   prepare(blog: BlogRecord): Promise<void>;
   /** Imports a source artifact's directory as the blog's next content snapshot. */
   importSource(blogId: string, directory: string): Promise<{ id: string; unchanged: boolean }>;
@@ -148,6 +155,12 @@ export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
               generation.blogId,
               generation.id,
             );
+            await options.dispatch?.().catch((error: unknown) => {
+              console.error(
+                `[generation:${generation.id}] dispatch failed; outbox will retry`,
+                error,
+              );
+            });
           },
         }
       : {}),
@@ -168,18 +181,30 @@ export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
     renderer,
     async prepare(blog) {
       remember(blog);
-      if (await content.current(blog.id)) return;
-      if (!blog.sourceArtifactId) throw new Error('Sync the blog before designing it');
-      await mkdir(scratch, { recursive: true });
-      const work = await mkdtemp(join(scratch, 'bootstrap-'));
-      try {
-        await artifacts.materializeArtifact(blog.sourceArtifactId, work);
-        const record = await importDirectory(blog.id, work);
-        // A sync that finished meanwhile set newer content: keep it.
-        await content.setCurrent(blog.id, record.id, { onlyIfMissing: true });
-      } finally {
-        await rm(work, { recursive: true, force: true });
+      if (!(await content.current(blog.id))) {
+        if (!blog.sourceArtifactId) throw new Error('Sync the blog before designing it');
+        await mkdir(scratch, { recursive: true });
+        const work = await mkdtemp(join(scratch, 'bootstrap-'));
+        try {
+          await artifacts.materializeArtifact(blog.sourceArtifactId, work);
+          const record = await importDirectory(blog.id, work);
+          // A sync that finished meanwhile set newer content: keep it.
+          await content.setCurrent(blog.id, record.id, { onlyIfMissing: true });
+        } finally {
+          await rm(work, { recursive: true, force: true });
+        }
       }
+      if (await drafts.get(blog.id)) return;
+      const revision = await saveDesignRevision(designs, {
+        blogId: blog.id,
+        parentId: null,
+        engineVersion: ENGINE_VERSION,
+        source: 'system',
+        prompt: null,
+        workspace: await loadBundledDesign(),
+      });
+      // Losing the race means another request set a draft first: keep that one.
+      await drafts.set(blog.id, revision.id, null);
     },
     async importSource(blogId, directory) {
       const before = await content.current(blogId);

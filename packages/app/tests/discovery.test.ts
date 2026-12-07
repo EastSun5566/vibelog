@@ -15,6 +15,7 @@ import {
   llmsTxt,
 } from '../src/discovery.js';
 import { createApp } from '../src/index.js';
+import type { V3Runtime } from '../src/v3/runtime.js';
 
 const origin = 'https://vibelog.example';
 const baseConfig = loadAppConfig({
@@ -40,6 +41,7 @@ function app(agentCliVersion?: string) {
     artifactStore: createArtifactStore(baseConfig.objectStore),
     emailSender: { sendMagicLink: () => Promise.resolve() },
     dispatcher: { dispatch: () => Promise.resolve(0) },
+    v3: {} as V3Runtime,
   }).app;
 }
 

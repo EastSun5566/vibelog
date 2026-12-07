@@ -603,7 +603,7 @@ export function agentRoutes(
               : ('changes_pending' as const);
           const diff =
             status === 'changes_pending' && release && design
-              ? calculatePublicationDiff(blog, design, release)
+              ? calculatePublicationDiff(blog, design.id, release)
               : null;
           return {
             blog: {

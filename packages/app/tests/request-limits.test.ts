@@ -3,6 +3,7 @@ import { createArtifactStore } from '../src/adapters/artifact-store.js';
 import { loadAppConfig } from '../src/config.js';
 import { AppDatabase } from '../src/database.js';
 import { createApp } from '../src/index.js';
+import type { V3Runtime } from '../src/v3/runtime.js';
 
 const config = loadAppConfig({
   APP_ORIGIN: 'http://localhost:3000',
@@ -25,6 +26,7 @@ const { app } = createApp({
   artifactStore: createArtifactStore(config.objectStore),
   emailSender: { sendMagicLink: send },
   dispatcher: { dispatch: () => Promise.resolve(0) },
+  v3: {} as V3Runtime,
 });
 afterAll(() => database.close());
 
@@ -35,6 +37,7 @@ describe('hosted edge enforcement', () => {
     artifactStore: createArtifactStore(config.objectStore),
     emailSender: { sendMagicLink: send },
     dispatcher: { dispatch: () => Promise.resolve(0) },
+    v3: {} as V3Runtime,
   }).app;
 
   it('rejects unsigned requests on every hosted surface before database access', async () => {

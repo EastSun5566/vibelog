@@ -126,6 +126,17 @@ export interface PublishedReleaseRecord {
   totalBytes: number | null;
   createdAt: string;
 }
+/** A blog's V3 draft: the content and design revision the next publish would release. */
+export interface V3DraftRecord {
+  contentSnapshotId: string | null;
+  designRevisionId: string | null;
+  postCount: number | null;
+  design: {
+    source: 'system' | 'ai' | 'manual' | 'agent';
+    prompt: string | null;
+    createdAt: string;
+  } | null;
+}
 /** A V3 release as the engine's publisher records it, before it is made live. */
 export interface V3ReleaseInput {
   id: string;
@@ -836,7 +847,7 @@ export class AppDatabase {
     await this.db
       .update(schema.blogs)
       .set({
-        state: blog?.draftArtifactId ? 'ready' : 'failed',
+        state: blog?.sourceArtifactId ? 'ready' : 'failed',
         lastError: message,
         updatedAt: new Date(),
       })
@@ -1429,13 +1440,13 @@ export class AppDatabase {
         .returning();
       if (exhausted?.type === 'sync') {
         const [blog] = await tx
-          .select({ draftArtifactId: schema.blogs.draftArtifactId })
+          .select({ sourceArtifactId: schema.blogs.sourceArtifactId })
           .from(schema.blogs)
           .where(eq(schema.blogs.id, exhausted.blogId));
         await tx
           .update(schema.blogs)
           .set({
-            state: blog?.draftArtifactId ? 'ready' : 'failed',
+            state: blog?.sourceArtifactId ? 'ready' : 'failed',
             lastError: exhaustedMessage,
             updatedAt: now,
           })
@@ -1513,13 +1524,13 @@ export class AppDatabase {
         .where(eq(schema.operations.id, lease.id));
       if (operation.type === 'sync') {
         const [blog] = await tx
-          .select({ draftArtifactId: schema.blogs.draftArtifactId })
+          .select({ sourceArtifactId: schema.blogs.sourceArtifactId })
           .from(schema.blogs)
           .where(eq(schema.blogs.id, operation.blogId));
         await tx
           .update(schema.blogs)
           .set({
-            state: blog?.draftArtifactId ? 'ready' : 'failed',
+            state: blog?.sourceArtifactId ? 'ready' : 'failed',
             lastError: message,
             updatedAt: new Date(),
           })
@@ -1559,13 +1570,13 @@ export class AppDatabase {
             .where(eq(schema.operations.id, operation.id));
           if (operation.type === 'sync') {
             const [blog] = await tx
-              .select({ draftArtifactId: schema.blogs.draftArtifactId })
+              .select({ sourceArtifactId: schema.blogs.sourceArtifactId })
               .from(schema.blogs)
               .where(eq(schema.blogs.id, operation.blogId));
             await tx
               .update(schema.blogs)
               .set({
-                state: blog?.draftArtifactId ? 'ready' : 'failed',
+                state: blog?.sourceArtifactId ? 'ready' : 'failed',
                 lastError: message,
                 updatedAt: now,
               })
@@ -1827,14 +1838,14 @@ export class AppDatabase {
         .for('update');
       if (!blog) throw new Error('Blog not found');
       if (blog.state === 'deleting') throw new BlogConnectionConflictError('deletion_in_progress');
+      if (await db.getActiveOperation(blogId, userId))
+        throw new BlogConnectionConflictError('operation_in_progress');
       const [state] = await db.db
         .select()
         .from(schema.blogV3State)
         .where(eq(schema.blogV3State.blogId, blogId));
       if (!state?.contentSnapshotId || !state.draftDesignRevisionId)
         throw new BlogConnectionConflictError('draft_not_ready');
-      if (await db.getActiveOperation(blogId, userId))
-        throw new BlogConnectionConflictError('operation_in_progress');
       const live = await db.getActiveRelease(blogId);
       if ((live?.id ?? null) !== input.expectedLiveId)
         throw new BlogConnectionConflictError('state_changed');
@@ -1851,6 +1862,42 @@ export class AppDatabase {
         previewPath: input.previewPath ?? '/',
       });
     });
+  }
+  /** What the next V3 publish would release: the current content and the draft design. */
+  async getV3Draft(blogId: string): Promise<V3DraftRecord | null> {
+    const [row] = await this.db
+      .select({
+        contentSnapshotId: schema.blogV3State.contentSnapshotId,
+        designRevisionId: schema.blogV3State.draftDesignRevisionId,
+        postCount: schema.contentSnapshots.postCount,
+        designSource: schema.designRevisionsV3.source,
+        designPrompt: schema.designRevisionsV3.prompt,
+        designCreatedAt: schema.designRevisionsV3.createdAt,
+      })
+      .from(schema.blogV3State)
+      .leftJoin(
+        schema.contentSnapshots,
+        eq(schema.contentSnapshots.id, schema.blogV3State.contentSnapshotId),
+      )
+      .leftJoin(
+        schema.designRevisionsV3,
+        eq(schema.designRevisionsV3.id, schema.blogV3State.draftDesignRevisionId),
+      )
+      .where(eq(schema.blogV3State.blogId, blogId));
+    if (!row) return null;
+    return {
+      contentSnapshotId: row.contentSnapshotId,
+      designRevisionId: row.designRevisionId,
+      postCount: row.postCount,
+      design:
+        row.designSource && row.designCreatedAt
+          ? {
+              source: row.designSource,
+              prompt: row.designPrompt,
+              createdAt: row.designCreatedAt.toISOString(),
+            }
+          : null,
+    };
   }
   /** Queues the worker's run of a V3 generation; fails while the blog has other work queued. */
   async createGenerationOperation(
