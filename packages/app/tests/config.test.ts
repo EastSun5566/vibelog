@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadAppConfig, loadWorkerConfig } from '../src/config.js';
 
 const baseEnv: NodeJS.ProcessEnv = {
@@ -58,10 +58,18 @@ describe('pinned agent CLI version', () => {
     MAILPIT_API_URL: 'http://localhost:8025',
     EMAIL_FROM: 'login@example.com',
   };
-  it.each(['0.1.0', '1.0.0', '10.20.30'])('accepts stable version %s', (version) => {
+  it.each(['1.0.0', '10.20.30'])('accepts stable version %s', (version) => {
     expect(loadAppConfig({ ...env, VIBELOG_AGENT_CLI_VERSION: version }).agentCliVersion).toBe(
       version,
     );
+  });
+  it('leaves the agent prompt off for a CLI that speaks the retired API v1', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(
+      loadAppConfig({ ...env, VIBELOG_AGENT_CLI_VERSION: '0.6.0' }).agentCliVersion,
+    ).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith('agent_cli_version_retired', { version: '0.6.0' });
+    warn.mockRestore();
   });
   it.each(['01.2.3', '1.02.3', '1.2.03', '1.2.3-beta', 'latest'])(
     'rejects invalid stable version %s',

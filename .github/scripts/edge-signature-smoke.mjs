@@ -25,8 +25,8 @@ try {
   const scenarios = [
     ['GET', 'https://writer.example.test:8443/blog/post/?b=2&a=%2F'],
     ['HEAD', 'https://writer.example.test:8443/blog/post/?b=2&a=%2F'],
-    ['POST', 'https://example.test/api/agent/v1/pairings?b=2&a=%2F'],
-    ['OPTIONS', 'https://example.test/api/agent/v1/context'],
+    ['POST', 'https://example.test/api/agent/v2/pairings?b=2&a=%2F'],
+    ['OPTIONS', 'https://example.test/api/agent/v2/context'],
   ];
   for (const [method, address] of scenarios) {
     globalThis.fetch = async (input, init) => {

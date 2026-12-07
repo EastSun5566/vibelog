@@ -108,7 +108,7 @@ export class AgentClient {
     }
     let response: Response;
     try {
-      response = await this.fetcher(`${this.origin}/api/agent/v1${path}`, {
+      response = await this.fetcher(`${this.origin}/api/agent/v2${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),

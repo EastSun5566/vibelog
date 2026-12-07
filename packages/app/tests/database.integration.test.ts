@@ -19,14 +19,19 @@ import { loadWorkerConfig } from '../src/config.js';
 import { smokeWorker } from '../scripts/worker-smoke.js';
 import { CloudTasksRequestVerifier } from '../src/adapters/cloud-tasks-request-verifier.js';
 import { AgentRepository, operationResult } from '../src/agent/repository.js';
-import { createReleaseSnapshot } from '../src/publication-diff.js';
 import { stateVersion } from '../src/agent/contracts.js';
-import { agentRoutes } from '../src/agent/routes.js';
+import { agentRoutes as createAgentRoutes } from '../src/agent/routes.js';
+import { FilesystemArtifactStore } from '../src/adapters/filesystem-artifact-store.js';
+import { createV3Runtime } from '../src/v3/runtime.js';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { jsonError, requestContext } from '../src/http.js';
 import { agentDailyUsage, agentGrants, agentPairings, agentRequests } from '../src/schema.js';
 import { handleOperationTask } from '../src/adapters/cloud-tasks-transport.js';
 import {
   aiDailyUsage,
+  blogV3State,
   blogs,
   operationOutbox,
   operations,
@@ -46,6 +51,85 @@ async function pendingOutbox(database: AppDatabase, operationId: string) {
     (event) => event.operationId === operationId,
   );
 }
+/** A real V3 engine for agent routes: one per database and origin, files in a temporary directory. */
+const v3Directory = join(tmpdir(), `vibelog-agent-v3-${randomUUID()}`);
+const v3Artifacts = new FilesystemArtifactStore(v3Directory);
+const v3Runtimes = new Map<string, { v3: V3Runtime; executor: AppOperationExecutor }>();
+const v3Databases = new Map<AppDatabase, string>();
+function v3Of(db: AppDatabase, origin: string) {
+  if (!v3Databases.has(db)) v3Databases.set(db, randomUUID());
+  const key = `${v3Databases.get(db) ?? ''}\n${origin}`;
+  let entry = v3Runtimes.get(key);
+  if (!entry) {
+    const config = loadWorkerConfig({
+      DATABASE_URL: url ?? 'postgresql://unused',
+      OBJECT_STORE: 'filesystem',
+      OBJECT_STORE_DIRECTORY: v3Directory,
+      APP_ORIGIN: origin,
+    });
+    const v3 = createV3Runtime({
+      database: db,
+      artifacts: v3Artifacts,
+      config,
+      studioOrigin: origin,
+      scheduleGenerations: false,
+      rendererIsolation: 'inline',
+    });
+    entry = { v3, executor: new AppOperationExecutor(db, v3Artifacts, config, v3) };
+    v3Runtimes.set(key, entry);
+  }
+  return entry;
+}
+function agentRoutes(
+  db: AppDatabase,
+  dispatcher: Parameters<typeof createAgentRoutes>[1],
+  origin: string,
+  config: { edgeSharedSecret?: string; betterAuthSecret: string },
+) {
+  return createAgentRoutes(
+    db,
+    dispatcher,
+    origin,
+    { ...config, appOrigin: origin },
+    v3Of(db, origin).v3,
+  );
+}
+/** Writes a source artifact as a sync stores it, so V3 can build content from it. */
+async function seedSource(
+  artifactId: string,
+  posts: { slug: string; title: string; date?: string }[],
+  title = 'Writer',
+) {
+  await v3Artifacts.putObject(
+    artifactId,
+    'source.json',
+    JSON.stringify({
+      version: 1,
+      site: { title, description: '', language: 'en' },
+      author: { name: 'Writer', bio: '' },
+      contentProfile: {
+        postCount: posts.length,
+        tagCount: 0,
+        averageLength: 'short',
+        codeUsage: 'none',
+        imageUsage: 'none',
+        mathUsage: 'none',
+      },
+    }),
+  );
+  await v3Artifacts.putObject(artifactId, 'content/author.md', '---\nname: Writer\n---\n');
+  for (const post of posts)
+    await v3Artifacts.putObject(
+      artifactId,
+      `content/blog/${post.slug}.md`,
+      `---\ntitle: ${JSON.stringify(post.title)}\ndescription: ""\ndate: ${post.date ?? '2026-01-01'}\nslug: ${post.slug}\ntags: []\n---\n\n${post.title} body.\n`,
+    );
+}
+afterAll(async () => {
+  await Promise.all([...v3Runtimes.values()].map(({ v3 }) => v3.close()));
+  await rm(v3Directory, { recursive: true, force: true });
+});
+
 describe.skipIf(!url)('PostgreSQL operation repository', () => {
   const database = new AppDatabase(url ?? 'postgresql://unused');
   const userId = randomUUID();
@@ -925,7 +1009,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       ).status,
     ).toBe(201);
   });
-  it('keeps omitted pairing permission draft-only and accepts documented design envelopes', async () => {
+  it('keeps omitted pairing permission draft-only and rejects the retired design envelope', async () => {
     const router = agentRoutes(
       database,
       { dispatch: () => Promise.resolve(0) },
@@ -954,23 +1038,14 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${approved.token}`,
     };
-    const design = DEFAULT_DESIGN_V2;
-    expect(
-      (
-        await router.request('/design/validate', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(design),
-        })
-      ).status,
-    ).toBe(400);
-    const valid = await router.request('/design/validate', {
+    // The retired IR v2 envelope is not a design change.
+    const retired = await router.request('/design/validate', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ design }),
+      body: JSON.stringify({ design: DEFAULT_DESIGN_V2 }),
     });
-    expect(valid.status).toBe(200);
-    expect(await valid.json()).toMatchObject({ valid: true });
+    expect(retired.status).toBe(400);
+    expect(await retired.json()).toHaveProperty('error.code', 'invalid_input');
   });
   it('requires explicit approval and redeems a hash-only grant exactly once', async () => {
     const id = await owner();
@@ -1145,6 +1220,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     const initial = await database.getActiveDesign(blog.id);
     if (!initial) throw new Error('Missing initial design');
     const source = await database.createArtifact(blog.id, 'source');
+    await seedSource(source.id, [{ slug: 'one', title: 'One' }]);
     const draft = await database.createArtifact(blog.id, 'draft');
     await database.completeSyncOperation(
       lease,
@@ -1188,15 +1264,22 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       (await database.db.select().from(agentDailyUsage).where(eq(agentDailyUsage.subject, id)))[0]
         ?.count,
     ).toBe(1);
-    for (const partial of [
-      { sourceArtifactId: source.id, draftArtifactId: null },
-      { sourceArtifactId: null, draftArtifactId: draft.id },
-    ]) {
-      await database.db.update(blogs).set(partial).where(eq(blogs.id, blog.id));
-      expect(await context()).toMatchObject({
-        nextActions: [{ action: 'open_editor', reason: 'draft_recovery_required' }],
-      });
-    }
+    // V3 builds the draft from the source alone; without it, the editor must recover.
+    await database.db
+      .update(blogs)
+      .set({ sourceArtifactId: source.id, draftArtifactId: null })
+      .where(eq(blogs.id, blog.id));
+    expect(await context()).toMatchObject({
+      draftReady: true,
+      nextActions: (readyContext as { nextActions: unknown }).nextActions,
+    });
+    await database.db
+      .update(blogs)
+      .set({ sourceArtifactId: null, draftArtifactId: draft.id })
+      .where(eq(blogs.id, blog.id));
+    expect(await context()).toMatchObject({
+      nextActions: [{ action: 'open_editor', reason: 'draft_recovery_required' }],
+    });
     await database.db
       .update(blogs)
       .set({ sourceArtifactId: source.id, draftArtifactId: draft.id })
@@ -1702,71 +1785,22 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       else await database.db.delete(agentDailyUsage).where(condition);
     }
   });
-  it('treats an identical design submission as an unchanged draft', async () => {
+  /** A blog synced from a real source artifact, with a grant for its owner. */
+  async function syncedFixture(
+    prefix: string,
+    canPublish = false,
+    posts = [
+      { slug: 'included', title: 'Included' },
+      { slug: 'excluded', title: 'Excluded' },
+    ],
+  ) {
     const id = await owner();
-    const approved = await grant(id);
-    const { blog, operation } = await database.createBlog(id, `noop-${id.slice(0, 8)}`, 'alice');
-    const lease = await database.claimOperation(operation.id);
-    if (!lease) throw new Error('Missing sync claim');
-    const initial = await database.getActiveDesign(blog.id);
-    if (!initial) throw new Error('Missing initial design');
-    const source = await database.createArtifact(blog.id, 'source');
-    const draft = await database.createArtifact(blog.id, 'draft');
-    await database.completeSyncOperation(
-      lease,
-      {
-        title: 'Writer',
-        description: '',
-        author: 'Writer',
-        sourceArtifactId: source.id,
-        draftArtifactId: draft.id,
-        designRevisionId: initial.id,
-        contentProfile: {
-          postCount: 0,
-          tagCount: 0,
-          averageLength: 'short',
-          codeUsage: 'none',
-          imageUsage: 'none',
-          mathUsage: 'none',
-        },
-      },
-      {},
-    );
-    const current = await database.getBlog(blog.id);
-    if (!current) throw new Error('Missing blog');
-    const router = agentRoutes(
-      database,
-      { dispatch: () => Promise.reject(new Error('No dispatch expected')) },
-      'https://vibelog.org',
-      { betterAuthSecret: 'test-secret' },
-    );
-    const response = await router.request('/design', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${approved.token}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': randomUUID(),
-      },
-      body: JSON.stringify({ stateVersion: stateVersion(current), design: initial.config }),
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: 'unchanged' });
-    expect(
-      await database.db.select().from(agentDailyUsage).where(eq(agentDailyUsage.subject, id)),
-    ).toHaveLength(0);
-    expect(await database.getActiveOperation(blog.id, id)).toBeNull();
-    expect(await database.listDesignRevisions(blog.id)).toHaveLength(1);
-    expect((await database.getBlog(blog.id))?.draftArtifactId).toBe(draft.id);
-  });
-  async function publishFixture() {
-    const id = await owner();
-    const approved = await grant(id, true);
-    const draftOnly = await grant(id);
+    const approved = await grant(id, canPublish);
     // Publishing needs a writer who proved the HackMD account; each fixture uses its own.
     const { blog, operation } = await database.createBlog(
       id,
-      `publish-${id.slice(0, 8)}`,
-      `publisher-${id.slice(0, 8)}`,
+      `${prefix}-${id.slice(0, 8)}`,
+      `${prefix}-hackmd-${id.slice(0, 8)}`,
       'en',
       {},
     );
@@ -1775,6 +1809,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     const initial = await database.getActiveDesign(blog.id);
     if (!initial) throw new Error('Missing design');
     const source = await database.createArtifact(blog.id, 'source');
+    await seedSource(source.id, posts.slice(0, 1));
     const draft = await database.createArtifact(blog.id, 'draft');
     await database.completeSyncOperation(
       lease,
@@ -1786,29 +1821,19 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
         draftArtifactId: draft.id,
         designRevisionId: initial.id,
         contentProfile: {
-          postCount: 2,
+          postCount: posts.length,
           tagCount: 0,
           averageLength: 'short',
           codeUsage: 'none',
           imageUsage: 'none',
           mathUsage: 'none',
         },
-        contentManifest: [
-          {
-            title: 'Included',
-            slug: 'included',
-            publishedAt: '2026-01-01',
-            included: true,
-            tags: [],
-          },
-          {
-            title: 'Excluded',
-            slug: 'excluded',
-            publishedAt: '2026-01-01',
-            included: false,
-            tags: [],
-          },
-        ],
+        contentManifest: posts.map((post, index) => ({
+          ...post,
+          publishedAt: '2026-01-01',
+          included: index === 0,
+          tags: [],
+        })),
       },
       {},
     );
@@ -1824,10 +1849,10 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       return result;
     };
     const headers = { Authorization: `Bearer ${approved.token}` };
-    const context = async (): Promise<unknown> =>
-      (await router.request('/context', { headers })).json();
-    const publish = (body: unknown, key = randomUUID(), token = approved.token) =>
-      router.request('/publish', {
+    const get = async (path: string): Promise<unknown> =>
+      (await router.request(path, { headers })).json();
+    const post = (path: string, body: unknown, key = randomUUID(), token = approved.token) =>
+      router.request(path, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -1836,18 +1861,124 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
         },
         body: JSON.stringify(body),
       });
-    const finish = async (operationId: string) => {
-      const claim = await database.claimOperation(operationId);
-      if (!claim) throw new Error('Missing publish claim');
-      const artifact = await database.createArtifact(blog.id, 'release');
-      return database.completePublishOperation(
-        claim,
-        artifact.id,
-        createReleaseSnapshot(await read()),
-        { message: 'Site published' },
-      );
+    return { id, blog, source, approved, router, read, get, post };
+  }
+  it('lets an agent read, validate and save design files against a revision', async () => {
+    const f = await syncedFixture('design');
+    const context = (await f.get('/context')) as {
+      draftReady: boolean;
+      design: { revisionId: string; source: string } | null;
     };
-    return { id, blog, initial, draftOnly, approved, read, context, publish, finish, router };
+    expect(context).toMatchObject({ draftReady: true, design: { source: 'system' } });
+    const guide = (await f.get('/design/guide')) as {
+      language: string;
+      contentSecurityPolicy: string;
+      limits: { maxChanges: number };
+    };
+    expect(guide.language.length).toBeGreaterThan(100);
+    expect(guide.contentSecurityPolicy).toContain("default-src 'none'");
+    expect(guide.limits.maxChanges).toBeGreaterThan(0);
+    const design = (await f.get('/design')) as {
+      revisionId: string;
+      files: Record<string, string>;
+    };
+    expect(design.revisionId).toBe(context.design?.revisionId);
+    const theme = design.files['styles/theme.css'];
+    if (!theme) throw new Error('Missing theme');
+    const marker = ':root { --agent-marker: 1; }';
+    const changes = [{ type: 'write', path: 'styles/theme.css', content: `${theme}\n${marker}\n` }];
+
+    // Validation renders against the blog's content and saves nothing.
+    const valid = await f.post('/design/validate', { baseRevisionId: design.revisionId, changes });
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({ valid: true });
+    const conflict = await f.post('/design/validate', {
+      baseRevisionId: design.revisionId,
+      changes: [
+        { type: 'replace', path: 'styles/theme.css', oldText: 'no such text', newText: '' },
+      ],
+    });
+    expect(conflict.status).toBe(422);
+    expect(await conflict.json()).toMatchObject({ valid: false });
+    const broken = await f.post('/design/validate', {
+      baseRevisionId: design.revisionId,
+      changes: [{ type: 'write', path: 'templates/home.liquid', content: '{% if %}' }],
+    });
+    expect(broken.status).toBe(422);
+    const brokenBody = (await broken.json()) as { diagnostics: { path?: string }[] };
+    expect(brokenBody.diagnostics.length).toBeGreaterThan(0);
+    expect((await f.get('/design')) as { revisionId: string }).toHaveProperty(
+      'revisionId',
+      design.revisionId,
+    );
+
+    // Saving: invalid changes save nothing; a valid save replays with the same key.
+    const stateVersionNow = stateVersion(await f.read());
+    const invalid = await f.post('/design', {
+      stateVersion: stateVersionNow,
+      baseRevisionId: design.revisionId,
+      changes: [{ type: 'write', path: 'templates/home.liquid', content: '{% if %}' }],
+    });
+    expect(invalid.status).toBe(422);
+    const key = randomUUID();
+    const body = { stateVersion: stateVersionNow, baseRevisionId: design.revisionId, changes };
+    const saved = await f.post('/design', body, key);
+    expect(saved.status).toBe(200);
+    const result = (await saved.json()) as { status: string; revisionId: string };
+    expect(result.status).toBe('saved');
+    expect(await (await f.post('/design', body, key)).json()).toEqual(result);
+    const after = (await f.get('/design')) as {
+      revisionId: string;
+      source: string;
+      files: Record<string, string>;
+    };
+    expect(after).toMatchObject({ revisionId: result.revisionId, source: 'agent' });
+    expect(after.files['styles/theme.css']).toContain(marker);
+    expect(await f.get('/context')).toHaveProperty('design.source', 'agent');
+
+    // A save against an older revision (say the Studio saved meanwhile) is refused.
+    const stale = await f.post('/design', body);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toHaveProperty('error.code', 'state_changed');
+    // Design work never charges the daily quota or queues an operation.
+    expect(
+      await database.db.select().from(agentDailyUsage).where(eq(agentDailyUsage.subject, f.id)),
+    ).toHaveLength(0);
+    expect(await database.getActiveOperation(f.blog.id, f.id)).toBeNull();
+  });
+  async function publishFixture() {
+    const f = await syncedFixture('publish', true);
+    const draftOnly = await grant(f.id);
+    const context = (): Promise<unknown> => f.get('/context');
+    const publish = (body: unknown, key = randomUUID(), token = f.approved.token) =>
+      f.post('/publish', body, key, token);
+    /** Runs the publish as the worker would, and returns the live release. */
+    const finish = async (operationId: string) => {
+      await v3Of(database, 'https://vibelog.org').executor.execute(operationId);
+      const live = await database.getActiveRelease(f.blog.id);
+      if (!live) throw new Error('Nothing went live');
+      return live;
+    };
+    /** Saves a design change through the agent API, so the draft differs from the live site. */
+    const changeDesign = async (marker: string) => {
+      const design = (await f.get('/design')) as {
+        revisionId: string;
+        files: Record<string, string>;
+      };
+      const response = await f.post('/design', {
+        stateVersion: stateVersion(await f.read()),
+        baseRevisionId: design.revisionId,
+        changes: [
+          {
+            type: 'write',
+            path: 'styles/theme.css',
+            content: `${design.files['styles/theme.css'] ?? ''}\n:root { --${marker}: 1; }\n`,
+          },
+        ],
+      });
+      expect(response.status).toBe(200);
+    };
+    return { ...f, draftOnly, context, publish, finish, changeDesign };
   }
   it('finds the live blog behind a HackMD name only once its verified owner publishes', async () => {
     const f = await publishFixture();
@@ -1897,17 +2028,21 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     expect(await (await f.publish(body)).json()).toEqual({ status: 'unchanged' });
     expect(await (await f.publish(body, key)).json()).toEqual(result);
     expect(await database.listReleases(f.blog.id)).toHaveLength(1);
-    await database.db.update(blogs).set({ contentVersion: 2 }).where(eq(blogs.id, f.blog.id));
-    expect(await f.context()).toHaveProperty('publication.status', 'changes_pending');
-    const stale = await f.publish(body);
-    expect(stale.status).toBe(409);
-    expect(await stale.json()).toHaveProperty('error.code', 'state_changed');
+    // A design saved after the release is pending until the next publish.
+    await f.changeDesign('second');
+    expect(await f.context()).toMatchObject({
+      publication: { status: 'changes_pending', changes: { designChanged: true } },
+    });
     const republish = (await (
       await f.publish({ stateVersion: stateVersion(await f.read()) })
     ).json()) as { operationId: string };
     await f.finish(republish.operationId);
     expect(await f.context()).toHaveProperty('publication.status', 'current');
     expect(await database.listReleases(f.blog.id)).toHaveLength(2);
+    await database.db.update(blogs).set({ contentVersion: 2 }).where(eq(blogs.id, f.blog.id));
+    const stale = await f.publish(body);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toHaveProperty('error.code', 'state_changed');
   });
   it('tells agents which articles a sync changed since the live release', async () => {
     const f = await publishFixture();
@@ -1916,7 +2051,18 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     ).json()) as { operationId: string };
     await f.finish(first.operationId);
     expect(await f.context()).not.toHaveProperty('publication.changes');
-    // A sync that brings one new note and a retitled blog, as an agent would see it.
+    // A sync that brings one new note and a retitled blog, as an agent would see it: new content
+    // for V3, and the manifest the dashboard and diff read.
+    const next = await database.createArtifact(f.blog.id, 'source');
+    await seedSource(next.id, [
+      { slug: 'included', title: 'Included' },
+      { slug: 'brand-new-note', title: 'A brand new note', date: '2026-11-30' },
+    ]);
+    const work = join(v3Directory, `import-${randomUUID()}`);
+    await v3Artifacts.materializeArtifact(next.id, work);
+    const { v3 } = v3Of(database, 'https://vibelog.org');
+    const imported = await v3.importSource(f.blog.id, work);
+    await v3.content.setCurrent(f.blog.id, imported.id);
     const blog = await f.read();
     await database.db
       .update(blogs)
@@ -1989,7 +2135,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       await f.publish({ stateVersion: stateVersion(await f.read()) })
     ).json()) as { operationId: string };
     const live = await f.finish(result.operationId);
-    await database.db.update(blogs).set({ contentVersion: 2 }).where(eq(blogs.id, f.blog.id));
+    await f.changeDesign('next');
     const next = (await (
       await f.publish({ stateVersion: stateVersion(await f.read()) })
     ).json()) as { operationId: string };
@@ -2000,10 +2146,9 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     await database.failOperation(lease, 'Synthetic publish failure');
     expect((await database.getActiveRelease(f.blog.id))?.id).toBe(live.id);
     expect(await f.context()).toHaveProperty('publication.status', 'changes_pending');
-    await database.db
-      .update(blogs)
-      .set({ draftDesignRevisionId: null })
-      .where(eq(blogs.id, f.blog.id));
+    // Without V3 content and a source to build it from, there is nothing to publish.
+    await database.db.delete(blogV3State).where(eq(blogV3State.blogId, f.blog.id));
+    await database.db.update(blogs).set({ sourceArtifactId: null }).where(eq(blogs.id, f.blog.id));
     const incomplete = await f.publish({ stateVersion: stateVersion(await f.read()) });
     expect(incomplete.status).toBe(409);
     expect(await incomplete.json()).toHaveProperty('error.code', 'draft_not_ready');
@@ -2013,22 +2158,12 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     ).toHaveProperty('error.code', 'deletion_in_progress');
     expect((await database.getActiveRelease(f.blog.id))?.id).toBe(live.id);
   });
-  it('serializes browser and agent publish and retains browser unsaved-preview protection', async () => {
+  it('serializes browser and agent publish', async () => {
     const f = await publishFixture();
-    const tokenHash = randomUUID();
-    await database.createPreviewSession(tokenHash, f.id, f.blog.id, '2099-01-01', {
-      ...f.initial.config,
-      description: 'Unsaved preview',
-    });
-    await expect(database.createPublishOperation(f.id, f.blog.id, tokenHash)).rejects.toThrow(
-      'Preview has unsaved design changes',
-    );
-    expect(await database.getActiveOperation(f.blog.id, f.id)).toBeNull();
-    const clean = randomUUID();
-    await database.createPreviewSession(clean, f.id, f.blog.id, '2099-01-01', f.initial.config);
+    await f.context();
     const [agent, browser] = await Promise.allSettled([
       f.publish({ stateVersion: stateVersion(await f.read()) }),
-      database.createPublishOperation(f.id, f.blog.id, clean),
+      database.createV3PublishOperation(f.id, f.blog.id, { expectedLiveId: null }),
     ]);
     const agentSucceeded = agent.status === 'fulfilled' && agent.value.status === 202;
     expect(Number(agentSucceeded) + Number(browser.status === 'fulfilled')).toBe(1);

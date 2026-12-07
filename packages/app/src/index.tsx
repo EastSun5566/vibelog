@@ -1,4 +1,4 @@
-import { AGENT_API } from './agent/contracts.js';
+import { AGENT_API, AGENT_API_V1 } from './agent/contracts.js';
 import { agentRoutes } from './agent/routes.js';
 import {
   API_CATALOG_PROFILE,
@@ -238,7 +238,10 @@ export function createApp(options: CreateAppOptions) {
     );
   }
   const agentBodyLimit: MiddlewareHandler<AppEnv> = (c, next) => {
-    const limitKiB = c.req.method === 'POST' && c.req.path === `${AGENT_API}/selection` ? 256 : 64;
+    const path = c.req.method === 'POST' ? c.req.path.slice(AGENT_API.length) : '';
+    // Design changes carry whole files: up to the workspace's 512 KiB, JSON-escaped.
+    const limitKiB =
+      path === '/design' || path === '/design/validate' ? 1536 : path === '/selection' ? 256 : 64;
     return bodyLimit({
       maxSize: limitKiB * 1024,
       onError: () =>
@@ -255,6 +258,13 @@ export function createApp(options: CreateAppOptions) {
     })(c, next);
   };
   app.use(`${AGENT_API}/*`, agentBodyLimit);
+  // The retired API only signs in and out: small bodies.
+  const retiredBodyLimit: MiddlewareHandler<AppEnv> = bodyLimit({
+    maxSize: 16 * 1024,
+    onError: (c) =>
+      jsonError(c, new AppError('payload_too_large', 'Request body exceeds 16 KiB', 413)),
+  });
+  app.use(`${AGENT_API_V1}/*`, retiredBodyLimit);
   app.use('*', async (c, next) => {
     if (blocksRequest(config.maintenanceStage, 'web', c.req.path))
       return maintenanceResponse(c.req.method);
@@ -486,8 +496,25 @@ export function createApp(options: CreateAppOptions) {
       throw new AppError('oauth_failed', 'Could not start OAuth sign-in.', 502);
     return c.redirect(data.url);
   });
-  const agentApi = agentRoutes(database, options.dispatcher, config.appOrigin, config);
+  const agentApi = agentRoutes(database, options.dispatcher, config.appOrigin, config, v3);
   app.route(AGENT_API, agentApi);
+  // The IR v2 agent API is retired. Pairing and the session still answer, so an older CLI can
+  // sign in and out; everything else tells it to update.
+  app.use(`${AGENT_API_V1}/*`, async (c, next) => {
+    const path = c.req.path.slice(AGENT_API_V1.length);
+    if (['/pairings', '/pairings/token', '/session'].includes(path)) return next();
+    return c.json(
+      {
+        error: {
+          code: 'api_version_retired',
+          message: `This agent API version is retired. Update the VibeLog CLI to 1.0 or later; the current API is ${new URL(AGENT_API, config.appOrigin).href}.`,
+          requestId: c.get('requestId') ?? randomUUID(),
+        },
+      },
+      410,
+    );
+  });
+  app.route(AGENT_API_V1, agentApi);
   const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
     const session = await readSession(c, auth, config);
     if (!session)
@@ -793,7 +820,7 @@ export function createApp(options: CreateAppOptions) {
         openapi: '3.1.0',
         info: {
           title: 'VibeLog Agent API',
-          version: 'v1',
+          version: 'v2',
           license: {
             name: 'MIT',
             url: 'https://github.com/EastSun5566/vibelog/blob/main/LICENSE',

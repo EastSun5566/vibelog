@@ -45,7 +45,7 @@ describe('hosted edge enforcement', () => {
     try {
       for (const [host, path] of [
         ['localhost:3000', '/editor'],
-        ['localhost:3000', '/api/agent/v1/context'],
+        ['localhost:3000', '/api/agent/v2/context'],
         ['preview.localhost:3000', '/'],
         ['writer.localhost:3000', '/blog/post/'],
       ] as const) {
@@ -87,13 +87,28 @@ describe('agent payload limit scope', () => {
   });
 
   it('still rejects oversized agent payloads before authentication or JSON parsing', async () => {
-    const response = await app.request('/api/agent/v1/design/validate', {
+    // Design changes carry whole files; other mutations stay small.
+    for (const [path, limitKiB] of [
+      ['/api/agent/v2/design/validate', 1536],
+      ['/api/agent/v2/design', 1536],
+      ['/api/agent/v2/sync', 64],
+      ['/api/agent/v1/pairings', 16],
+    ] as const) {
+      const response = await app.request(path, {
+        method: 'POST',
+        body: 'x'.repeat(limitKiB * 1024 + 1),
+        headers: { Host: 'localhost:3000', 'Content-Type': 'application/json' },
+      });
+      expect(response.status, path).toBe(413);
+      expect(await response.json()).toMatchObject({ error: { code: 'payload_too_large' } });
+    }
+    // A design change just under its limit reaches authentication.
+    const design = await app.request('/api/agent/v2/design/validate', {
       method: 'POST',
-      body: 'x'.repeat(64 * 1024 + 1),
+      body: 'x'.repeat(1536 * 1024),
       headers: { Host: 'localhost:3000', 'Content-Type': 'application/json' },
     });
-    expect(response.status).toBe(413);
-    expect(await response.json()).toMatchObject({ error: { code: 'payload_too_large' } });
+    expect(design.status).toBe(401);
   });
 
   it('lets selection lists for 1,000 long Unicode slugs reach authentication', async () => {
@@ -107,7 +122,7 @@ describe('agent payload limit scope', () => {
     const bytes = new TextEncoder().encode(body).byteLength;
     expect(bytes).toBeGreaterThan(64 * 1024);
     expect(bytes).toBeLessThan(256 * 1024);
-    const response = await app.request('/api/agent/v1/selection', {
+    const response = await app.request('/api/agent/v2/selection', {
       method: 'POST',
       body,
       headers: { Host: 'localhost:3000', 'Content-Type': 'application/json' },
@@ -124,7 +139,7 @@ describe('agent payload limit scope', () => {
         controller.close();
       },
     });
-    const request = new Request('http://localhost:3000/api/agent/v1/selection', {
+    const request = new Request('http://localhost:3000/api/agent/v2/selection', {
       method: 'POST',
       headers: { Host: 'localhost:3000', 'Content-Type': 'application/json' },
       body,

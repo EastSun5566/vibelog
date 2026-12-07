@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { runInNewContext } from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
-import { DEFAULT_DESIGN_V2, designContractV2 } from '@vibelog/core';
-import { agentNextActions, requestHash, validateAgentDesign } from '../src/agent/contracts.js';
+import { agentNextActions, requestHash } from '../src/agent/contracts.js';
 import {
   agentInstructions,
   authorizationPage,
@@ -25,43 +24,6 @@ async function htmlOf(content: ReturnType<typeof loginPage>) {
 }
 
 describe('agent design contract', () => {
-  it('exposes an example accepted by the real validator without altering it', () => {
-    const before = JSON.stringify(DEFAULT_DESIGN_V2);
-    expect(validateAgentDesign(designContractV2().example).valid).toBe(true);
-    expect(JSON.stringify(DEFAULT_DESIGN_V2)).toBe(before);
-    expect(designContractV2().schema).toHaveProperty('properties.theme');
-  });
-  it('returns field diagnostics rather than the original arguments', () => {
-    const result = validateAgentDesign({ ...DEFAULT_DESIGN_V2, version: 'private-invalid-value' });
-    expect(result.valid).toBe(false);
-    expect(JSON.stringify(result)).not.toContain('private-invalid-value');
-    if (!result.valid)
-      expect(result.errors).toEqual(
-        expect.arrayContaining([expect.objectContaining({ path: 'version' })]),
-      );
-  });
-  it('keeps the serialized contract and agent validator compatible with larger article layouts', () => {
-    const design = structuredClone(DEFAULT_DESIGN_V2);
-    design.theme.colors.accent = design.theme.colors.accent.toUpperCase();
-    design.pages.article.modules = Object.fromEntries(
-      Array.from({ length: 9 }, (_, index) => [
-        `metadata-${String(index)}`,
-        { type: 'metadata' as const, variant: 'compact' as const },
-      ]),
-    );
-    design.pages.article.regions = {
-      beforeBody: Object.keys(design.pages.article.modules),
-      aside: [],
-      afterBody: [],
-    };
-    expect(validateAgentDesign(design).valid).toBe(true);
-    const contract = JSON.parse(JSON.stringify(designContractV2())) as ReturnType<
-      typeof designContractV2
-    >;
-    expect(contract.schema).toEqual(designContractV2().schema);
-    expect(contract.schema).toHaveProperty('$schema', 'http://json-schema.org/draft-07/schema#');
-    expect(contract.schema).not.toHaveProperty('$defs');
-  });
   it('fingerprints object fields independent of order but preserves array order and action', () => {
     expect(requestHash('design', { a: 1, b: 2 })).toBe(requestHash('design', { b: 2, a: 1 }));
     expect(requestHash('design', [1, 2])).not.toBe(requestHash('design', [2, 1]));
@@ -74,11 +36,7 @@ describe('agent design contract', () => {
       draftArtifactId: null,
       contentVersion: 0,
     };
-    const ready = {
-      ...empty,
-      sourceArtifactId: 'private-source',
-      draftArtifactId: 'private-draft',
-    };
+    const ready = { ...empty, sourceArtifactId: 'private-source' };
     expect(agentNextActions(null, null)).toEqual([{ action: 'connect' }]);
     expect(agentNextActions(empty, 'operation')).toEqual([
       { action: 'wait', operationId: 'operation' },
@@ -86,14 +44,10 @@ describe('agent design contract', () => {
     expect(agentNextActions(empty, null)).toEqual([
       { action: 'connect', reason: 'initial_sync_recovery' },
     ]);
-    for (const partial of [
-      { ...ready, sourceArtifactId: null },
-      { ...ready, draftArtifactId: null },
-    ]) {
-      expect(agentNextActions(partial, null)).toEqual([
-        { action: 'open_editor', reason: 'draft_recovery_required' },
-      ]);
-    }
+    // A V2 draft without synced articles cannot be designed on V3.
+    expect(
+      agentNextActions({ ...empty, draftArtifactId: 'private-draft', contentVersion: 1 }, null),
+    ).toEqual([{ action: 'open_editor', reason: 'draft_recovery_required' }]);
     expect(agentNextActions(ready, null)).toEqual(
       ['design', 'identity', 'selection', 'sync', 'open_editor'].map((action) => ({ action })),
     );
@@ -103,39 +57,36 @@ describe('agent design contract', () => {
     expect(ready).toEqual({
       state: 'failed',
       sourceArtifactId: 'private-source',
-      draftArtifactId: 'private-draft',
+      draftArtifactId: null,
       contentVersion: 0,
     });
-    expect(agentNextActions({ ...empty, contentVersion: 1 }, null)).toEqual([
-      { action: 'open_editor', reason: 'draft_recovery_required' },
-    ]);
     expect(JSON.stringify(agentNextActions(ready, null))).not.toContain('private-');
   });
   it('pins the scoped CLI and keeps publishing human-controlled', () => {
-    expect(onboardingPrompt('https://vibelog.org', '0.1.0')).toContain('@vibelog/cli@0.1.0');
-    expect(agentInstructions('https://vibelog.org', '0.1.0')).toContain('Do not print');
-    expect(agentInstructions('https://vibelog.org', '0.1.0')).toContain('Never attempt publish');
-    const instructions = agentInstructions('https://vibelog.org', '0.1.0');
-    expect(instructions).toContain('Run `status` first');
-    expect(instructions).toContain('Read `context` before');
-    expect(instructions).toContain('network or secure-storage error');
-    expect(instructions).toContain('reuse them even when a later operation failed');
-    expect(instructions).toContain('Run `sync` only when the human requests');
-    expect(instructions).toContain('without asking for an extra');
-    expect(instructions).toContain('not shell commands');
-    expect(instructions).toContain('If an older server omits');
-    expect(instructions).toContain('CLI 0.2.0 and later');
-    expect(instructions).toContain('confirm the draft is ready with no active operation');
-    // Updating after new HackMD notes reports what changed; old CLIs leave publishing to the browser.
-    expect(instructions).toContain('## Update the blog after new HackMD notes');
-    expect(instructions).toContain('report publication.changes');
-    expect(instructions).toContain('must be public and published on HackMD');
-    expect(instructions).toContain('publishes in the browser editor');
-    expect(instructions).not.toContain('publish my new notes');
-    const publishing = agentInstructions('https://vibelog.org', '0.6.0');
-    expect(publishing).toContain('publish my new notes');
-    expect(publishing).toContain('A request only to sync or refresh stops at the draft handoff');
-    expect(onboardingPrompt('https://vibelog.org', '0.1.0')).toContain(
+    expect(onboardingPrompt('https://vibelog.org', '1.0.0')).toContain('@vibelog/cli@1.0.0');
+    const instructions = agentInstructions('https://vibelog.org', '1.0.0');
+    for (const text of [
+      'Do not print',
+      'Run `status` first',
+      'Read `context` before',
+      'network or secure-storage error',
+      'reuse it even when a later operation failed',
+      'Run `sync` only when the human requests',
+      'without asking for an extra',
+      'not shell commands',
+      'confirm the draft is ready with no active operation',
+      'https://vibelog.org/api/agent/v2',
+      // Updating after new HackMD notes reports what changed and publishes only on request.
+      '## Update the blog after new HackMD notes',
+      'report publication.changes',
+      'must be public and published on HackMD',
+      'publish my new notes',
+      'A request only to sync or refresh stops at the draft handoff',
+    ])
+      expect(instructions).toContain(text);
+    expect(instructions).not.toContain('/api/agent/v1');
+    expect(instructions).not.toContain('IR');
+    expect(onboardingPrompt('https://vibelog.org', '1.0.0')).toContain(
       'if I have no blog, ask only for my public HackMD username and send me to https://vibelog.org/@<username>/edit',
     );
   });
@@ -153,35 +104,29 @@ describe('agent design contract', () => {
       'Sign in first, then approve',
     );
   });
-  it('only instructs a published compatible CLI to resume without waiting and never guesses setup identity', () => {
-    for (const version of ['0.1.0', '0.2.0'])
-      expect(agentInstructions('https://vibelog.org', version)).not.toContain('--no-wait');
-    for (const version of ['0.3.0', '0.4.0', '0.5.0', '1.0.0']) {
-      const text = agentInstructions('https://vibelog.org', version);
-      expect(text).toContain(
-        version !== '0.4.0' ? 'same `login --no-wait`' : 'same `login --no-wait --allow-publish`',
-      );
-      expect(text).toContain('nohup');
-      expect(text).toContain('ask only for the public HackMD username. Never guess it');
-      expect(text).toContain('https://vibelog.org/@<profile>/edit');
-      expect(text).toContain('Never ask for or handle that token yourself');
-      expect(text).toContain('`claim_required`');
-      expect(text).toContain('the unchanged HackMD username');
-      expect(text).toContain('latest stateVersion');
-      expect(text).toContain('Do not create a replacement operation');
-    }
-    expect(onboardingPrompt('https://vibelog.org', '0.3.0')).toContain('Never guess');
-    // Publishing CLIs learn to stop at an unconfirmed HackMD account instead of retrying.
-    expect(agentInstructions('https://vibelog.org', '0.5.0')).toContain(
+  it('resumes login without waiting and never guesses setup identity', () => {
+    const text = agentInstructions('https://vibelog.org', '1.0.0');
+    for (const part of [
+      'same `login --no-wait`',
+      'nohup',
+      'ask only for the public HackMD username. Never guess it',
+      'https://vibelog.org/@<profile>/edit',
+      'Never ask for or handle that token yourself',
+      '`claim_required`',
+      'the unchanged HackMD username',
+      'latest stateVersion',
+      'Do not create a replacement operation',
+      // Publishing stops at an unconfirmed HackMD account instead of retrying.
       '`hackmd_verification_required`',
-    );
+    ])
+      expect(text).toContain(part);
+    expect(onboardingPrompt('https://vibelog.org', '1.0.0')).toContain('Never guess');
   });
-  it('gates combined approval and immediate preview handoff by pinned version', () => {
-    const text = agentInstructions('https://vibelog.org', '0.5.0');
+  it('asks for combined approval and an immediate preview handoff', () => {
+    const text = agentInstructions('https://vibelog.org', '1.0.0');
     for (const part of [
       'canPublish false',
       'at the start',
-      'same `login --no-wait`',
       '--draft-only',
       'original pending scope',
       'Finish that request first',
@@ -190,41 +135,52 @@ describe('agent design contract', () => {
       'postCounts.selected / postCounts.total',
       "human's language",
       '2–3 actual changes',
-      'contract example is bare IR',
       'Never describe pending or failed work as success',
     ]) {
       expect(text.toLowerCase()).toContain(part.toLowerCase());
     }
-    expect(text).not.toContain('run login --no-wait --allow-publish and obtain');
-    expect(agentInstructions('https://vibelog.org', '0.4.0')).not.toContain('--draft-only');
-    expect(agentInstructions('https://vibelog.org', '0.4.0')).toContain(
-      'same `login --no-wait --allow-publish`',
-    );
-    const prompt = onboardingPrompt('https://vibelog.org', '0.5.0');
-    expect(prompt).toContain('Upgrade an existing draft-only grant');
-    expect(prompt).toContain('editorUrl');
-    expect(onboardingPrompt('https://vibelog.org', '0.4.0')).not.toContain(
+    expect(text).not.toContain('--allow-publish');
+    expect(onboardingPrompt('https://vibelog.org', '1.0.0')).toContain(
       'Upgrade an existing draft-only grant',
     );
   });
+  it('explains design changes as files against a revision, validated before they are saved', () => {
+    const text = agentInstructions('https://vibelog.org', '1.0.0');
+    for (const part of [
+      'Run `guide` once',
+      'Run `design` to read the saved draft files and their `revisionId`',
+      'preserve page structure',
+      '`oldText` occurs exactly once',
+      'it saves nothing',
+      'there is no operation to wait for',
+      'the draft design changed, for example in the Studio',
+      'Never modify article content',
+    ])
+      expect(text).toContain(part);
+  });
   it('uses executable matching request envelopes in public instructions and the CLI README', async () => {
     const texts = [
-      agentInstructions('https://vibelog.org', '0.4.0'),
-      agentInstructions('https://vibelog.org', '0.5.0'),
+      agentInstructions('https://vibelog.org', '1.0.0'),
       await readFile(new URL('../../cli/README.md', import.meta.url), 'utf8'),
     ];
+    const changes = [
+      { type: 'replace', path: 'styles/theme.css', oldText: '--accent', newText: '--accent-1' },
+    ];
+    const revisionId = '11111111-1111-4111-8111-111111111111';
     for (const text of texts) {
       const code = /```js\n([\s\S]*?)\n```/u.exec(text)?.[1];
       if (!code) throw new Error('Missing executable request examples');
-      const design = designContractV2().example;
       const bodies = runInNewContext(`${code}; ({ validationInput, submissionInput })`, {
-        design,
+        changes,
+        design: { revisionId, files: {} },
         context: { stateVersion: 'current-state' },
       }) as { validationInput: string; submissionInput: string };
-      const validation = JSON.parse(bodies.validationInput) as { design: unknown };
-      expect(Object.keys(validation)).toEqual(['design']);
-      expect(validateAgentDesign(validation.design).valid).toBe(true);
-      expect(JSON.parse(bodies.submissionInput)).toEqual({ stateVersion: 'current-state', design });
+      expect(JSON.parse(bodies.validationInput)).toEqual({ baseRevisionId: revisionId, changes });
+      expect(JSON.parse(bodies.submissionInput)).toEqual({
+        stateVersion: 'current-state',
+        baseRevisionId: revisionId,
+        changes,
+      });
     }
   });
   it.each([
@@ -250,7 +206,7 @@ describe('agent design contract', () => {
       expect(html).not.toContain('detects approval automatically');
     }
   });
-  it('shows publishing consent only for the saved pairing scope and gates instructions by CLI version', async () => {
+  it('shows publishing consent only for the saved pairing scope', async () => {
     const html = await htmlOf(
       authorizationPage(session, { userCode: 'AABBCCDDEE', status: 'pending', canPublish: true }),
     );
@@ -266,28 +222,25 @@ describe('agent design contract', () => {
         }),
       ),
     ).toContain('Draft and publishing access approved');
-    const current = agentInstructions('https://vibelog.org', '0.4.0');
+    const current = agentInstructions('https://vibelog.org', '1.0.0');
     for (const text of [
       'postCounts.selected',
       'publicUrl is null',
-      'preserve page structure',
       'Publish only on an explicit request',
       'not proof of a human request',
       'Do not retry with new keys',
     ])
       expect(current).toContain(text);
-    expect(current).not.toContain('Never attempt publish');
-    expect(agentInstructions('https://vibelog.org', '0.3.0')).not.toContain('--allow-publish');
   });
   it('does not claim unavailable requests were approved and shares the prompt with signed-in users', async () => {
     const unavailable = await htmlOf(authorizationPage(session, null));
     expect(unavailable).toContain('Request unavailable');
     expect(unavailable).not.toContain('Draft access approved');
-    const prompt = onboardingPrompt('https://vibelog.org', '0.1.0');
+    const prompt = onboardingPrompt('https://vibelog.org', '1.0.0');
     const grants = await htmlOf(grantsPage(session, [], prompt));
     expect(grants).toContain('data-copy-agent-prompt');
     expect(grants).toContain('/assets/client.js');
-    expect(grants).toContain('@vibelog/cli@0.1.0');
+    expect(grants).toContain('@vibelog/cli@1.0.0');
     expect(grants).not.toContain('<details');
     expect(grants).not.toContain('View prompt');
     expect(await htmlOf(grantsPage(session, []))).not.toContain('data-copy-agent-prompt');
@@ -299,7 +252,7 @@ describe('agent design contract', () => {
           'vibelog.org',
           undefined,
           { measurementId: 'G-TEST123', nonce: 'test-csp-nonce' },
-          onboardingPrompt('https://vibelog.org', '0.1.0'),
+          onboardingPrompt('https://vibelog.org', '1.0.0'),
         ),
       ),
     );
@@ -325,14 +278,14 @@ describe('agent design contract', () => {
         'vibelog.org',
         undefined,
         undefined,
-        onboardingPrompt('https://vibelog.org', '0.1.0'),
+        onboardingPrompt('https://vibelog.org', '1.0.0'),
       ),
     );
     expect(html).toContain('Copy<span class="visually-hidden"> agent prompt</span>');
     expect(html).toContain('Use the editor');
     expect(html).toContain('href="/auth/login"');
     expect(html).toContain('readonly');
-    expect(html).toContain('@vibelog/cli@0.1.0');
+    expect(html).toContain('@vibelog/cli@1.0.0');
     expect(html).toContain('<textarea id="agent-prompt" readonly');
     expect(html).not.toContain('View prompt');
     expect(html).not.toContain('<details');
@@ -387,15 +340,15 @@ describe('agent design contract', () => {
             'vibelog.org',
             undefined,
             undefined,
-            onboardingPrompt('https://vibelog.org', '0.1.0'),
+            onboardingPrompt('https://vibelog.org', '1.0.0'),
           ),
         ),
       );
     expect(await (await app.request('/')).text()).not.toContain('data-copy-agent-prompt');
-    expect(loadAppConfig({ ...env, VIBELOG_AGENT_CLI_VERSION: '0.1.0' }).agentCliVersion).toBe(
-      '0.1.0',
+    expect(loadAppConfig({ ...env, VIBELOG_AGENT_CLI_VERSION: '1.0.0' }).agentCliVersion).toBe(
+      '1.0.0',
     );
-    expect(await (await app.request('/enabled')).text()).toContain('@vibelog/cli@0.1.0');
+    expect(await (await app.request('/enabled')).text()).toContain('@vibelog/cli@1.0.0');
     expect(() => loadAppConfig({ ...env, VIBELOG_AGENT_CLI_VERSION: 'latest' })).toThrow(
       'pinned stable version',
     );
