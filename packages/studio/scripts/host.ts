@@ -28,6 +28,7 @@ import {
   type DraftPointer,
   type GenerationService,
   type GenerationStore,
+  type Inspector,
   type PreviewService,
   type Renderer,
 } from '@vibelog/engine';
@@ -36,6 +37,7 @@ import {
   scriptedAgentModel,
   syntheticContent,
 } from '@vibelog/engine/testing';
+import { createPlaywrightInspector } from '@vibelog/engine/inspection';
 import { createPreviewApp, createStudioApp } from '../src/server/index.js';
 
 export const BLOG_ID = 'dev-blog';
@@ -51,6 +53,7 @@ export interface StudioHost {
   preview: PreviewService;
   generations: GenerationService;
   generationStore: GenerationStore;
+  inspector: Inspector | undefined;
   close(): Promise<void>;
 }
 
@@ -67,6 +70,11 @@ export interface StudioHostOptions {
   /** How fast the scripted model streams. */
   tokensPerSecond?: number;
   budgets?: Partial<AgentBudgets>;
+  /**
+   * Checks the agent's layout changes in a browser (Phase 6). By default a local Chromium
+   * (`CHROMIUM_PATH`, or Playwright's own), launched on first use; `false` turns it off.
+   */
+  inspector?: Inspector | false;
 }
 
 function defaultModel(options: StudioHostOptions): () => AgentModel {
@@ -132,11 +140,17 @@ export async function startStudioHost(options: StudioHostOptions = {}): Promise<
   });
   const generationStore = createMemoryGenerationStore();
   const model = options.model ?? defaultModel(options);
+  const inspector =
+    options.inspector === false
+      ? undefined
+      : (options.inspector ??
+        createPlaywrightInspector({ executablePath: process.env.CHROMIUM_PATH }));
   const generations = createGenerationService({
     preview: service,
     store: generationStore,
     model: () => model(),
     budgets: options.budgets,
+    inspector,
   });
   apps = {
     preview: createPreviewApp({ service, studioOrigin }),
@@ -159,11 +173,13 @@ export async function startStudioHost(options: StudioHostOptions = {}): Promise<
     preview: service,
     generations,
     generationStore,
+    inspector,
     async close() {
       await Promise.all(
         [preview.server, studio.server].map((server) => new Promise((done) => server.close(done))),
       );
       await renderer.close();
+      await inspector?.close();
       await closeSearch();
       await rm(search, { recursive: true, force: true });
     },
