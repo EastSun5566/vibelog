@@ -121,6 +121,8 @@ export interface PublishedReleaseRecord {
   contentSnapshotId: string | null;
   designRevisionV3Id: string | null;
   manifestHash: string | null;
+  fileCount: number | null;
+  totalBytes: number | null;
   createdAt: string;
 }
 /** A V3 release as the engine's publisher records it, before it is made live. */
@@ -132,6 +134,10 @@ export interface V3ReleaseInput {
   contentSnapshotId: string;
   designRevisionV3Id: string;
   manifestHash: string;
+  fileCount: number;
+  totalBytes: number;
+  /** The site and posts it was built from, for the dashboard's "changed since" summary. */
+  snapshot?: ReleaseSnapshot | null;
 }
 export interface PreviewSessionRecord {
   tokenHash: string;
@@ -655,8 +661,8 @@ export class AppDatabase {
   }
   async createArtifact(
     blogId: string,
-    kind: 'source' | 'draft' | 'release',
-    id = randomUUID(),
+    kind: 'source' | 'draft' | 'release' | 'content',
+    id: string = randomUUID(),
   ): Promise<ArtifactRecord> {
     const [row] = await this.db
       .insert(schema.artifacts)
@@ -667,6 +673,26 @@ export class AppDatabase {
   async getArtifact(id: string): Promise<ArtifactRecord | null> {
     const [row] = await this.db.select().from(schema.artifacts).where(eq(schema.artifacts.id, id));
     return row ? mapArtifact(row) : null;
+  }
+  /** Marks an uploaded artifact of this blog ready; false if it is not uploading any more. */
+  async markArtifactReady(
+    id: string,
+    blogId: string,
+    kind: 'source' | 'draft' | 'release' | 'content',
+  ): Promise<boolean> {
+    const rows = await this.db
+      .update(schema.artifacts)
+      .set({ state: 'ready', readyAt: new Date() })
+      .where(
+        and(
+          eq(schema.artifacts.id, id),
+          eq(schema.artifacts.blogId, blogId),
+          eq(schema.artifacts.kind, kind),
+          eq(schema.artifacts.state, 'uploading'),
+        ),
+      )
+      .returning({ id: schema.artifacts.id });
+    return rows.length === 1;
   }
   async markArtifactCleanup(id: string): Promise<void> {
     await this.db
@@ -1719,7 +1745,11 @@ export class AppDatabase {
       if (!artifact) throw new Error('The release artifact is not a ready release of this blog');
       const [release] = await tx
         .insert(schema.publishedReleases)
-        .values({ ...input, active: false })
+        .values({
+          ...input,
+          snapshot: (input.snapshot ?? null) as Record<string, unknown> | null,
+          active: false,
+        })
         .returning();
       if (!release) throw new Error('The release was not recorded');
       return mapRelease(release);

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { S3ArtifactStore } from '../src/adapters/s3-artifact-store.js';
+import { createArtifactStore } from '../src/adapters/artifact-store.js';
 import { loadAppConfig } from '../src/config.js';
 import { AppDatabase } from '../src/database.js';
 import { createApp } from '../src/index.js';
@@ -22,7 +22,7 @@ const consumeRateLimit = vi.spyOn(database, 'consumeRateLimit');
 const { app } = createApp({
   config,
   database,
-  artifactStore: new S3ArtifactStore(config.objectStore),
+  artifactStore: createArtifactStore(config.objectStore),
   emailSender: { sendMagicLink: send },
   dispatcher: { dispatch: () => Promise.resolve(0) },
 });
@@ -32,7 +32,7 @@ describe('hosted edge enforcement', () => {
   const hosted = createApp({
     config: { ...config, edgeSharedSecret: 'test-edge-secret' },
     database,
-    artifactStore: new S3ArtifactStore(config.objectStore),
+    artifactStore: createArtifactStore(config.objectStore),
     emailSender: { sendMagicLink: send },
     dispatcher: { dispatch: () => Promise.resolve(0) },
   }).app;

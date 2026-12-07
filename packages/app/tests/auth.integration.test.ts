@@ -8,7 +8,7 @@ import { loadAppConfig } from '../src/config.js';
 import { AppDatabase } from '../src/database.js';
 import { createApp } from '../src/index.js';
 import { hashToken } from '../src/security/crypto.js';
-import { S3ArtifactStore } from '../src/adapters/s3-artifact-store.js';
+import { createArtifactStore } from '../src/adapters/artifact-store.js';
 import type { TransactionalEmailSender } from '../src/ports/transactional-email.js';
 import { account, blogs, rateLimit, session, user, verification } from '../src/schema.js';
 
@@ -33,7 +33,7 @@ describe.skipIf(!url)('browser authentication', () => {
     createApp({
       config,
       database: db,
-      artifactStore: new S3ArtifactStore(config.objectStore),
+      artifactStore: createArtifactStore(config.objectStore),
       emailSender: { sendMagicLink: send },
       dispatcher: { dispatch: () => Promise.resolve(0) },
     }).app;
@@ -306,7 +306,7 @@ describe.skipIf(!url)('browser authentication', () => {
           githubClientSecret: 'test-github-secret',
         },
         database,
-        artifactStore: new S3ArtifactStore(config.objectStore),
+        artifactStore: createArtifactStore(config.objectStore),
         emailSender: { sendMagicLink: send },
         dispatcher: { dispatch: () => Promise.resolve(0) },
       });

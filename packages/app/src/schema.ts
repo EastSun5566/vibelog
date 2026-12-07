@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   date,
@@ -249,6 +250,9 @@ export const publishedReleases = pgTable(
     designRevisionV3Id: uuid('design_revision_v3_id'),
     /** V3 releases: the hash of the validated release manifest the uploaded files match. */
     manifestHash: text('manifest_hash'),
+    /** V3 releases: how many files the release has and their total size. */
+    fileCount: integer('file_count'),
+    totalBytes: bigint('total_bytes', { mode: 'number' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -389,6 +393,84 @@ export const previewSessions = pgTable('preview_sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+/**
+ * V3 Studio sessions (the engine's `PreviewSession`). The whole session is one JSON value,
+ * replaced by compare-and-swap on `version`; the token hash is the preview URL's capability.
+ */
+export const previewSessionsV3 = pgTable(
+  'preview_sessions_v3',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    blogId: uuid('blog_id')
+      .notNull()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    version: integer('version').notNull(),
+    session: jsonb('session').$type<Record<string, unknown>>().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('preview_sessions_v3_token_unique').on(table.tokenHash),
+    index('preview_sessions_v3_expires_idx').on(table.expiresAt),
+    check('preview_sessions_v3_version_check', sql`${table.version} >= 0`),
+  ],
+);
+
+/** V3 design agent runs (the engine's `Generation`); at most one unfinished run per blog. */
+export const designGenerations = pgTable(
+  'design_generations',
+  {
+    id: uuid('id').primaryKey(),
+    blogId: uuid('blog_id')
+      .notNull()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    status: text('status', {
+      enum: ['queued', 'running', 'completed', 'failed', 'cancelled'],
+    }).notNull(),
+    generation: jsonb('generation').$type<Record<string, unknown>>().notNull(),
+    cancelRequested: boolean('cancel_requested').notNull().default(false),
+    /** The last event's sequence number; events are numbered under this row's lock. */
+    lastSeq: integer('last_seq').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('design_generations_one_unfinished')
+      .on(table.blogId)
+      .where(sql`${table.status} in ('queued','running')`),
+    index('design_generations_finished_idx').on(table.finishedAt),
+    check(
+      'design_generations_status_check',
+      sql`${table.status} in ('queued','running','completed','failed','cancelled')`,
+    ),
+  ],
+);
+
+/** A generation's event log, numbered from 1 (ADR-023). */
+export const designGenerationEvents = pgTable(
+  'design_generation_events',
+  {
+    generationId: uuid('generation_id')
+      .notNull()
+      .references(() => designGenerations.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    event: jsonb('event').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.generationId, table.seq] }),
+    check('design_generation_events_seq_check', sql`${table.seq} > 0`),
+  ],
+);
+
 export const aiDailyUsage = pgTable(
   'ai_daily_usage',
   {

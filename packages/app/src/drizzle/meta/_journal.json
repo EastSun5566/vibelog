@@ -71,6 +71,13 @@
       "when": 1796637688725,
       "tag": "0009_v3_releases",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796664315658,
+      "tag": "0010_v3_sessions_and_generations",
+      "breakpoints": true
     }
   ]
 }

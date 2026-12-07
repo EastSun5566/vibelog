@@ -109,6 +109,7 @@ const config: OperationRuntimeConfig = {
   databaseUrl: 'postgresql://unused',
   maintenanceStage: 'normal',
   objectStore: {
+    kind: 's3',
     endpoint: 'https://unused.example.com',
     region: 'auto',
     bucket: 'unused',

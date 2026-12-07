@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { S3ArtifactStore } from '../src/adapters/s3-artifact-store.js';
+import { createArtifactStore } from '../src/adapters/artifact-store.js';
 import { AgentRepository } from '../src/agent/repository.js';
 import { agentRoutes } from '../src/agent/routes.js';
 import type { AppVariables } from '../src/auth.js';
@@ -37,7 +37,7 @@ function app(agentCliVersion?: string) {
   return createApp({
     config: { ...baseConfig, agentCliVersion },
     database,
-    artifactStore: new S3ArtifactStore(baseConfig.objectStore),
+    artifactStore: createArtifactStore(baseConfig.objectStore),
     emailSender: { sendMagicLink: () => Promise.resolve() },
     dispatcher: { dispatch: () => Promise.resolve(0) },
   }).app;

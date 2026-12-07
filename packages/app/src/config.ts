@@ -1,7 +1,7 @@
 import { getAiProviderNames } from '@vibelog/core';
 import type { MaintenanceStage } from './maintenance.js';
 
-export interface ObjectStoreConfig {
+export interface S3ObjectStoreConfig {
   endpoint: string;
   region: string;
   bucket: string;
@@ -9,6 +9,10 @@ export interface ObjectStoreConfig {
   secretAccessKey: string;
   forcePathStyle: boolean;
 }
+/** S3-compatible storage, or a local directory for development and tests (never production). */
+export type ObjectStoreConfig =
+  | ({ kind: 's3' } & S3ObjectStoreConfig)
+  | { kind: 'filesystem'; directory: string };
 export type EmailConfig =
   | { provider: 'resend'; apiKey: string }
   | { provider: 'mailpit'; apiUrl: string };
@@ -63,6 +67,24 @@ export interface AppConfig extends OperationRuntimeConfig {
   aiProvider: string;
   aiModel: string;
   secureCookies: boolean;
+}
+function objectStoreConfig(env: NodeJS.ProcessEnv): ObjectStoreConfig {
+  const kind = env.OBJECT_STORE ?? 's3';
+  if (kind === 'filesystem') {
+    if (env.NODE_ENV === 'production')
+      throw new Error('OBJECT_STORE=filesystem is for development and tests, not production');
+    return { kind, directory: required(env, 'OBJECT_STORE_DIRECTORY') };
+  }
+  if (kind !== 's3') throw new Error('OBJECT_STORE must be s3 or filesystem');
+  return {
+    kind,
+    endpoint: required(env, 'OBJECT_STORE_ENDPOINT'),
+    region: env.OBJECT_STORE_REGION ?? 'auto',
+    bucket: required(env, 'OBJECT_STORE_BUCKET'),
+    accessKeyId: required(env, 'OBJECT_STORE_ACCESS_KEY_ID'),
+    secretAccessKey: required(env, 'OBJECT_STORE_SECRET_ACCESS_KEY'),
+    forcePathStyle: boolean(env.OBJECT_STORE_FORCE_PATH_STYLE, false),
+  };
 }
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]?.trim();
@@ -145,14 +167,7 @@ function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeCon
     appHostname: origin.hostname,
     databaseUrl: required(env, 'DATABASE_URL'),
     maintenanceStage: maintenanceStage(env.VIBELOG_MAINTENANCE_STAGE),
-    objectStore: {
-      endpoint: required(env, 'OBJECT_STORE_ENDPOINT'),
-      region: env.OBJECT_STORE_REGION ?? 'auto',
-      bucket: required(env, 'OBJECT_STORE_BUCKET'),
-      accessKeyId: required(env, 'OBJECT_STORE_ACCESS_KEY_ID'),
-      secretAccessKey: required(env, 'OBJECT_STORE_SECRET_ACCESS_KEY'),
-      forcePathStyle: boolean(env.OBJECT_STORE_FORCE_PATH_STYLE, false),
-    },
+    objectStore: objectStoreConfig(env),
     queueMode: queueMode as OperationRuntimeConfig['queueMode'],
     operationPollIntervalMs: positiveInteger(
       env.OPERATION_POLL_INTERVAL_MS,

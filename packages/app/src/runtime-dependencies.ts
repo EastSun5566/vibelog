@@ -1,7 +1,7 @@
 import { CloudTasksOperationQueue, DirectOperationQueue } from './adapters/cloud-tasks-queue.js';
 import { MailpitTransactionalEmailSender } from './adapters/mailpit-email.js';
 import { ResendTransactionalEmailSender } from './adapters/resend-email.js';
-import { S3ArtifactStore } from './adapters/s3-artifact-store.js';
+import { createArtifactStore } from './adapters/artifact-store.js';
 import type { AppConfig, OperationRuntimeConfig } from './config.js';
 import { AppDatabase } from './database.js';
 import {
@@ -15,7 +15,7 @@ import { ProfilePreviewStore } from './profile-preview.js';
 
 function createCoreRuntimeDependencies(config: OperationRuntimeConfig) {
   const database = new AppDatabase(config.databaseUrl);
-  const artifactStore = new S3ArtifactStore(config.objectStore);
+  const artifactStore = createArtifactStore(config.objectStore);
   const executor = new AppOperationExecutor(database, artifactStore, config);
   const previews = new ProfilePreviewStore(database);
   const previewExecutor = new ProfilePreviewExecutor(previews, artifactStore, config);

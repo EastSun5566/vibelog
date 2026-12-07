@@ -84,3 +84,27 @@ describe('anonymous preview AI budget', () => {
     );
   });
 });
+
+describe('object store config', () => {
+  it('uses S3 by default and a local directory only outside production', () => {
+    expect(loadWorkerConfig(baseEnv).objectStore).toMatchObject({ kind: 's3', bucket: 'unused' });
+    expect(
+      loadWorkerConfig({
+        DATABASE_URL: 'postgresql://unused',
+        OBJECT_STORE: 'filesystem',
+        OBJECT_STORE_DIRECTORY: '/tmp/vibelog-objects',
+      }).objectStore,
+    ).toEqual({ kind: 'filesystem', directory: '/tmp/vibelog-objects' });
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnv,
+        NODE_ENV: 'production',
+        OBJECT_STORE: 'filesystem',
+        OBJECT_STORE_DIRECTORY: '/tmp/vibelog-objects',
+      }),
+    ).toThrow('not production');
+    expect(() => loadWorkerConfig({ ...baseEnv, OBJECT_STORE: 'ftp' })).toThrow(
+      'OBJECT_STORE must be s3 or filesystem',
+    );
+  });
+});

@@ -231,6 +231,12 @@ importers:
       '@vibelog/core':
         specifier: workspace:*
         version: file:packages/core(@astrojs/markdown-satteri@0.4.10)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.19.4)(undici@8.12.3)(ws@8.23.1)(yaml@2.9.1)
+      '@vibelog/engine':
+        specifier: workspace:*
+        version: file:packages/engine(@astrojs/markdown-satteri@0.4.10)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.19.4)(undici@8.12.3)(ws@8.23.1)(yaml@2.9.1)
+      '@vibelog/studio':
+        specifier: workspace:*
+        version: file:packages/studio(@astrojs/markdown-satteri@0.4.10)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.19.4)(undici@8.12.3)(ws@8.23.1)(yaml@2.9.1)
       better-auth:
         specifier: 1.7.29
         version: 1.7.29(@opentelemetry/api@1.9.0)(drizzle-orm@0.45.2(@cloudflare/workers-types@5.20260829.1)(@opentelemetry/api@1.9.0)(@types/pg@8.15.5)(kysely@0.29.3)(pg@8.23.0))
@@ -3501,6 +3507,14 @@ packages:
   '@vibelog/core@file:packages/core':
     resolution: {directory: packages/core, type: directory}
     engines: {node: '>=24.0.0'}
+
+  '@vibelog/engine@file:packages/engine':
+    resolution: {directory: packages/engine, type: directory}
+    engines: {node: '>=26.0.0'}
+
+  '@vibelog/studio@file:packages/studio':
+    resolution: {directory: packages/studio, type: directory}
+    engines: {node: '>=26.0.0'}
 
   '@vitest/coverage-v8@4.1.12':
     resolution: {integrity: sha512-6S7/iVknKglLAxMFxQGNppBI0iqJS2NgM6FBxavitj7KaDq/vywOWGf6dGu7F2L1Qy0G6S3uTp7aGshHrzK8JA==}
@@ -8986,6 +9000,120 @@ snapshots:
       remark-directive: 4.0.0(supports-color@7.2.0)
       remark-gemoji: 8.0.0
       remark-gfm: 4.0.1(supports-color@7.2.0)
+      zod: 4.6.6
+    transitivePeerDependencies:
+      - '@astrojs/markdown-satteri'
+      - '@aws-sdk/credential-provider-node'
+      - '@azure/app-configuration'
+      - '@azure/cosmos'
+      - '@azure/data-tables'
+      - '@azure/identity'
+      - '@azure/keyvault-secrets'
+      - '@azure/storage-blob'
+      - '@capacitor/preferences'
+      - '@deno/kv'
+      - '@modelcontextprotocol/sdk'
+      - '@netlify/blobs'
+      - '@planetscale/database'
+      - '@smithy/hash-node'
+      - '@smithy/signature-v4'
+      - '@types/node'
+      - '@upstash/redis'
+      - '@vercel/blob'
+      - '@vercel/functions'
+      - '@vercel/kv'
+      - '@vitejs/devtools'
+      - aws4fetch
+      - bufferutil
+      - db0
+      - esbuild
+      - idb-keyval
+      - ioredis
+      - jiti
+      - kerberos
+      - less
+      - sass
+      - sass-embedded
+      - stylus
+      - sugarss
+      - supports-color
+      - terser
+      - tsx
+      - undici
+      - uploadthing
+      - utf-8-validate
+      - ws
+      - yaml
+
+  '@vibelog/engine@file:packages/engine(@astrojs/markdown-satteri@0.4.10)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.19.4)(undici@8.12.3)(ws@8.23.1)(yaml@2.9.1)':
+    dependencies:
+      '@earendil-works/pi-ai': 1.1.0(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(undici@8.12.3)(ws@8.23.1)(zod@4.6.6)
+      '@vibelog/core': file:packages/core(@astrojs/markdown-satteri@0.4.10)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.19.4)(undici@8.12.3)(ws@8.23.1)(yaml@2.9.1)
+      axe-core: 4.14.1
+      css-tree: 3.2.1
+      github-slugger: 2.0.0
+      hast-util-to-text: 4.0.5
+      liquidjs: 10.31.0
+      pagefind: 1.5.2
+      parse5: 8.1.1
+      playwright-core: 1.61.0
+      rehype-raw: 7.0.0
+      rehype-stringify: 10.0.1
+      remark-gfm: 4.0.1(supports-color@7.2.0)
+      remark-parse: 11.0.0(supports-color@7.2.0)
+      remark-rehype: 11.1.2
+      remark-smartypants: 3.0.3
+      shiki: 4.6.0
+      unified: 11.0.5
+      zod: 4.6.6
+    transitivePeerDependencies:
+      - '@astrojs/markdown-satteri'
+      - '@aws-sdk/credential-provider-node'
+      - '@azure/app-configuration'
+      - '@azure/cosmos'
+      - '@azure/data-tables'
+      - '@azure/identity'
+      - '@azure/keyvault-secrets'
+      - '@azure/storage-blob'
+      - '@capacitor/preferences'
+      - '@deno/kv'
+      - '@modelcontextprotocol/sdk'
+      - '@netlify/blobs'
+      - '@planetscale/database'
+      - '@smithy/hash-node'
+      - '@smithy/signature-v4'
+      - '@types/node'
+      - '@upstash/redis'
+      - '@vercel/blob'
+      - '@vercel/functions'
+      - '@vercel/kv'
+      - '@vitejs/devtools'
+      - aws4fetch
+      - bufferutil
+      - db0
+      - esbuild
+      - idb-keyval
+      - ioredis
+      - jiti
+      - kerberos
+      - less
+      - sass
+      - sass-embedded
+      - stylus
+      - sugarss
+      - supports-color
+      - terser
+      - tsx
+      - undici
+      - uploadthing
+      - utf-8-validate
+      - ws
+      - yaml
+
+  '@vibelog/studio@file:packages/studio(@astrojs/markdown-satteri@0.4.10)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.19.4)(undici@8.12.3)(ws@8.23.1)(yaml@2.9.1)':
+    dependencies:
+      '@vibelog/engine': file:packages/engine(@astrojs/markdown-satteri@0.4.10)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.19.4)(undici@8.12.3)(ws@8.23.1)(yaml@2.9.1)
+      hono: 4.13.13
       zod: 4.6.6
     transitivePeerDependencies:
       - '@astrojs/markdown-satteri'

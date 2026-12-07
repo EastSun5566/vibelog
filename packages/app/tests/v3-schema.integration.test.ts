@@ -232,6 +232,8 @@ describe.skipIf(!url)('V3 schema', () => {
         contentSnapshotId: (await addSnapshot(blogId)).id,
         designRevisionV3Id: await addRevision(blogId),
         manifestHash: hash(artifactId),
+        fileCount: 3,
+        totalBytes: 1024,
       });
     }
     const live = async (blogId: string) => (await database.getActiveRelease(blogId))?.id ?? null;
@@ -258,6 +260,8 @@ describe.skipIf(!url)('V3 schema', () => {
           contentSnapshotId: (await addSnapshot(blogA)).id,
           designRevisionV3Id: await addRevision(blogA),
           manifestHash: hash('foreign'),
+          fileCount: 1,
+          totalBytes: 1,
         }),
       ).rejects.toThrow(/not a ready release/u);
     });
