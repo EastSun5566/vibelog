@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
-import type { BlogDesignSpecV2, ContentProfile } from '@vibelog/core';
-import { contentProfileSchema, validateBlogDesignSpecV2 } from '@vibelog/core';
+import type { ContentProfile } from '@vibelog/core';
+import { contentProfileSchema } from '@vibelog/core';
 import { z } from 'zod';
 import type { AppDatabase } from './database.js';
-import type { DesignPresetId } from './design-presets.js';
 import * as schema from './schema.js';
 
 /**
@@ -49,14 +48,6 @@ export function subdomainOrigin(appOrigin: string, label: string): string {
   return `${app.protocol}//${label}.${app.hostname}${app.port ? `:${app.port}` : ''}`;
 }
 
-/** Picks a starter design from content statistics, without an AI call. */
-export function pickPreset(profile: ContentProfile): DesignPresetId {
-  if (profile.imageUsage === 'frequent') return 'magazine';
-  if (profile.codeUsage === 'frequent' || profile.mathUsage === 'frequent') return 'personality';
-  if (profile.averageLength === 'long') return 'readable';
-  return 'magazine';
-}
-
 /** Chooses the blog language from post titles: mostly CJK reads as Traditional Chinese. */
 export function guessLanguage(titles: string[]): string {
   const text = titles.join('');
@@ -81,8 +72,8 @@ export interface ProfilePreviewRecord {
   leaseExpiresAt: string | null;
   sourceArtifactId: string | null;
   draftArtifactId: string | null;
-  design: BlogDesignSpecV2 | null;
-  designSource: 'preset' | 'ai' | null;
+  /** Built by the V2 builder: served no more, rebuilt on the next visit. */
+  legacyBuild: boolean;
   language: string | null;
   title: string | null;
   author: string | null;
@@ -95,8 +86,6 @@ export interface ProfilePreviewRecord {
 export interface CompletedPreview {
   sourceArtifactId: string;
   draftArtifactId: string;
-  design: BlogDesignSpecV2;
-  designSource: 'preset' | 'ai';
   language: string;
   title: string;
   author: string;
@@ -123,8 +112,7 @@ function mapPreview(row: typeof schema.profilePreviews.$inferSelect): ProfilePre
     leaseExpiresAt: iso(row.leaseExpiresAt),
     sourceArtifactId: row.sourceArtifactId,
     draftArtifactId: row.draftArtifactId,
-    design: row.design ? validateBlogDesignSpecV2(row.design) : null,
-    designSource: row.designSource,
+    legacyBuild: row.design !== null,
     language: row.language,
     title: row.title,
     author: row.author,
@@ -157,8 +145,11 @@ export function previewVisitAction(
   if (!preview) return 'create';
   const now = at.getTime();
   const age = (value: string | null) => (value ? now - Date.parse(value) : Infinity);
+  // A preview the V2 builder made (it has a V2 design) is rebuilt by the V3 engine.
   if (preview.state === 'ready')
-    return preview.expiresAt && Date.parse(preview.expiresAt) > now ? 'serve' : 'refresh';
+    return preview.expiresAt && Date.parse(preview.expiresAt) > now && !preview.legacyBuild
+      ? 'serve'
+      : 'refresh';
   if (preview.state === 'failed')
     return age(preview.updatedAt) >= PREVIEW_TIMINGS.retryAfterFailureSeconds * 1000
       ? 'refresh'
@@ -339,8 +330,9 @@ export class ProfilePreviewStore {
           errorMessage: null,
           sourceArtifactId: result.sourceArtifactId,
           draftArtifactId: result.draftArtifactId,
-          design: validateBlogDesignSpecV2(result.design),
-          designSource: result.designSource,
+          // Built by the V3 engine with its default design; the V2 columns stay empty.
+          design: null,
+          designSource: null,
           language: result.language,
           title: result.title,
           author: result.author,
@@ -392,28 +384,6 @@ export class ProfilePreviewStore {
     return rows
       .flatMap((row) => [row.sourceArtifactId, row.draftArtifactId])
       .filter((id): id is string => typeof id === 'string');
-  }
-  /** Counts one AI design against the previews' own daily budget; false once it is spent. */
-  async consumeAiBudget(limit: number, at = new Date()): Promise<boolean> {
-    if (limit < 1) return false;
-    const [usage] = await this.db
-      .insert(schema.aiDailyUsage)
-      .values({
-        usageDate: at.toISOString().slice(0, 10),
-        scope: 'global',
-        subject: 'preview',
-        count: 1,
-      })
-      .onConflictDoUpdate({
-        target: [
-          schema.aiDailyUsage.usageDate,
-          schema.aiDailyUsage.scope,
-          schema.aiDailyUsage.subject,
-        ],
-        set: { count: sql`${schema.aiDailyUsage.count} + 1` },
-      })
-      .returning({ count: schema.aiDailyUsage.count });
-    return Boolean(usage && usage.count <= limit);
   }
   private owned(lease: ProfilePreviewRecord) {
     return and(

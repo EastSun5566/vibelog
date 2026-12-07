@@ -43,6 +43,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
   let cookie: string;
   let csrfToken: string;
   let blogId: string;
+  let userId: string;
   let username: string;
   const queued: string[] = [];
 
@@ -113,12 +114,9 @@ describe.skipIf(!url)('V3 in the web app', () => {
       emailSender: { sendMagicLink: send },
       dispatcher: {
         dispatch: async () => {
-          const [operation] = await database.db
-            .execute<{ id: string }>(
-              "select id from operations where status = 'queued' order by created_at limit 1",
-            )
-            .then((result) => result.rows);
-          if (operation) queued.push(operation.id);
+          // Only this blog's work: other test files share the database.
+          const operation = blogId ? await database.getActiveOperation(blogId, userId) : null;
+          if (operation?.status === 'queued') queued.push(operation.id);
           return queued.length;
         },
       },
@@ -144,6 +142,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
       csrfToken: string;
     };
     csrfToken = session.csrfToken;
+    userId = session.user.id;
     username = `alice-${session.user.id.slice(0, 8).toLowerCase()}`;
     const created = await database.createBlog(session.user.id, username, 'alice');
     blogId = created.blog.id;

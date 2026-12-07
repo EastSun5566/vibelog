@@ -1,13 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_DESIGN_V2 } from '@vibelog/core';
 import { eq, inArray, like } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { emailRateLimitKey } from '../src/auth.js';
 import { loadAppConfig } from '../src/config.js';
 import { AppDatabase, blogStateVersion } from '../src/database.js';
-import { applyDesignPreset } from '../src/design-presets.js';
 import { createApp } from '../src/index.js';
 import type { ArtifactStore } from '../src/ports/artifact-store.js';
 import type { TransactionalEmailSender } from '../src/ports/transactional-email.js';
@@ -17,7 +15,6 @@ import {
   operations,
   profilePreviews,
   rateLimit,
-  themeRevisions,
   user,
   verification,
 } from '../src/schema.js';
@@ -143,17 +140,14 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     expect(login).toContain(`value="/@${name}/edit"`);
   });
 
-  it('verifies the token owner, then creates the blog with the preview design', async () => {
+  it('verifies the token owner, then creates a verified blog', async () => {
     const name = hackmdName();
     const created = await previews.create(name);
     const lease = created && (await previews.claim(created.id));
     if (!lease) throw new Error('Preview was not claimed');
-    const aiDesign = applyDesignPreset(DEFAULT_DESIGN_V2, 'night');
     await previews.complete(lease, {
       sourceArtifactId: randomUUID(),
       draftArtifactId: randomUUID(),
-      design: aiDesign,
-      designSource: 'ai',
       language: 'zh-Hant',
       title: 'Blog',
       author: 'Writer',
@@ -197,11 +191,6 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     const [blog] = await database.db.select().from(blogs).where(eq(blogs.userId, writer.userId));
     expect(blog).toMatchObject({ username: handle, language: 'en' });
     expect(blog?.hackmdVerifiedAt).toBeInstanceOf(Date);
-    const [theme] = await database.db
-      .select()
-      .from(themeRevisions)
-      .where(eq(themeRevisions.blogId, blog?.id ?? ''));
-    expect(theme).toMatchObject({ config: aiDesign, source: 'ai', active: true });
     expect(
       (
         await app.request(`/@${name}/edit`, { headers: { ...headers, Cookie: writer.cookie } })

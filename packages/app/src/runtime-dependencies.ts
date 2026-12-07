@@ -36,7 +36,9 @@ function createCoreRuntimeDependencies(
   });
   const executor = new AppOperationExecutor(database, artifactStore, config, v3);
   const previews = new ProfilePreviewStore(database);
-  const previewExecutor = new ProfilePreviewExecutor(previews, artifactStore, config);
+  const previewExecutor = new ProfilePreviewExecutor(previews, artifactStore, config, {
+    renderer: v3.renderer,
+  });
   return { database, artifactStore, v3, executor, previews, previewExecutor };
 }
 export function createWebRuntimeDependencies(config: AppConfig) {

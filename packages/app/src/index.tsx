@@ -20,7 +20,6 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { compileDesignCss } from '@vibelog/core';
 import { CONTENT_SECURITY_POLICY } from '@vibelog/engine';
 import {
   createPreviewApp,
@@ -275,22 +274,14 @@ export function createApp(options: CreateAppOptions) {
     const previewLabel = previewHostLabel(c, config);
     if (previewLabel) {
       const preview = await previews.getByLabel(previewLabel);
-      if (!preview?.draftArtifactId || !preview.design)
+      if (!preview?.draftArtifactId || preview.legacyBuild)
         throw new AppError('site_not_found', 'This preview is not ready', 404);
       // Generated from someone's public notes without their consent: never indexed.
       c.header('X-Robots-Tag', 'noindex, nofollow');
-      const previewScripts = usesSearchScripts(c.req.path)
-        ? "'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"
-        : "'none'";
       c.header(
         'Content-Security-Policy',
-        `default-src 'self'; script-src ${previewScripts}; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; frame-ancestors ${config.appOrigin}`,
+        `${CONTENT_SECURITY_POLICY}; frame-ancestors ${config.appOrigin}`,
       );
-      if (c.req.path === '/design.css') {
-        c.header('Content-Type', 'text/css; charset=utf-8');
-        c.header('Cache-Control', 'public, max-age=60');
-        return c.body(compileDesignCss(preview.design));
-      }
       return artifactResponse(
         c,
         options.artifactStore,
@@ -759,14 +750,8 @@ export function createApp(options: CreateAppOptions) {
         input.data.username ?? '',
         owner,
         input.data.language ?? 'en',
-        preview?.design
-          ? {
-              design: {
-                config: preview.design,
-                source: preview.designSource === 'ai' ? 'ai' : 'system',
-              },
-            }
-          : {},
+        // Proven by the token above: the blog starts verified.
+        {},
       );
       return await dispatchAndRedirect(c, operation);
     } catch (error) {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_DESIGN_V2 } from '@vibelog/core';
+import { CONTENT_SECURITY_POLICY } from '@vibelog/engine';
 import { eq, inArray } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,8 +27,6 @@ const KEPT_DRAFT = randomUUID();
 const result = (draft: string) => ({
   sourceArtifactId: randomUUID(),
   draftArtifactId: draft,
-  design: DEFAULT_DESIGN_V2,
-  designSource: 'preset' as const,
   language: 'en',
   title: "Alice's blog",
   author: 'Alice',
@@ -185,12 +183,10 @@ describe.skipIf(!url)('anonymous profile previews', () => {
     const site = await visit('/', host);
     expect(site.status).toBe(200);
     expect(site.headers.get('x-robots-tag')).toBe('noindex, nofollow');
-    expect(site.headers.get('content-security-policy')).toContain(
-      'frame-ancestors http://app.localtest.me:3000',
+    expect(site.headers.get('content-security-policy')).toBe(
+      `${CONTENT_SECURITY_POLICY}; frame-ancestors http://app.localtest.me:3000`,
     );
     expect(await site.text()).toBe('<h1>Alice</h1>');
-    const css = await visit('/design.css', host);
-    expect(css.headers.get('content-type')).toContain('text/css');
 
     // A writer who claimed and published gets their own blog, and no preview is built for them.
     const published = name();

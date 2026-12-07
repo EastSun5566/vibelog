@@ -37,7 +37,6 @@ export interface OperationRuntimeConfig {
   aiModel: string;
   aiFallbackModels: string[];
   /** AI designs for anonymous /@name previews per day, separate from writers' AI budget. */
-  previewAiDailyLimit: number;
   /**
    * Browser inspection for the design agent: `chromium` launches a local Chromium
    * (`CHROMIUM_PATH`) in the process that runs generations. Off by default: the image has no
@@ -194,15 +193,6 @@ function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeCon
     aiProvider,
     aiModel,
     aiFallbackModels,
-    // 0 turns AI off for previews; they keep the content-based starter preset.
-    previewAiDailyLimit:
-      env.VIBELOG_PREVIEW_AI_DAILY_LIMIT?.trim() === '0'
-        ? 0
-        : positiveInteger(
-            env.VIBELOG_PREVIEW_AI_DAILY_LIMIT,
-            100,
-            'VIBELOG_PREVIEW_AI_DAILY_LIMIT',
-          ),
   };
 }
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): OperationRuntimeConfig {
