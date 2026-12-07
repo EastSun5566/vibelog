@@ -15,6 +15,7 @@ export type {
   DraftPointer,
   PreviewErrorCode,
   PreviewResponse,
+  PreviewSource,
   PreviewService,
   PreviewServiceOptions,
   PreviewSession,

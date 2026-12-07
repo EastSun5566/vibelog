@@ -58,7 +58,8 @@
     },
     "packages/engine": {
       "entry": ["src/index.ts", "src/testing/index.ts", "src/renderer/render-process.ts", "tests/**/*.test.ts", "scripts/*.ts"],
-      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/*.ts"]
+      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/*.ts"],
+      "ignoreDependencies": ["axe-core"]
     },
     "packages/studio": {
       "entry": ["src/server/index.ts", "src/client/main.tsx", "tests/**/*.test.ts", "scripts/*.ts"],

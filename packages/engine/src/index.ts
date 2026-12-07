@@ -57,3 +57,13 @@ export type { Diagnostic, DiagnosticSeverity } from './shared/diagnostics.js';
 export * from './publisher/index.js';
 export * from './preview/index.js';
 export * from './agent/index.js';
+export { DEFAULT_VIEWPORTS } from './inspection/types.js';
+export type {
+  InspectedPage,
+  InspectionResult,
+  InspectPreviewInput,
+  Inspector,
+  PageMetrics,
+  Screenshot,
+  Viewport,
+} from './inspection/types.js';

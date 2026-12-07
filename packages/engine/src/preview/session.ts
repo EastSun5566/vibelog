@@ -17,6 +17,7 @@ import {
   applyTransaction,
   checkDesign,
   initialWorkspaceState,
+  representativeRoutes,
   type TransactionResult,
   type WorkspaceState,
 } from '../workspace/transaction.js';
@@ -113,6 +114,17 @@ export type PreviewResponse =
   /** The sequence is too old to be kept; the Studio loads the current one. */
   | { kind: 'gone'; sequence: number }
   | { kind: 'not-found' };
+
+/** One state of a preview session, served without a capability URL (browser inspection). */
+export interface PreviewSource {
+  sequence: number;
+  /** The workspace hash: the preview revision being inspected. */
+  hash: string;
+  /** Representative routes of the session's content, one per route kind. */
+  routes: string[];
+  /** Serves a site path with links and assets under `basePath` (e.g. `/p`). */
+  serve(path: string, basePath: string): Promise<PreviewResponse>;
+}
 
 /** A session as the Studio sees it: no token hash, plus what it can do next. */
 export interface PreviewSessionView {
@@ -230,6 +242,11 @@ export interface PreviewService {
   /** What a revision changed relative to its parent. */
   diff(sessionId: string, userId: string, revisionId: string): Promise<FileDiff[]>;
   close(sessionId: string, userId: string): Promise<void>;
+  /**
+   * The session's current design, pinned, for browser inspection: it serves pages and assets
+   * like `resolve`, without a capability URL. Only for the session's owner.
+   */
+  source(sessionId: string, userId: string): Promise<PreviewSource>;
   /** Serves `path` (a site path, e.g. `/blog/x/`) of a preview, for `basePath` = `/s/<token>/<seq>`. */
   resolve(input: {
     token: string;
@@ -291,6 +308,88 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     contents.set(snapshotId, content);
     while (contents.size > 8) contents.delete(contents.keys().next().value ?? '');
     return content;
+  };
+
+  /** Serves one path of one state of a session: pages, the design CSS, platform assets, search. */
+  const serve = async (
+    session: PreviewSession,
+    state: WorkspaceState,
+    path: string,
+    basePath: string,
+  ): Promise<PreviewResponse> => {
+    const content = await contentOf(session.blogId, session.contentSnapshotId);
+
+    if (path === PREVIEW_RUNTIME_PATH)
+      return {
+        kind: 'asset',
+        contentType: 'text/javascript; charset=utf-8',
+        body: runtime,
+        immutable: false,
+      };
+    if (path === PLATFORM_CSS_PATH)
+      return {
+        kind: 'asset',
+        contentType: 'text/css; charset=utf-8',
+        body: `${PLATFORM_CSS}\n`,
+        immutable: false,
+      };
+    if (path === SYNTAX_CSS_PATH)
+      return {
+        kind: 'asset',
+        contentType: 'text/css; charset=utf-8',
+        body: `${content.syntaxCss}\n`,
+        immutable: false,
+      };
+    if (path.startsWith('/assets/')) {
+      const compiled = await renderer.compile(state.workspace);
+      if (compiled.design?.cssPath === path)
+        return {
+          kind: 'asset',
+          contentType: 'text/css; charset=utf-8',
+          body: `${compiled.design.css}\n`,
+          immutable: true,
+        };
+      return { kind: 'not-found' };
+    }
+    if (path.startsWith('/pagefind/')) {
+      const body = options.search
+        ? await options.search.read(content, path.slice('/pagefind/'.length))
+        : null;
+      if (!body) return { kind: 'not-found' };
+      const type = path.endsWith('.js')
+        ? 'text/javascript; charset=utf-8'
+        : path.endsWith('.css')
+          ? 'text/css; charset=utf-8'
+          : path.endsWith('.json')
+            ? 'application/json'
+            : 'application/octet-stream';
+      return { kind: 'asset', contentType: type, body, immutable: true };
+    }
+
+    const manifest = renderer.routes(content);
+    const found = findRoute(manifest, path);
+    const route = found ?? manifest.routes.find((item) => item.kind === 'not-found');
+    if (!route) return { kind: 'not-found' };
+    try {
+      const page = await renderer.renderPage({
+        content,
+        design: state.workspace,
+        route,
+        siteUrl: options.siteUrl(session.blogId),
+        mode: 'preview',
+        basePath: `${basePath}/`,
+      });
+      return {
+        kind: 'page',
+        status: found ? 200 : 404,
+        html: page.html,
+        diagnostics: page.diagnostics,
+      };
+    } catch (cause) {
+      if (cause instanceof DiagnosticError)
+        return { kind: 'error', diagnostics: cause.diagnostics };
+      throw cause;
+    }
   };
 
   const load = async (sessionId: string, userId: string): Promise<PreviewSession> => {
@@ -672,6 +771,20 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
       await sessions.delete(sessionId);
     },
 
+    async source(sessionId, userId) {
+      const session = await load(sessionId, userId);
+      const state = session.state;
+      const content = await contentOf(session.blogId, session.contentSnapshotId);
+      return {
+        sequence: state.sequence,
+        hash: state.hash,
+        routes: representativeRoutes(renderer.routes(content).routes, content).map(
+          (route) => route.path,
+        ),
+        serve: (path, basePath) => serve(session, state, path, basePath),
+      };
+    },
+
     async resolve({ token, sequence, path, basePath }) {
       const session = await sessions.findByTokenHash(hashToken(token));
       if (!session || Date.parse(session.expiresAt) <= now().getTime())
@@ -685,79 +798,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
           return { kind: 'gone', sequence: session.state.sequence };
         return { kind: 'not-found' };
       }
-      const content = await contentOf(session.blogId, session.contentSnapshotId);
-
-      if (path === PREVIEW_RUNTIME_PATH)
-        return {
-          kind: 'asset',
-          contentType: 'text/javascript; charset=utf-8',
-          body: runtime,
-          immutable: false,
-        };
-      if (path === PLATFORM_CSS_PATH)
-        return {
-          kind: 'asset',
-          contentType: 'text/css; charset=utf-8',
-          body: `${PLATFORM_CSS}\n`,
-          immutable: false,
-        };
-      if (path === SYNTAX_CSS_PATH)
-        return {
-          kind: 'asset',
-          contentType: 'text/css; charset=utf-8',
-          body: `${content.syntaxCss}\n`,
-          immutable: false,
-        };
-      if (path.startsWith('/assets/')) {
-        const compiled = await renderer.compile(state.workspace);
-        if (compiled.design?.cssPath === path)
-          return {
-            kind: 'asset',
-            contentType: 'text/css; charset=utf-8',
-            body: `${compiled.design.css}\n`,
-            immutable: true,
-          };
-        return { kind: 'not-found' };
-      }
-      if (path.startsWith('/pagefind/')) {
-        const body = options.search
-          ? await options.search.read(content, path.slice('/pagefind/'.length))
-          : null;
-        if (!body) return { kind: 'not-found' };
-        const type = path.endsWith('.js')
-          ? 'text/javascript; charset=utf-8'
-          : path.endsWith('.css')
-            ? 'text/css; charset=utf-8'
-            : path.endsWith('.json')
-              ? 'application/json'
-              : 'application/octet-stream';
-        return { kind: 'asset', contentType: type, body, immutable: true };
-      }
-
-      const manifest = renderer.routes(content);
-      const found = findRoute(manifest, path);
-      const route = found ?? manifest.routes.find((item) => item.kind === 'not-found');
-      if (!route) return { kind: 'not-found' };
-      try {
-        const page = await renderer.renderPage({
-          content,
-          design: state.workspace,
-          route,
-          siteUrl: options.siteUrl(session.blogId),
-          mode: 'preview',
-          basePath: `${basePath}/`,
-        });
-        return {
-          kind: 'page',
-          status: found ? 200 : 404,
-          html: page.html,
-          diagnostics: page.diagnostics,
-        };
-      } catch (cause) {
-        if (cause instanceof DiagnosticError)
-          return { kind: 'error', diagnostics: cause.diagnostics };
-        throw cause;
-      }
+      return serve(session, state, path, basePath);
     },
   };
   return service;
