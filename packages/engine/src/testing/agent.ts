@@ -16,11 +16,16 @@ import { createAgentModel, type AgentModel } from '../agent/model.js';
  */
 export function scriptedAgentModel(
   steps: FauxResponseStep[],
-  options: { tokensPerSecond?: number } = {},
+  options: { tokensPerSecond?: number; images?: boolean } = {},
 ): AgentModel & { faux: FauxProviderHandle } {
   const faux = fauxProvider({
     provider: 'scripted',
-    models: [{ id: 'scripted-designer' }],
+    models: [
+      {
+        id: 'scripted-designer',
+        input: options.images === false ? ['text'] : ['text', 'image'],
+      },
+    ],
     ...(options.tokensPerSecond ? { tokensPerSecond: options.tokensPerSecond } : {}),
   });
   faux.setResponses(steps);
@@ -42,6 +47,17 @@ export function lastToolResult(context: TranscriptContext): Record<string, unkno
     }
   }
   return null;
+}
+
+/** The text of the newest user message, e.g. the platform's inspection report. */
+export function lastUserText(context: TranscriptContext): string {
+  for (let index = context.messages.length - 1; index >= 0; index -= 1) {
+    const message = context.messages[index];
+    if (message?.role !== 'user') continue;
+    if (typeof message.content === 'string') return message.content;
+    return message.content.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
+  }
+  return '';
 }
 
 /** The workspace sequence the newest tool result reported, or the one in the first message. */
@@ -139,5 +155,61 @@ export function editorialRedesignSteps(): FauxResponseStep[] {
     fauxAssistantMessage(
       'The blog now has a warm paper palette, serif type and an editorial front page with the newest post as the lead.',
     ),
+  ];
+}
+
+const LIST_RULE = '.post-list { display: grid; gap: 0; max-width: var(--content-width); }';
+const FIXED_COLUMNS = 'grid-template-columns: 34rem 34rem;';
+
+/**
+ * The Phase 6 exit scenario: a two-column post list with fixed column widths, which overflows on
+ * phones and tablets. The agent finishes without inspecting; the platform's browser inspection
+ * reports the overflow, and the next step repairs it only when that report names the post list.
+ * (A scripted stand-in for the model's reasoning; the detection is real.)
+ */
+export function responsiveRepairSteps(): FauxResponseStep[] {
+  return [
+    (context) =>
+      fauxAssistantMessage(
+        [
+          fauxText('Putting the posts in two columns.'),
+          fauxToolCall('apply_changes', {
+            expectedSequence: currentSequence(context),
+            changes: [
+              {
+                type: 'replace',
+                path: THEME,
+                oldText: LIST_RULE,
+                newText: `.post-list { display: grid; gap: 1.5rem 2.5rem; ${FIXED_COLUMNS} max-width: none; }`,
+              },
+            ],
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      ),
+    fauxAssistantMessage('The posts are now in two columns.'),
+    (context) => {
+      const report = lastUserText(context);
+      if (!report.includes('inspect.horizontal-overflow') || !report.includes('section.post-list'))
+        return fauxAssistantMessage('The inspection found nothing to fix.');
+      return fauxAssistantMessage(
+        [
+          fauxText('The fixed columns overflow narrow screens; letting them wrap.'),
+          fauxToolCall('apply_changes', {
+            expectedSequence: currentSequence(context),
+            changes: [
+              {
+                type: 'replace',
+                path: THEME,
+                oldText: FIXED_COLUMNS,
+                newText: 'grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));',
+              },
+            ],
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      );
+    },
+    fauxAssistantMessage('The posts show in two columns on wide screens and in one on phones.'),
   ];
 }

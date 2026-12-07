@@ -1,4 +1,4 @@
-import { Type, type Tool } from '@earendil-works/pi-ai';
+import { Type, type ImageContent, type Tool } from '@earendil-works/pi-ai';
 import type { ContentSnapshot } from '../content/types.js';
 import {
   listWorkspaceFiles,
@@ -7,6 +7,7 @@ import {
   type ApplyChangesInput,
 } from '../design/changes.js';
 import { WORKSPACE_LIMITS } from '../design/workspace.js';
+import type { InspectionResult, Viewport } from '../inspection/types.js';
 import type { Diagnostic } from '../shared/diagnostics.js';
 import type { TransactionResult, WorkspaceState } from '../workspace/transaction.js';
 import { componentGuide } from './docs.js';
@@ -24,6 +25,15 @@ export interface AgentWorkspace {
   apply(input: ApplyChangesInput): Promise<TransactionResult>;
   /** Checks the current workspace as a transaction would, without changing it. */
   validate(): Promise<Diagnostic[]>;
+  /**
+   * Renders the current design in a browser (Phase 6). Absent when no inspector is configured;
+   * rejects with a message for the agent when the inspection budget is used up.
+   */
+  inspect?(input: {
+    routes?: string[];
+    viewports?: Viewport[];
+    screenshot: boolean;
+  }): Promise<{ result: InspectionResult; images: ImageContent[] }>;
 }
 
 const path = Type.String({ minLength: 1, maxLength: WORKSPACE_LIMITS.maxPathLength });
@@ -88,7 +98,35 @@ export const AGENT_TOOLS = [
   },
 ] as const satisfies readonly Tool[];
 
-export type AgentToolName = (typeof AGENT_TOOLS)[number]['name'];
+/** Browser inspection: only offered when an inspector is configured (Phase 6). */
+export const INSPECT_TOOL = {
+  name: 'inspect_preview',
+  description:
+    'Render the current design in a real browser and check it: horizontal overflow, clipped text, hidden article or navigation, broken images, console errors and accessibility (contrast, names, headings). Use it after layout changes. Defaults: the home page and a post, at 390, 768 and 1440 px wide. `screenshot` adds pictures when the model can see images. Limited per generation.',
+  parameters: Type.Object({
+    routes: Type.Optional(
+      Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { minItems: 1, maxItems: 4 }),
+    ),
+    viewports: Type.Optional(
+      Type.Array(
+        Type.Object({
+          width: Type.Integer({ minimum: 320, maximum: 1920 }),
+          height: Type.Integer({ minimum: 480, maximum: 1440 }),
+        }),
+        { minItems: 1, maxItems: 3 },
+      ),
+    ),
+    screenshot: Type.Optional(Type.Boolean()),
+  }),
+} as const satisfies Tool;
+
+export type AgentToolName = (typeof AGENT_TOOLS)[number]['name'] | typeof INSPECT_TOOL.name;
+
+/** The tools of one run: everything, or only `apply_changes` for single-shot generation. */
+export function agentTools(options: { inspection: boolean; singleShot?: boolean }): Tool[] {
+  if (options.singleShot) return AGENT_TOOLS.filter((tool) => tool.name === 'apply_changes');
+  return options.inspection ? [...AGENT_TOOLS, INSPECT_TOOL] : [...AGENT_TOOLS];
+}
 
 export interface ToolOutcome {
   /** What goes back to the model. */
@@ -98,8 +136,12 @@ export interface ToolOutcome {
   activity: string;
   /** Set when an `apply_changes` call was accepted. */
   accepted?: { sequence: number; hash: string; changedPaths: string[] };
-  /** Diagnostics of an `apply_changes` or `validate` call. */
+  /** Diagnostics of an `apply_changes`, `validate` or `inspect_preview` call. */
   diagnostics?: Diagnostic[];
+  /** Screenshots for a model that takes images. */
+  images?: ImageContent[];
+  /** Set by `inspect_preview`. */
+  inspection?: InspectionResult;
 }
 
 const MAX_DIAGNOSTICS = 20;
@@ -117,6 +159,64 @@ const compact = (diagnostics: readonly Diagnostic[]) =>
       ...(excerpt ? { excerpt } : {}),
     }));
 const json = (value: unknown) => JSON.stringify(value);
+
+/**
+ * An inspection for the model: the same problem at several widths becomes one entry, errors
+ * first, with each page's measurements.
+ */
+export function inspectionReport(result: InspectionResult) {
+  const groups = new Map<
+    string,
+    {
+      severity: Diagnostic['severity'];
+      code: string;
+      route?: string;
+      message: string;
+      widths: number[];
+      excerpt?: string;
+    }
+  >();
+  for (const item of result.diagnostics) {
+    const match = / \((\d+)px\)$/u.exec(item.message);
+    const message = match ? item.message.slice(0, match.index) : item.message;
+    const key = `${item.code}|${item.route ?? ''}|${message}`;
+    const group = groups.get(key) ?? {
+      severity: item.severity,
+      code: item.code,
+      ...(item.route ? { route: item.route } : {}),
+      message,
+      widths: [],
+      ...(item.excerpt ? { excerpt: item.excerpt.slice(0, 600) } : {}),
+    };
+    if (match) group.widths.push(Number(match[1]));
+    groups.set(key, group);
+  }
+  const problems = [...groups.values()]
+    .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1))
+    .slice(0, MAX_DIAGNOSTICS)
+    .map(({ widths, ...problem }) => ({
+      ...problem,
+      ...(widths.length ? { at: widths.map((width) => `${String(width)}px`).join(', ') } : {}),
+    }));
+  const errors = result.diagnostics.filter((item) => item.severity === 'error').length;
+  return {
+    ok: errors === 0,
+    sequence: result.sequence,
+    errors,
+    warnings: result.diagnostics.length - errors,
+    problems,
+    pages: result.pages.map((page) => ({
+      route: page.route,
+      width: page.viewport.width,
+      documentWidth: page.metrics.documentWidth,
+      nodes: page.metrics.nodeCount,
+      brokenImages: page.metrics.brokenImageCount,
+    })),
+    screenshots: result.screenshots.map(
+      (shot) => `${shot.route} at ${String(shot.viewport.width)}px`,
+    ),
+  };
+}
 
 /** What a step looks like in the activity stream, before it runs. */
 export function describeToolCall(name: string, args: Record<string, unknown>): string {
@@ -140,6 +240,8 @@ export function describeToolCall(name: string, args: Record<string, unknown>): s
     }
     case 'validate':
       return 'Checking the design';
+    case 'inspect_preview':
+      return 'Checking the pages in a browser';
     default:
       return name;
   }
@@ -219,6 +321,35 @@ export async function runAgentTool(
         }),
       };
     }
+    case 'inspect_preview': {
+      if (!workspace.inspect)
+        return {
+          activity,
+          isError: true,
+          text: json({ error: 'Browser inspection is not available' }),
+        };
+      try {
+        const { result, images } = await workspace.inspect({
+          routes: args.routes as string[] | undefined,
+          viewports: args.viewports as Viewport[] | undefined,
+          screenshot: args.screenshot === true,
+        });
+        return {
+          activity,
+          isError: false,
+          diagnostics: result.diagnostics,
+          inspection: result,
+          images,
+          text: json(inspectionReport(result)),
+        };
+      } catch (cause) {
+        return {
+          activity,
+          isError: true,
+          text: json({ error: cause instanceof Error ? cause.message : String(cause) }),
+        };
+      }
+    }
     case 'validate': {
       const diagnostics = await workspace.validate();
       const errors = diagnostics.filter((item) => item.severity === 'error');
@@ -238,5 +369,5 @@ export async function runAgentTool(
 
 /** Narrows a model's tool name to one of the agent's tools. */
 export function isAgentTool(name: string): name is AgentToolName {
-  return AGENT_TOOLS.some((tool) => tool.name === name);
+  return name === INSPECT_TOOL.name || AGENT_TOOLS.some((tool) => tool.name === name);
 }

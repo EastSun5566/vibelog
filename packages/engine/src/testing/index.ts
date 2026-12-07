@@ -4,5 +4,7 @@ export {
   currentSequence,
   editorialRedesignSteps,
   lastToolResult,
+  lastUserText,
+  responsiveRepairSteps,
   scriptedAgentModel,
 } from './agent.js';
