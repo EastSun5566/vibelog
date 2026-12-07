@@ -63,7 +63,7 @@ export interface BlogRecord {
 export interface ArtifactRecord {
   id: string;
   blogId: string;
-  kind: 'source' | 'draft' | 'release';
+  kind: 'source' | 'draft' | 'release' | 'content';
   keyPrefix: string;
   state: ArtifactState;
   createdAt: string;

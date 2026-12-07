@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -10,6 +11,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -137,7 +139,8 @@ export const artifacts = pgTable(
     blogId: uuid('blog_id')
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
-    kind: text('kind', { enum: ['source', 'draft', 'release'] }).notNull(),
+    /** `content` holds a V3 content snapshot (manifest and post bodies). */
+    kind: text('kind', { enum: ['source', 'draft', 'release', 'content'] }).notNull(),
     keyPrefix: text('key_prefix').notNull().unique(),
     state: text('state', { enum: ['uploading', 'ready', 'cleanup_pending'] }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -145,7 +148,7 @@ export const artifacts = pgTable(
   },
   (table) => [
     index('artifacts_blog_idx').on(table.blogId),
-    check('artifacts_kind_check', sql`${table.kind} in ('source','draft','release')`),
+    check('artifacts_kind_check', sql`${table.kind} in ('source','draft','release','content')`),
     check('artifacts_state_check', sql`${table.state} in ('uploading','ready','cleanup_pending')`),
   ],
 );
@@ -241,13 +244,135 @@ export const publishedReleases = pgTable(
       .notNull()
       .references(() => artifacts.id),
     active: boolean('active').notNull().default(false),
+    /** V3 releases: the exact engine, content and design they were built from. Null on V2. */
+    engineVersion: text('engine_version'),
+    contentSnapshotId: uuid('content_snapshot_id'),
+    designRevisionV3Id: uuid('design_revision_v3_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('published_releases_blog_idx').on(table.blogId),
+    foreignKey({
+      name: 'published_releases_content_snapshot_fk',
+      columns: [table.blogId, table.contentSnapshotId],
+      foreignColumns: [contentSnapshots.blogId, contentSnapshots.id],
+    }),
+    foreignKey({
+      name: 'published_releases_design_v3_fk',
+      columns: [table.blogId, table.designRevisionV3Id],
+      foreignColumns: [designRevisionsV3.blogId, designRevisionsV3.id],
+    }),
+    // A V3 release names all three, a V2 release none.
+    check(
+      'published_releases_v3_check',
+      sql`(${table.engineVersion} is null) = (${table.contentSnapshotId} is null) and (${table.engineVersion} is null) = (${table.designRevisionV3Id} is null)`,
+    ),
     uniqueIndex('published_releases_one_active')
       .on(table.blogId)
       .where(sql`${table.active}`),
+  ],
+);
+/**
+ * V3 design files, stored once per distinct content (`hash` is the engine's `workspaceHash`).
+ * Rows are never updated; the engine limits a workspace to 512 KiB.
+ */
+export const designWorkspaces = pgTable(
+  'design_workspaces',
+  {
+    hash: text('hash').primaryKey(),
+    files: jsonb('files').$type<Record<string, string>>().notNull(),
+    bytes: integer('bytes').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check('design_workspaces_hash_check', sql`${table.hash} ~ '^[0-9a-f]{64}$'`),
+    check('design_workspaces_bytes_check', sql`${table.bytes} between 0 and 524288`),
+  ],
+);
+/** V3 design revisions: immutable, each pointing at its parent in the same blog. */
+export const designRevisionsV3 = pgTable(
+  'design_revisions_v3',
+  {
+    id: uuid('id').primaryKey(),
+    blogId: uuid('blog_id')
+      .notNull()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    parentId: uuid('parent_id'),
+    workspaceHash: text('workspace_hash')
+      .notNull()
+      .references(() => designWorkspaces.hash),
+    engineVersion: text('engine_version').notNull(),
+    source: text('source', { enum: ['system', 'ai', 'manual', 'agent'] }).notNull(),
+    prompt: text('prompt'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('design_revisions_v3_blog_idx').on(table.blogId, table.createdAt),
+    unique('design_revisions_v3_blog_id_unique').on(table.blogId, table.id),
+    // The parent must be a revision of the same blog.
+    foreignKey({
+      name: 'design_revisions_v3_parent_fk',
+      columns: [table.blogId, table.parentId],
+      foreignColumns: [table.blogId, table.id],
+    }),
+    check(
+      'design_revisions_v3_source_check',
+      sql`${table.source} in ('system','ai','manual','agent')`,
+    ),
+  ],
+);
+/** V3 content snapshots: immutable, stored in an artifact of kind `content`. */
+export const contentSnapshots = pgTable(
+  'content_snapshots',
+  {
+    id: uuid('id').primaryKey(),
+    blogId: uuid('blog_id')
+      .notNull()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    /** The engine's snapshot id: a hash of the processed content. */
+    snapshotHash: text('snapshot_hash').notNull(),
+    artifactId: uuid('artifact_id')
+      .notNull()
+      .references(() => artifacts.id),
+    schemaVersion: integer('schema_version').notNull(),
+    postCount: integer('post_count').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('content_snapshots_blog_hash_unique').on(table.blogId, table.snapshotHash),
+    unique('content_snapshots_blog_id_unique').on(table.blogId, table.id),
+    check('content_snapshots_hash_check', sql`${table.snapshotHash} ~ '^[0-9a-f]{64}$'`),
+    check('content_snapshots_post_count_check', sql`${table.postCount} >= 0`),
+  ],
+);
+/**
+ * A blog's V3 pointers, kept apart from `blogs` so V2 rows and code are untouched. A row exists
+ * once a blog has V3 content or a V3 design.
+ */
+export const blogV3State = pgTable(
+  'blog_v3_state',
+  {
+    blogId: uuid('blog_id')
+      .primaryKey()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    /** The content the draft and the next publish use. */
+    contentSnapshotId: uuid('content_snapshot_id'),
+    /** The design being edited. */
+    draftDesignRevisionId: uuid('draft_design_revision_id'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    // The pointers can only name this blog's own snapshot and revision.
+    foreignKey({
+      name: 'blog_v3_state_content_snapshot_fk',
+      columns: [table.blogId, table.contentSnapshotId],
+      foreignColumns: [contentSnapshots.blogId, contentSnapshots.id],
+    }),
+    foreignKey({
+      name: 'blog_v3_state_draft_design_fk',
+      columns: [table.blogId, table.draftDesignRevisionId],
+      foreignColumns: [designRevisionsV3.blogId, designRevisionsV3.id],
+    }),
   ],
 );
 export const previewSessions = pgTable('preview_sessions', {
