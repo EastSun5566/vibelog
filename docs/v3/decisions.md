@@ -544,3 +544,119 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   process streams it (Phase 7), without database notifications.
 - **Rejected**: WebSockets (two-way traffic is not needed; cancel is a plain request), and
   streaming from the running process's memory (it breaks with more than one instance).
+
+## ADR-024: Browser inspection is a port with a Playwright adapter; every request is answered from the preview
+
+- **Decision**:
+  - The engine defines an `Inspector` port (`inspect(source, input, { signal })`, `close()`) with
+    no browser dependency. The Playwright and Chromium adapter lives at the subpath
+    `@vibelog/engine/inspection`, so code that does not inspect never loads Playwright.
+  - It inspects a `PreviewSource`: the preview session pinned at one workspace sequence, with
+    its representative routes and its `serve` function. These are the same responses that the
+    writer's preview gets, without HTTP.
+  - Network, in layers:
+    1. Pages load from `https://inspection.vibelog.invalid/p/…`, a host that cannot resolve. A
+       route handler answers every request to that origin from `PreviewSource.serve`, with the
+       preview's Content-Security-Policy plus `sandbox allow-scripts`.
+    2. Any other request is refused and listed in `blockedRequests`, except images: those are
+       answered with a gray placeholder of the same proportions, so content images from other
+       hosts do not change the layout and are not fetched. WebSockets are closed.
+    3. The browser's proxy points at a closed local port (`127.0.0.1:9`, loopback included), so a
+       request that got past the handler would not leave the machine.
+
+    A test counts connections to a local server: zero.
+  - Isolation and limits:
+    - one browser context per page, closed afterwards;
+    - no downloads; reduced motion;
+    - at most 2 pages open at once and 12 pages per inspection;
+    - 15 s to load a page and a hard limit of 30 s per page.
+  - Abort: an abort ends every page of the inspection at once. A page's work races the abort and
+    the hard limit, because closing a context while Playwright waits in `newPage` can leave that
+    call pending for good (seen in a stress test). The context is then closed in the background.
+  - Checks, all deterministic:
+    - DOM checks (`inspect.*`):
+      - horizontal overflow, naming the outermost elements that stick out;
+      - clipped text (warning);
+      - article or search box not visible (display, visibility, opacity, size, position);
+      - article text under 14px (warning);
+      - navigation links that cannot be seen;
+      - broken images;
+      - more than one `h1` (warning);
+      - console errors;
+      - HTTP status other than 200;
+      - search that does not load.
+    - 16 axe-core rules (`a11y.*`; critical and serious are errors, the rest warnings). Inside
+      the article and the search box only contrast is reported: the rest of that markup comes
+      from the writer's Markdown and the platform, not the design.
+
+    Each message ends with the viewport width, e.g. `(390px)`.
+  - Screenshots: viewport-sized JPEG at quality 70, only as many as asked.
+  - `axe-core` 4.14.1 is MPL-2.0. It is used unmodified as a dependency and injected into the
+    page from its published file. `playwright-core` 1.61.0 is Apache-2.0.
+  - Tests use real Chromium: `CHROMIUM_PATH`, or Playwright's own browser, which CI installs.
+    They are skipped when no browser exists.
+- **Why**: the spec asks for inspection with no host credentials, no arbitrary file or network
+  access, bounded concurrency and closed contexts (§21). Answering everything in-process gives
+  the inspection exactly the writer's preview, with nothing exposed to fetch. The port keeps
+  the agent testable without a browser, and lets Phase 7 run Chromium in its own worker.
+- **Not claimed**: this is not a reviewed sandbox. In production, Chromium must run in a worker
+  with infrastructure-level egress rules (spec §21), and the design needs an independent
+  security review. Chromium may still resolve hostnames, for example for `<link rel=preconnect>`
+  or DNS prefetch; the CSP and the dead proxy stop the connections, not the lookups.
+- **Rejected**:
+  - Loading the preview over HTTP from the preview origin: it needs a network path and a
+    capability URL inside the browser.
+  - Puppeteer: Playwright is already used for the repo's browser tests.
+  - Lighthouse: heavier, network-oriented, and not needed for these checks.
+
+## ADR-025: The platform inspects layout changes when the agent finishes, within budgets
+
+- **Decision**:
+  - Strategies (`GenerationStrategy`):
+    - `single-shot`: one model call with `apply_changes` only; an invalid change fails the run
+      (`invalid-design`);
+    - `tools`: Phase 5;
+    - `tools-and-inspection`: adds the `inspect_preview` tool and automatic inspection. It is the
+      default when an inspector is configured.
+  - `changeScope(before, after)` classifies the change against the last inspected design (spec
+    §17's inspection strategy):
+    - `redesign`: the manifest or a layout template changed, two or more templates changed, or
+      more than 60 stylesheet lines were added;
+    - `layout`: any other template change, or an added declaration that is not paint-only.
+      Paint-only means color, background, borders' colors, shadows and similar; a custom
+      property counts as paint-only when its value is a color;
+    - `style`: anything else.
+  - When the agent finishes and the scope is `layout` or `redesign`, the platform inspects:
+    - the first two representative routes (home and a post), at 390, 768 and 1440 px;
+    - with screenshots for a redesign, sent only to models that take images.
+
+    The inspection is shown as an activity. If it finds errors, the grouped report goes back to
+    the agent as a user message (with the screenshots), and the agent may repair it. This only
+    happens while the inspection budget and a model turn remain. A `style` change is finalized
+    after validation, with no browser.
+  - The agent can also call `inspect_preview` (routes, viewports, screenshot) itself, under the
+    same budget.
+  - The report to the model groups diagnostics by code, route and message, with the widths
+    where each appears (`"at": "390px, 768px"`). It lists errors first and keeps at most 20
+    problems.
+  - Budgets (§17): `maxInspections` 2 and `maxScreenshots` 4, next to Phase 5's tool calls, model
+    turns, tokens and time. Screenshots per inspection: at most 2.
+  - A failed inspection (browser crash) does not fail the run: the design passed validation.
+    Cancelling during an inspection aborts it.
+  - Metrics per generation (`Generation.metrics`):
+    - time to first activity and to first preview;
+    - duration;
+    - validation failures;
+    - inspections, their total time, and the error count of the last one;
+    - screenshots sent.
+
+    Event: `inspection.completed` (sequence, preview revision, errors, warnings, duration,
+    automatic).
+- **Why**: the spec asks for inspection where the change can break layout, and not for small
+  style changes (§17). It asks for bounded repair cycles, and for no screenshots to models
+  without image input. Inspecting on finish puts the browser where it pays: once per change
+  set, not per tool call.
+- **Rejected**:
+  - Inspecting after every `apply_changes`: it multiplies browser time on intermediate states.
+  - Leaving inspection only to the agent: a model can skip the check it most needs.
+  - Sending screenshots to every model: providers without image input reject them.

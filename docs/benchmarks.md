@@ -71,6 +71,36 @@ synthetic content (render 22.6 ms, against 0.9 ms with 6 posts). The transaction
 smallest tag, which helps real blogs whose tag sizes vary. In the synthetic content every tag is
 large, so the numbers above do not show that.
 
+## Browser inspection
+
+Measured by `pnpm --filter @vibelog/engine inspection-benchmark`
+(`packages/engine/scripts/inspection-benchmark.ts`).
+
+- Real Chromium (Chrome for Testing 158.0.8127.88, headless) through Playwright 1.61.0, on the
+  machine above. The fixture blog (6 posts) and the bundled design. Pages are served in-process
+  from the preview (ADR-024).
+- At most 2 pages open at once (the default).
+- Each page goes through load, fonts, the DOM checks and 16 axe-core rules. The default design
+  has no findings.
+- 10 samples per row, after a cold start.
+
+Cold start (browser launch and the automatic inspection): 1832 ms.
+
+| Inspection | Pages | Screenshots | p50 / p95 (ms) | Screenshot bytes |
+| --- | ---: | ---: | ---: | ---: |
+| One page (post, 390 px) | 1 | 0 | 278 / 317 | — |
+| Automatic: 2 routes × 3 viewports | 6 | 0 | 1019 / 1106 | — |
+| Automatic + 2 screenshots | 6 | 2 | 1123 / 1249 | 110710 |
+| Every representative route × 3 viewports (7 routes) | 21 | 0 | 4088 / 4701 | — |
+
+The automatic inspection adds about one second to a layout change or a redesign, and about
+1.1 s with screenshots. A generation that is repaired once pays it twice. The two screenshots
+are about 108 KiB of JPEG, before base64.
+
+Not measured: the strategy comparison (single-shot, tools, tools and inspection) with a real
+model. `scripts/strategy-benchmark.ts` runs it and keeps every run. It needs a provider key and
+makes billed requests, so it has not been run.
+
 ## Against the current V2 (Astro) build
 
 Same synthetic posts. V2 converts Markdown inside its Astro build, so its time compares with V3's content snapshot plus full build; after a design-only change V3 reuses the snapshot and only the full build runs again. V2 renders in a forked process, so its memory is not comparable and is not reported.
@@ -88,4 +118,4 @@ Same synthetic posts. V2 converts Markdown inside its Astro build, so its time c
 - *Full build*: every route, feeds, sitemaps, Markdown exports, files written to a local temp directory, and the Pagefind index.
 - Render processes run from the TypeScript sources here (Node's type stripping); built code starts slightly faster.
 - *Release* files and size include the Pagefind index.
-- Not measured here: S3 upload and browser inspection.
+- Not measured here: S3 upload.
