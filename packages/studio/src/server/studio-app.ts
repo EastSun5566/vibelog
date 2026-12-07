@@ -74,7 +74,7 @@ const schemas = {
   }),
 };
 
-const STATUS: Record<PreviewError['code'] | GenerationError['code'], 404 | 409 | 422> = {
+const STATUS: Record<PreviewError['code'] | GenerationError['code'], 404 | 409 | 422 | 429> = {
   'not-found': 404,
   conflict: 409,
   'draft-changed': 409,
@@ -86,6 +86,7 @@ const STATUS: Record<PreviewError['code'] | GenerationError['code'], 404 | 409 |
   'nothing-to-undo': 409,
   'nothing-to-redo': 409,
   'invalid-route': 422,
+  'quota-exceeded': 429,
 };
 
 /**

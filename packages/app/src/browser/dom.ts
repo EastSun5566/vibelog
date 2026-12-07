@@ -1,5 +1,4 @@
 import type { ApiPayload } from './api.js';
-import { safePreviewPath } from '../preview-path.js';
 
 export type ClientRoot = Document | Element;
 export type InitializeEditor = (root: ClientRoot) => void;
@@ -7,7 +6,6 @@ export type InitializeEditor = (root: ClientRoot) => void;
 interface EditorState {
   scrollX: number;
   scrollY: number;
-  controlsScrollTop: number;
   disclosures: string[];
   focusKey?: string;
   sectionId?: string;
@@ -15,45 +13,18 @@ interface EditorState {
 
 export interface EditorDom {
   announce(message: string): void;
-  bindGlobalListeners(): void;
-  currentPreview(): HTMLIFrameElement | null;
-  currentPreviewOrigin(): string | undefined;
   feedbackStatus(root: ClientRoot, trigger?: HTMLElement | null): HTMLElement | null;
-  getPreviewPath(): string;
   refreshEditor(
     successUrl?: string,
     trigger?: HTMLElement | null,
     existingResponse?: Response,
   ): Promise<void>;
-  rememberPreviewPath(value: unknown): void;
   showStatus(node: HTMLElement | null, message: string, state?: string): void;
   updateProgress(statusNode: HTMLElement | null, progress?: ApiPayload['progress']): void;
 }
 
-function previewLocationMessage(
-  value: unknown,
-): value is { type: 'vibelog-preview-location'; path: unknown } {
-  return Boolean(
-    value &&
-    typeof value === 'object' &&
-    'type' in value &&
-    value.type === 'vibelog-preview-location' &&
-    'path' in value,
-  );
-}
-
+/** The dashboard's in-place refresh after a form or an operation finishes. */
 export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
-  let currentPreviewPath = '/';
-
-  const currentPreview = () =>
-    document.querySelector<HTMLIFrameElement>('iframe[data-preview-url]');
-  const currentPreviewOrigin = () => currentPreview()?.dataset.previewOrigin;
-  const rememberPreviewPath = (value: unknown) => {
-    const origin = currentPreviewOrigin();
-    currentPreviewPath = origin ? safePreviewPath(value, origin) : '/';
-    for (const input of document.querySelectorAll<HTMLInputElement>('[data-preview-path-input]'))
-      input.value = currentPreviewPath;
-  };
   const showStatus = (node: HTMLElement | null, message: string, state = 'running') => {
     if (!node) return;
     node.textContent = message;
@@ -99,15 +70,11 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
     const url = new URL(value, location.origin);
     if (url.origin !== location.origin || url.pathname !== '/editor')
       return new URL('/editor', location.origin);
-    if (currentPreviewPath !== '/') url.searchParams.set('previewPath', currentPreviewPath);
-    else url.searchParams.delete('previewPath');
     return url;
   };
   const captureEditorState = (trigger?: HTMLElement | null): EditorState => ({
     scrollX: window.scrollX,
     scrollY: window.scrollY,
-    // The inspector scrolls on its own, so its position is kept separately from the page's.
-    controlsScrollTop: document.querySelector<HTMLElement>('#blog-controls')?.scrollTop ?? 0,
     disclosures: [...document.querySelectorAll<HTMLElement>('details[data-disclosure-key][open]')]
       .map((item) => item.dataset.disclosureKey)
       .filter((key): key is string => Boolean(key)),
@@ -127,8 +94,6 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
     initializeEditor(incoming);
     requestAnimationFrame(() => {
       window.scrollTo(state.scrollX, state.scrollY);
-      const controls = incoming.querySelector<HTMLElement>('#blog-controls');
-      if (controls) controls.scrollTop = state.controlsScrollTop;
       const preferred = state.focusKey
         ? incoming.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(state.focusKey)}"]`)
         : null;
@@ -164,40 +129,10 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
       window.location.assign(editorTargetUrl(successUrl));
     }
   };
-  const bindGlobalListeners = () => {
-    window.addEventListener('message', (event) => {
-      const preview = currentPreview();
-      const origin = currentPreviewOrigin();
-      if (
-        !preview ||
-        !origin ||
-        event.origin !== new URL(origin).origin ||
-        event.source !== preview.contentWindow ||
-        !previewLocationMessage(event.data)
-      )
-        return;
-      rememberPreviewPath(event.data.path);
-    });
-    const editorUrl = new URL(location.href);
-    if (editorUrl.pathname === '/editor' && editorUrl.searchParams.has('previewPath')) {
-      editorUrl.searchParams.delete('previewPath');
-      history.replaceState(
-        history.state,
-        '',
-        editorUrl.pathname + editorUrl.search + editorUrl.hash,
-      );
-    }
-  };
-
   return {
     announce,
-    bindGlobalListeners,
-    currentPreview,
-    currentPreviewOrigin,
     feedbackStatus,
-    getPreviewPath: () => currentPreviewPath,
     refreshEditor,
-    rememberPreviewPath,
     showStatus,
     updateProgress,
   };

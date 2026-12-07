@@ -1,4 +1,5 @@
 import { AGENT_API, AGENT_API_V1 } from './agent/contracts.js';
+import { withDailyGenerationLimits } from './v3/generation-quota.js';
 import { agentRoutes } from './agent/routes.js';
 import {
   API_CATALOG_PROFILE,
@@ -1277,7 +1278,13 @@ export function createApp(options: CreateAppOptions) {
     studioOrigin: config.appOrigin,
     previewOrigin: config.previewOrigin,
     clientDir: STUDIO_CLIENT_DIR,
-    generations: { service: v3.generations, store: v3.generationStore },
+    generations: {
+      service: withDailyGenerationLimits(v3.generations, database, {
+        user: config.aiUserDailyLimit,
+        global: config.aiGlobalDailyLimit,
+      }),
+      store: v3.generationStore,
+    },
     homeUrl: '/editor',
     authenticate: (request) => Promise.resolve(studioUsers.get(request) ?? null),
   });

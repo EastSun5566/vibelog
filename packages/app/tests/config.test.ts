@@ -11,28 +11,6 @@ const baseEnv: NodeJS.ProcessEnv = {
   VIBELOG_AI_MODEL: 'qwen3.8-flash',
 };
 
-describe('AI fallback config', () => {
-  it('loads an optional JSON model list', () => {
-    expect(
-      loadWorkerConfig({ ...baseEnv, VIBELOG_AI_FALLBACK_MODELS: '["glm-5.3-flash"]' })
-        .aiFallbackModels,
-    ).toEqual(['glm-5.3-flash']);
-    expect(loadWorkerConfig(baseEnv).aiFallbackModels).toEqual([]);
-  });
-
-  it.each([
-    ['not-json', 'JSON array'],
-    ['{}', 'JSON array'],
-    ['[""]', 'non-empty'],
-    ['["glm-5.3-flash","glm-5.3-flash"]', 'duplicate'],
-    ['["qwen3.8-flash"]', 'must not repeat'],
-  ])('rejects invalid fallback config %s', (value, message) => {
-    expect(() => loadWorkerConfig({ ...baseEnv, VIBELOG_AI_FALLBACK_MODELS: value })).toThrow(
-      message,
-    );
-  });
-});
-
 describe('maintenance stage config', () => {
   it('defaults to normal for self-hosting and accepts the rollout stages', () => {
     expect(loadWorkerConfig(baseEnv).maintenanceStage).toBe('normal');

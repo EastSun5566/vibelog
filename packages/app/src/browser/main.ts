@@ -1,6 +1,6 @@
 import { createEditorDom, type ClientRoot } from './dom.js';
 import { initializeHandles, initializeValidation } from './forms.js';
-import { bindInspectorShortcut, initializeInspector } from './inspector.js';
+import { initializeDisclosures } from './disclosures.js';
 import {
   initializeEditorSubmits,
   initializeOperations,
@@ -14,16 +14,12 @@ const dom = createEditorDom((root) => {
 function initializeEditor(root: ClientRoot = document): void {
   initializeValidation(root);
   initializeHandles(root);
-  initializeInspector(root);
+  initializeDisclosures(root);
   initializeOperations(root, dom);
   initializeEditorSubmits(root, dom);
-  const pathInput = root.querySelector<HTMLInputElement>('[data-preview-path-input]');
-  if (pathInput) dom.rememberPreviewPath(pathInput.value);
   initializePendingOperations(root, dom);
 }
 
-dom.bindGlobalListeners();
-bindInspectorShortcut();
 initializeEditor();
 
 document.addEventListener('click', (event) => {

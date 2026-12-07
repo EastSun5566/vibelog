@@ -35,8 +35,6 @@ export interface OperationRuntimeConfig {
   hackmdBaseUrl: string;
   aiProvider: string;
   aiModel: string;
-  aiFallbackModels: string[];
-  /** AI designs for anonymous /@name previews per day, separate from writers' AI budget. */
   /**
    * Browser inspection for the design agent: `chromium` launches a local Chromium
    * (`CHROMIUM_PATH`) in the process that runs generations. Off by default: the image has no
@@ -129,24 +127,6 @@ function maintenanceStage(value: string | undefined): MaintenanceStage {
   if (value === 'draining' || value === 'locked') return value;
   throw new Error('VIBELOG_MAINTENANCE_STAGE must be normal, draining, or locked');
 }
-function stringArray(value: string | undefined, name: string): string[] {
-  if (value === undefined || value.trim().length === 0) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    throw new Error(`${name} must be a JSON array of model IDs`);
-  }
-  if (
-    !Array.isArray(parsed) ||
-    parsed.some((item) => typeof item !== 'string' || item.trim().length === 0)
-  )
-    throw new Error(`${name} must be a JSON array of non-empty model IDs`);
-  const models = parsed.map((item) => (item as string).trim());
-  if (new Set(models).size !== models.length)
-    throw new Error(`${name} must not contain duplicate model IDs`);
-  return models;
-}
 
 function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeConfig {
   const origin = parseOrigin(env.APP_ORIGIN ?? 'http://app.localtest.me:3000', 'APP_ORIGIN');
@@ -154,12 +134,6 @@ function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeCon
   if (!getAiProviderNames().includes(aiProvider))
     throw new Error(`VIBELOG_AI_PROVIDER is not in the pi-ai catalog: ${aiProvider}`);
   const aiModel = env.VIBELOG_AI_MODEL ?? 'gpt-4o-mini';
-  const aiFallbackModels = stringArray(
-    env.VIBELOG_AI_FALLBACK_MODELS,
-    'VIBELOG_AI_FALLBACK_MODELS',
-  );
-  if (aiFallbackModels.includes(aiModel))
-    throw new Error('VIBELOG_AI_FALLBACK_MODELS must not repeat VIBELOG_AI_MODEL');
   const queueMode = env.OPERATION_QUEUE ?? 'direct';
   if (!['direct', 'postgres', 'cloud-tasks'].includes(queueMode))
     throw new Error('OPERATION_QUEUE must be direct, postgres, or cloud-tasks');
@@ -192,7 +166,6 @@ function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeCon
       .origin,
     aiProvider,
     aiModel,
-    aiFallbackModels,
   };
 }
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): OperationRuntimeConfig {

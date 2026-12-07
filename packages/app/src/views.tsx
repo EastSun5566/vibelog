@@ -874,7 +874,7 @@ export function dashboardPage(input: DashboardPageInput) {
     'Your blog',
     <>
       <p class="visually-hidden" aria-live="polite" data-page-status></p>
-      <div class="dashboard">
+      <div class="dashboard" data-editor-root>
         <header class="dashboard-header">
           <div class="workspace-title-row">
             <h1 class="workspace-title">{blog.title ?? blog.username}</h1>

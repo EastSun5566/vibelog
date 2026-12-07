@@ -187,7 +187,8 @@ export interface GenerationStore {
 
 export class GenerationError extends Error {
   constructor(
-    readonly code: 'not-found' | 'busy' | 'not-recoverable',
+    /** `quota-exceeded` comes from the host's own limits on how often generations may start. */
+    readonly code: 'not-found' | 'busy' | 'not-recoverable' | 'quota-exceeded',
     message: string,
   ) {
     super(message);

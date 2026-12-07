@@ -60,7 +60,6 @@ export function initializeOperations(root: ClientRoot, dom: EditorDom): void {
       form.setAttribute('aria-busy', 'true');
       for (const item of buttons) item.disabled = true;
       if (button) button.textContent = 'Working…';
-      dom.rememberPreviewPath(dom.getPreviewPath());
       dom.updateProgress(statusNode);
       dom.showStatus(statusNode, 'Submitted and waiting…', 'queued');
       const action = button?.hasAttribute('formaction') ? button.formAction : form.action;
@@ -131,7 +130,6 @@ export function initializeEditorSubmits(root: ClientRoot, dom: EditorDom): void 
         button.disabled = true;
         button.textContent = 'Saving…';
       }
-      dom.rememberPreviewPath(dom.getPreviewPath());
       void fetch(form.action, {
         method: 'POST',
         body,

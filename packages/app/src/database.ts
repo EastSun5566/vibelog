@@ -151,21 +151,9 @@ export interface V3ReleaseInput {
   /** The site and posts it was built from, for the dashboard's "changed since" summary. */
   snapshot?: ReleaseSnapshot | null;
 }
-export interface PreviewSessionRecord {
-  tokenHash: string;
-  userId: string;
-  blogId: string;
-  designConfig: BlogDesignSpecV2 | null;
-  expiresAt: string;
-}
 export interface BlogDeletionPlan {
   blogId: string;
   artifacts: ArtifactRecord[];
-}
-export interface AiQuotaLimits {
-  userDailyLimit: number;
-  globalDailyLimit: number;
-  at?: Date;
 }
 export interface OutboxRecord {
   id: string;
@@ -181,12 +169,6 @@ export interface TransientCleanupResult {
   agentGrants: number;
   agentUsage: number;
   agentRequests: number;
-}
-export class AiQuotaExceededError extends Error {
-  constructor(readonly retryAfter: number) {
-    super('AI daily quota exceeded');
-    this.name = 'AiQuotaExceededError';
-  }
 }
 export class BlogAddressTakenError extends Error {
   constructor(readonly username: string) {
@@ -321,25 +303,11 @@ const mapOperation = (row: typeof schema.operations.$inferSelect): OperationReco
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });
-const mapPreview = (row: typeof schema.previewSessions.$inferSelect): PreviewSessionRecord => ({
-  tokenHash: row.tokenHash,
-  userId: row.userId,
-  blogId: row.blogId,
-  designConfig: row.themeConfig ? validateBlogDesignSpecV2(row.themeConfig) : null,
-  expiresAt: row.expiresAt.toISOString(),
-});
 const mapRelease = (row: typeof schema.publishedReleases.$inferSelect): PublishedReleaseRecord => ({
   ...row,
   snapshot: row.snapshot ? releaseSnapshotSchema.parse(row.snapshot) : null,
   createdAt: row.createdAt.toISOString(),
 });
-function quotaWindow(at: Date): { date: string; retryAfter: number } {
-  const next = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() + 1);
-  return {
-    date: at.toISOString().slice(0, 10),
-    retryAfter: Math.max(1, Math.ceil((next - at.getTime()) / 1000)),
-  };
-}
 function newOperation(
   userId: string,
   blogId: string,
@@ -434,6 +402,60 @@ export class AppDatabase {
     });
   }
 
+  /**
+   * Counts one hosted AI generation against the writer's and everyone's limits for the UTC day.
+   * Returns false, counting nothing, when either limit is used up.
+   */
+  async consumeAiGeneration(
+    userId: string,
+    limits: { user: number; global: number },
+    at = new Date(),
+  ): Promise<boolean> {
+    const usageDate = at.toISOString().slice(0, 10);
+    const exhausted = new Error('ai_quota_exhausted');
+    try {
+      await this.db.transaction(async (tx) => {
+        for (const [scope, subject, limit] of [
+          ['user', userId, limits.user],
+          ['global', '*', limits.global],
+        ] as const) {
+          const [row] = await tx
+            .insert(schema.aiDailyUsage)
+            .values({ usageDate, scope, subject, count: 1 })
+            .onConflictDoUpdate({
+              target: [
+                schema.aiDailyUsage.usageDate,
+                schema.aiDailyUsage.scope,
+                schema.aiDailyUsage.subject,
+              ],
+              set: { count: sql`${schema.aiDailyUsage.count} + 1` },
+            })
+            .returning({ count: schema.aiDailyUsage.count });
+          if (!row || row.count > limit) throw exhausted;
+        }
+      });
+      return true;
+    } catch (error) {
+      if (error === exhausted) return false;
+      throw error;
+    }
+  }
+  /** Gives back a generation counted by `consumeAiGeneration` that never started. */
+  async refundAiGeneration(userId: string, at = new Date()): Promise<void> {
+    const usageDate = at.toISOString().slice(0, 10);
+    await this.db
+      .update(schema.aiDailyUsage)
+      .set({ count: sql`greatest(${schema.aiDailyUsage.count} - 1, 0)` })
+      .where(
+        and(
+          eq(schema.aiDailyUsage.usageDate, usageDate),
+          or(
+            and(eq(schema.aiDailyUsage.scope, 'user'), eq(schema.aiDailyUsage.subject, userId)),
+            and(eq(schema.aiDailyUsage.scope, 'global'), eq(schema.aiDailyUsage.subject, '*')),
+          ),
+        ),
+      );
+  }
   async consumeRateLimit(
     key: string,
     limit: number,
@@ -800,59 +822,6 @@ export class AppDatabase {
         .where(eq(schema.operations.id, lease.id));
     });
   }
-  /**
-   * Finishes a sync that found nothing new: the current source and draft stay, only the sync time
-   * moves. Fails if another operation replaced the draft meanwhile, so the caller can rebuild.
-   */
-  async completeUnchangedSyncOperation(
-    lease: OperationLease,
-    current: { sourceArtifactId: string; draftArtifactId: string },
-    result: Record<string, unknown>,
-  ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const [operation] = await tx
-        .select()
-        .from(schema.operations)
-        .where(and(ownedLease(lease), eq(schema.operations.type, 'sync')))
-        .for('update');
-      if (!operation) throw new OperationLeaseLostError();
-      const now = new Date();
-      const updated = await tx
-        .update(schema.blogs)
-        .set({ lastSyncedAt: now, state: 'ready', lastError: null, updatedAt: now })
-        .where(
-          and(
-            eq(schema.blogs.id, operation.blogId),
-            eq(schema.blogs.userId, operation.userId),
-            eq(schema.blogs.sourceArtifactId, current.sourceArtifactId),
-            eq(schema.blogs.draftArtifactId, current.draftArtifactId),
-          ),
-        )
-        .returning({ id: schema.blogs.id });
-      if (updated.length !== 1) throw new Error('Draft changed before the sync finished');
-      await tx
-        .update(schema.operations)
-        .set({
-          status: 'succeeded',
-          result,
-          errorMessage: null,
-          leaseExpiresAt: null,
-          updatedAt: now,
-        })
-        .where(eq(schema.operations.id, lease.id));
-    });
-  }
-  async failSync(blogId: string, message: string): Promise<void> {
-    const blog = await this.getBlog(blogId);
-    await this.db
-      .update(schema.blogs)
-      .set({
-        state: blog?.sourceArtifactId ? 'ready' : 'failed',
-        lastError: message,
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.blogs.id, blogId));
-  }
 
   async listDesignRevisions(blogId: string): Promise<DesignRevisionRecord[]> {
     return (
@@ -863,280 +832,12 @@ export class AppDatabase {
         .orderBy(desc(schema.themeRevisions.createdAt))
     ).map(mapTheme);
   }
-  async getDesignRevision(id: string, blogId: string): Promise<DesignRevisionRecord | null> {
-    const [row] = await this.db
-      .select()
-      .from(schema.themeRevisions)
-      .where(and(eq(schema.themeRevisions.id, id), eq(schema.themeRevisions.blogId, blogId)));
-    return row ? mapTheme(row) : null;
-  }
   async getActiveDesign(blogId: string): Promise<DesignRevisionRecord | null> {
     const [row] = await this.db
       .select()
       .from(schema.themeRevisions)
       .where(and(eq(schema.themeRevisions.blogId, blogId), eq(schema.themeRevisions.active, true)));
     return row ? mapTheme(row) : null;
-  }
-  async listBuildCacheCandidates(blogId: string): Promise<string[]> {
-    const rows = await this.db
-      .select({ id: schema.artifacts.id })
-      .from(schema.artifacts)
-      .where(
-        and(
-          eq(schema.artifacts.blogId, blogId),
-          eq(schema.artifacts.state, 'ready'),
-          inArray(schema.artifacts.kind, ['draft', 'release']),
-        ),
-      )
-      .orderBy(desc(schema.artifacts.readyAt))
-      .limit(30);
-    return rows.map((row) => row.id);
-  }
-  async completeDesignOperation(
-    lease: OperationLease,
-    config: BlogDesignSpecV2,
-    artifactId: string,
-    result: Record<string, unknown>,
-    options: { reuseDraft?: boolean } = {},
-  ): Promise<DesignRevisionRecord> {
-    const validated = validateBlogDesignSpecV2(config);
-    return this.db.transaction(async (tx) => {
-      const [row] = await tx
-        .select()
-        .from(schema.operations)
-        .where(
-          and(
-            ownedLease(lease),
-            inArray(schema.operations.type, ['generate_design', 'apply_design', 'activate_design']),
-          ),
-        )
-        .for('update');
-      if (!row) throw new OperationLeaseLostError();
-      const sourceArtifactId = row.payload.sourceArtifactId;
-      const contentVersion = row.payload.contentVersion;
-      const [blog] = await tx
-        .select({
-          sourceArtifactId: schema.blogs.sourceArtifactId,
-          draftArtifactId: schema.blogs.draftArtifactId,
-          draftDesignRevisionId: schema.blogs.draftDesignRevisionId,
-          contentVersion: schema.blogs.contentVersion,
-        })
-        .from(schema.blogs)
-        .where(and(eq(schema.blogs.id, row.blogId), eq(schema.blogs.userId, row.userId)))
-        .for('update');
-      if (
-        !blog ||
-        blog.sourceArtifactId !== sourceArtifactId ||
-        blog.contentVersion !== contentVersion ||
-        blog.draftArtifactId !== row.payload.draftArtifactId ||
-        blog.draftDesignRevisionId !== row.payload.draftDesignRevisionId
-      )
-        throw new Error('Draft changed before design completion');
-      if (row.type === 'generate_design') {
-        const [active] = await tx
-          .select({ id: schema.themeRevisions.id })
-          .from(schema.themeRevisions)
-          .where(
-            and(
-              eq(schema.themeRevisions.blogId, row.blogId),
-              eq(schema.themeRevisions.active, true),
-            ),
-          );
-        if (!active || active.id !== row.payload.baseRevisionId)
-          throw new Error('Active design changed before design completion');
-      }
-      // Presentation-only edits keep serving the current ready draft instead of a new upload.
-      const [artifact] = options.reuseDraft
-        ? artifactId === blog.draftArtifactId
-          ? await tx
-              .select()
-              .from(schema.artifacts)
-              .where(
-                and(
-                  eq(schema.artifacts.id, artifactId),
-                  eq(schema.artifacts.blogId, row.blogId),
-                  eq(schema.artifacts.kind, 'draft'),
-                  eq(schema.artifacts.state, 'ready'),
-                ),
-              )
-          : []
-        : await tx
-            .update(schema.artifacts)
-            .set({ state: 'ready', readyAt: new Date() })
-            .where(
-              and(
-                eq(schema.artifacts.id, artifactId),
-                eq(schema.artifacts.blogId, row.blogId),
-                eq(schema.artifacts.kind, 'draft'),
-                eq(schema.artifacts.state, 'uploading'),
-              ),
-            )
-            .returning();
-      if (!artifact)
-        throw new Error(
-          options.reuseDraft
-            ? 'Current draft artifact not found'
-            : 'Uploading draft artifact not found',
-        );
-      let revision: typeof schema.themeRevisions.$inferSelect | undefined;
-      if (row.type === 'activate_design') {
-        const revisionId = row.payload.designRevisionId;
-        if (typeof revisionId !== 'string') throw new Error('Design revision is required');
-        [revision] = await tx
-          .select()
-          .from(schema.themeRevisions)
-          .where(
-            and(
-              eq(schema.themeRevisions.id, revisionId),
-              eq(schema.themeRevisions.blogId, row.blogId),
-            ),
-          );
-        if (
-          !revision ||
-          JSON.stringify(validateBlogDesignSpecV2(revision.config)) !== JSON.stringify(validated)
-        )
-          throw new Error('Design revision changed');
-      } else {
-        const prompt =
-          row.type === 'generate_design' && typeof row.payload.prompt === 'string'
-            ? row.payload.prompt
-            : null;
-        [revision] = await tx
-          .insert(schema.themeRevisions)
-          .values({
-            id: randomUUID(),
-            blogId: row.blogId,
-            config: validated,
-            prompt,
-            description: validated.description,
-            source:
-              row.type === 'generate_design'
-                ? 'ai'
-                : row.payload.source === 'agent'
-                  ? 'agent'
-                  : 'manual',
-            active: false,
-          })
-          .returning();
-      }
-      if (!revision) throw new Error('Design revision not found');
-      await tx
-        .update(schema.themeRevisions)
-        .set({ active: false })
-        .where(eq(schema.themeRevisions.blogId, row.blogId));
-      await tx
-        .update(schema.themeRevisions)
-        .set({ active: true })
-        .where(eq(schema.themeRevisions.id, revision.id));
-      await tx
-        .update(schema.blogs)
-        .set({
-          draftArtifactId: artifact.id,
-          draftDesignRevisionId: revision.id,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.blogs.id, row.blogId));
-      if (blog.draftArtifactId && blog.draftArtifactId !== artifact.id)
-        await tx
-          .update(schema.artifacts)
-          .set({ state: 'cleanup_pending' })
-          .where(eq(schema.artifacts.id, blog.draftArtifactId));
-      await tx
-        .update(schema.operations)
-        .set({
-          status: 'succeeded',
-          result: { ...result, revisionId: revision.id },
-          errorMessage: null,
-          leaseExpiresAt: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.operations.id, lease.id));
-      return mapTheme(revision);
-    });
-  }
-
-  async completeNoopDesignOperation(
-    lease: OperationLease,
-    result: Record<string, unknown>,
-  ): Promise<DesignRevisionRecord> {
-    return this.db.transaction(async (tx) => {
-      const [row] = await tx
-        .select()
-        .from(schema.operations)
-        .where(
-          and(
-            ownedLease(lease),
-            inArray(schema.operations.type, ['generate_design', 'apply_design', 'activate_design']),
-          ),
-        )
-        .for('update');
-      if (!row) throw new OperationLeaseLostError();
-      const [blog] = await tx
-        .select()
-        .from(schema.blogs)
-        .where(and(eq(schema.blogs.id, row.blogId), eq(schema.blogs.userId, row.userId)))
-        .for('update');
-      if (
-        !blog ||
-        blog.sourceArtifactId !== row.payload.sourceArtifactId ||
-        blog.contentVersion !== row.payload.contentVersion ||
-        blog.draftArtifactId !== row.payload.draftArtifactId ||
-        blog.draftDesignRevisionId !== row.payload.draftDesignRevisionId
-      )
-        throw new Error('Draft changed before design completion');
-      const [active] = await tx
-        .select()
-        .from(schema.themeRevisions)
-        .where(
-          and(eq(schema.themeRevisions.blogId, row.blogId), eq(schema.themeRevisions.active, true)),
-        );
-      if (!active || blog.draftDesignRevisionId !== active.id)
-        throw new Error('Active design changed before completion');
-      if (row.type === 'generate_design' && active.id !== row.payload.baseRevisionId)
-        throw new Error('Active design changed before completion');
-      let revision = active;
-      if (row.type === 'activate_design') {
-        const [target] = await tx
-          .select()
-          .from(schema.themeRevisions)
-          .where(
-            and(
-              eq(schema.themeRevisions.id, String(row.payload.designRevisionId)),
-              eq(schema.themeRevisions.blogId, row.blogId),
-            ),
-          );
-        if (
-          !target ||
-          JSON.stringify(validateBlogDesignSpecV2(target.config)) !==
-            JSON.stringify(validateBlogDesignSpecV2(active.config))
-        )
-          throw new Error('Design revision changed');
-        await tx
-          .update(schema.themeRevisions)
-          .set({ active: false })
-          .where(eq(schema.themeRevisions.blogId, row.blogId));
-        await tx
-          .update(schema.themeRevisions)
-          .set({ active: true })
-          .where(eq(schema.themeRevisions.id, target.id));
-        await tx
-          .update(schema.blogs)
-          .set({ draftDesignRevisionId: target.id, updatedAt: new Date() })
-          .where(eq(schema.blogs.id, row.blogId));
-        revision = target;
-      }
-      await tx
-        .update(schema.operations)
-        .set({
-          status: 'succeeded',
-          result: { ...result, revisionId: revision.id },
-          errorMessage: null,
-          leaseExpiresAt: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.operations.id, lease.id));
-      return mapTheme(revision);
-    });
   }
 
   async createOperation(
@@ -1188,185 +889,6 @@ export class AppDatabase {
       ...parsed,
       excludedSlugs,
       previewPath: typeof payload.previewPath === 'string' ? payload.previewPath : '/',
-    });
-  }
-  async createPublishOperation(
-    userId: string,
-    blogId: string,
-    previewTokenHash: string,
-    previewPath = '/',
-  ): Promise<OperationRecord> {
-    return this.transaction(async (db) => {
-      await db.db
-        .select({ id: schema.blogs.id })
-        .from(schema.blogs)
-        .where(and(eq(schema.blogs.id, blogId), eq(schema.blogs.userId, userId)))
-        .for('update');
-      const theme = await db.getActiveDesign(blogId);
-      if (!theme) throw new Error('Active design not found');
-      const preview = await db.getPreviewSession(previewTokenHash);
-      if (!preview || preview.userId !== userId || preview.blogId !== blogId)
-        throw new Error('Preview session expired or invalid');
-      if (
-        preview.designConfig &&
-        JSON.stringify(preview.designConfig) !== JSON.stringify(theme.config)
-      )
-        throw new Error('Preview has unsaved design changes');
-      const operation = await db.createSavedDraftPublishOperation(userId, blogId, previewPath);
-      if (!operation) throw new Error('Nothing to publish');
-      return operation;
-    });
-  }
-  /** Publish only the saved, compiled draft; browser callers separately validate their preview. */
-  async createSavedDraftPublishOperation(
-    userId: string,
-    blogId: string,
-    previewPath = '/',
-  ): Promise<OperationRecord | null> {
-    return this.transaction(async (db) => {
-      await db.db
-        .select({ id: schema.blogs.id })
-        .from(schema.blogs)
-        .where(and(eq(schema.blogs.id, blogId), eq(schema.blogs.userId, userId)))
-        .for('update');
-      const blog = await db.getBlog(blogId);
-      if (
-        !blog ||
-        blog.userId !== userId ||
-        !blog.sourceArtifactId ||
-        !blog.draftArtifactId ||
-        !blog.draftDesignRevisionId
-      )
-        throw new BlogConnectionConflictError('draft_not_ready');
-      if (blog.state === 'deleting') throw new BlogConnectionConflictError('deletion_in_progress');
-      if (await db.getActiveOperation(blogId, userId))
-        throw new BlogConnectionConflictError('operation_in_progress');
-      const theme = await db.getActiveDesign(blogId);
-      if (!theme || blog.draftDesignRevisionId !== theme.id)
-        throw new BlogConnectionConflictError('draft_not_ready');
-      const release = await db.getActiveRelease(blogId);
-      if (release?.contentVersion === blog.contentVersion && release.themeRevisionId === theme.id)
-        return null;
-      return db.createOperation(userId, blogId, 'publish', {
-        contentVersion: blog.contentVersion,
-        designRevisionId: theme.id,
-        draftArtifactId: blog.draftArtifactId,
-        previewPath,
-      });
-    });
-  }
-  async createDesignOperation(
-    userId: string,
-    blogId: string,
-    prompt: string,
-    expectedRevisionId: string,
-    limits: AiQuotaLimits,
-    previewPath = '/',
-  ): Promise<OperationRecord> {
-    const at = limits.at ?? new Date();
-    const window = quotaWindow(at);
-    return this.db.transaction(async (tx) => {
-      const [active] = await tx
-        .select({ id: schema.operations.id })
-        .from(schema.operations)
-        .where(
-          and(
-            eq(schema.operations.blogId, blogId),
-            inArray(schema.operations.status, ['queued', 'running']),
-          ),
-        );
-      if (active) throw new Error('Blog already has an active operation');
-      const [blog] = await tx
-        .select({
-          sourceArtifactId: schema.blogs.sourceArtifactId,
-          draftArtifactId: schema.blogs.draftArtifactId,
-          draftDesignRevisionId: schema.blogs.draftDesignRevisionId,
-          contentVersion: schema.blogs.contentVersion,
-        })
-        .from(schema.blogs)
-        .where(and(eq(schema.blogs.id, blogId), eq(schema.blogs.userId, userId)))
-        .for('update');
-      if (!blog?.sourceArtifactId) throw new Error('Sync the content before changing the design');
-      const [base] = await tx
-        .select({ id: schema.themeRevisions.id, config: schema.themeRevisions.config })
-        .from(schema.themeRevisions)
-        .where(
-          and(eq(schema.themeRevisions.blogId, blogId), eq(schema.themeRevisions.active, true)),
-        );
-      if (!base || base.id !== blog.draftDesignRevisionId || base.id !== expectedRevisionId)
-        throw new Error('Active design changed before generation');
-      const op = newOperation(userId, blogId, 'generate_design', {
-        prompt,
-        baseDesign: validateBlogDesignSpecV2(base.config),
-        baseRevisionId: base.id,
-        sourceArtifactId: blog.sourceArtifactId,
-        draftArtifactId: blog.draftArtifactId,
-        draftDesignRevisionId: blog.draftDesignRevisionId,
-        contentVersion: blog.contentVersion,
-        previewPath,
-      });
-      for (const item of [
-        { scope: 'user' as const, subject: userId, limit: limits.userDailyLimit },
-        { scope: 'global' as const, subject: '*', limit: limits.globalDailyLimit },
-      ]) {
-        const [usage] = await tx
-          .insert(schema.aiDailyUsage)
-          .values({ usageDate: window.date, scope: item.scope, subject: item.subject, count: 1 })
-          .onConflictDoUpdate({
-            target: [
-              schema.aiDailyUsage.usageDate,
-              schema.aiDailyUsage.scope,
-              schema.aiDailyUsage.subject,
-            ],
-            set: { count: sql`${schema.aiDailyUsage.count} + 1` },
-          })
-          .returning({ count: schema.aiDailyUsage.count });
-        if (!usage || usage.count > item.limit) throw new AiQuotaExceededError(window.retryAfter);
-      }
-      const [row] = await tx.insert(schema.operations).values(op).returning();
-      await insertOutbox(tx, row.id);
-      return mapOperation(row);
-    });
-  }
-  async createApplyDesignOperation(
-    userId: string,
-    blogId: string,
-    design: unknown,
-    previewPath = '/',
-    source: 'manual' | 'agent' = 'manual',
-  ): Promise<OperationRecord> {
-    const validated = validateBlogDesignSpecV2(design);
-    const blog = await this.getBlog(blogId);
-    if (!blog || blog.userId !== userId || !blog.sourceArtifactId)
-      throw new Error('Sync the content before changing the design');
-    return this.createOperation(userId, blogId, 'apply_design', {
-      design: validated,
-      source,
-      sourceArtifactId: blog.sourceArtifactId,
-      draftArtifactId: blog.draftArtifactId,
-      draftDesignRevisionId: blog.draftDesignRevisionId,
-      contentVersion: blog.contentVersion,
-      previewPath,
-    });
-  }
-  async createActivateDesignOperation(
-    userId: string,
-    blogId: string,
-    designRevisionId: string,
-    previewPath = '/',
-  ): Promise<OperationRecord> {
-    const blog = await this.getBlog(blogId);
-    if (!blog || blog.userId !== userId || !blog.sourceArtifactId)
-      throw new Error('Sync the content before changing the design');
-    const revision = await this.getDesignRevision(designRevisionId, blogId);
-    if (!revision) throw new Error('Design revision not found');
-    return this.createOperation(userId, blogId, 'activate_design', {
-      designRevisionId,
-      sourceArtifactId: blog.sourceArtifactId,
-      draftArtifactId: blog.draftArtifactId,
-      draftDesignRevisionId: blog.draftDesignRevisionId,
-      contentVersion: blog.contentVersion,
-      previewPath,
     });
   }
   async getOperation(id: string, userId?: string): Promise<OperationRecord | null> {
@@ -1466,44 +988,6 @@ export class AppDatabase {
       .where(ownedLease(lease))
       .returning({ id: schema.operations.id });
     if (!row) throw new OperationLeaseLostError();
-  }
-  /**
-   * Stores the theme the AI has written so far beside the progress (merged, not replaced), so the
-   * editor preview can show it before the design is done. It is display-only.
-   */
-  async updateOperationPreview(
-    lease: OperationLease,
-    previewTheme: unknown,
-    previewSeq: number,
-    progressMessage?: string,
-  ): Promise<void> {
-    const patch = { previewTheme, previewSeq, ...(progressMessage ? { progressMessage } : {}) };
-    const [row] = await this.db
-      .update(schema.operations)
-      .set({
-        result: sql`coalesce(${schema.operations.result}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
-        updatedAt: new Date(),
-      })
-      .where(ownedLease(lease))
-      .returning({ id: schema.operations.id });
-    if (!row) throw new OperationLeaseLostError();
-  }
-  /** The theme a running AI design generation has written so far for this blog, if any. */
-  async getRunningPreviewTheme(blogId: string): Promise<unknown> {
-    const [row] = await this.db
-      .select({ result: schema.operations.result })
-      .from(schema.operations)
-      .where(
-        and(
-          eq(schema.operations.blogId, blogId),
-          eq(schema.operations.type, 'generate_design'),
-          eq(schema.operations.status, 'running'),
-        ),
-      )
-      .orderBy(desc(schema.operations.createdAt))
-      .limit(1);
-    const result = row?.result as { previewTheme?: unknown } | null | undefined;
-    return result?.previewTheme;
   }
   async failOperation(lease: OperationLease, message: string): Promise<void> {
     await this.db.transaction(async (tx) => {
@@ -1631,87 +1115,6 @@ export class AppDatabase {
       .where(eq(schema.operationOutbox.id, id));
   }
 
-  async completePublishOperation(
-    lease: OperationLease,
-    artifactId: string,
-    snapshot: ReleaseSnapshot,
-    result: Record<string, unknown>,
-  ): Promise<PublishedReleaseRecord> {
-    const validated = releaseSnapshotSchema.parse(snapshot);
-    return this.db.transaction(async (tx) => {
-      const [operation] = await tx
-        .select()
-        .from(schema.operations)
-        .where(and(ownedLease(lease), eq(schema.operations.type, 'publish')))
-        .for('update');
-      if (!operation) throw new OperationLeaseLostError();
-      const contentVersion = operation.payload.contentVersion;
-      const themeRevisionId = operation.payload.designRevisionId;
-      const draftArtifactId = operation.payload.draftArtifactId;
-      if (
-        !Number.isInteger(contentVersion) ||
-        typeof themeRevisionId !== 'string' ||
-        typeof draftArtifactId !== 'string'
-      )
-        throw new Error('Publish snapshot is invalid');
-      const [blog] = await tx
-        .select({
-          contentVersion: schema.blogs.contentVersion,
-          draftArtifactId: schema.blogs.draftArtifactId,
-          draftDesignRevisionId: schema.blogs.draftDesignRevisionId,
-        })
-        .from(schema.blogs)
-        .where(
-          and(eq(schema.blogs.id, operation.blogId), eq(schema.blogs.userId, operation.userId)),
-        );
-      if (
-        !blog ||
-        blog.contentVersion !== contentVersion ||
-        blog.draftArtifactId !== draftArtifactId ||
-        blog.draftDesignRevisionId !== themeRevisionId
-      )
-        throw new Error('Draft changed before publishing');
-      const [artifact] = await tx
-        .update(schema.artifacts)
-        .set({ state: 'ready', readyAt: new Date() })
-        .where(
-          and(
-            eq(schema.artifacts.id, artifactId),
-            eq(schema.artifacts.blogId, operation.blogId),
-            eq(schema.artifacts.state, 'uploading'),
-          ),
-        )
-        .returning();
-      if (!artifact) throw new Error('Uploading artifact not found');
-      await tx
-        .update(schema.publishedReleases)
-        .set({ active: false })
-        .where(eq(schema.publishedReleases.blogId, operation.blogId));
-      const [release] = await tx
-        .insert(schema.publishedReleases)
-        .values({
-          id: randomUUID(),
-          blogId: operation.blogId,
-          themeRevisionId,
-          contentVersion,
-          snapshot: validated,
-          artifactId,
-          active: true,
-        })
-        .returning();
-      await tx
-        .update(schema.operations)
-        .set({
-          status: 'succeeded',
-          result,
-          errorMessage: null,
-          leaseExpiresAt: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.operations.id, lease.id));
-      return mapRelease(release);
-    });
-  }
   /**
    * Finishes a V3 sync: the blog's details and post list for the dashboard, the new source
    * artifact, and the content snapshot the draft and the next publish use, in one transaction.
@@ -2307,61 +1710,5 @@ export class AppDatabase {
         await tx.delete(schema.rateLimit).where(inArray(schema.rateLimit.key, rateLimitKeys));
       await tx.delete(schema.user).where(eq(schema.user.id, userId));
     });
-  }
-
-  async createPreviewSession(
-    tokenHash: string,
-    userId: string,
-    blogId: string,
-    expiresAt: string,
-    designConfig: BlogDesignSpecV2,
-  ): Promise<void> {
-    const validated = validateBlogDesignSpecV2(designConfig);
-    await this.db.transaction(async (tx) => {
-      await tx
-        .delete(schema.previewSessions)
-        .where(lt(schema.previewSessions.expiresAt, new Date()));
-      await tx.insert(schema.previewSessions).values({
-        tokenHash,
-        userId,
-        blogId,
-        themeConfig: validated,
-        expiresAt: new Date(expiresAt),
-      });
-    });
-  }
-  async getPreviewSession(tokenHash: string): Promise<PreviewSessionRecord | null> {
-    const [row] = await this.db
-      .select()
-      .from(schema.previewSessions)
-      .where(
-        and(
-          eq(schema.previewSessions.tokenHash, tokenHash),
-          gt(schema.previewSessions.expiresAt, new Date()),
-        ),
-      );
-    return row ? mapPreview(row) : null;
-  }
-  async updatePreviewDesign(
-    tokenHash: string,
-    userId: string,
-    blogId: string,
-    config: BlogDesignSpecV2,
-  ): Promise<BlogDesignSpecV2> {
-    const validated = validateBlogDesignSpecV2(config);
-    const [row] = await this.db
-      .update(schema.previewSessions)
-      .set({ themeConfig: validated })
-      .where(
-        and(
-          eq(schema.previewSessions.tokenHash, tokenHash),
-          eq(schema.previewSessions.userId, userId),
-          eq(schema.previewSessions.blogId, blogId),
-          gt(schema.previewSessions.expiresAt, new Date()),
-        ),
-      )
-      .returning();
-    if (!row) throw new Error('Preview session expired or invalid');
-    return validated;
   }
 }
