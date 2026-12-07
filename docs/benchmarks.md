@@ -6,7 +6,7 @@ Numbers are from one run on the machine below; rerun the script to compare, do n
 - Date: 2026-12-07
 - Node v26.12.1, Pagefind 1.5.2
 - CPU: Intel(R) Xeon(R) Processor @ 2.30GHz × 4, memory 16 GiB
-- Content: synthetic posts (`scripts/synthetic.ts`): CJK and English prose, 8 headings, a code block, a task list, math in every fifth post
+- Content: synthetic posts (`src/testing/synthetic.ts`): CJK and English prose, 8 headings, a code block, a task list, math in every fifth post
 - Design: bundled `default` workspace
 - Renders: preview mode, 200 samples after 20 warm-up renders, design already checked
 
@@ -40,6 +40,36 @@ overhead (IPC and copying the workspace and context). *Cached* is a page cache h
 | 10 | 243 | 1.60 / 2.62 | 1.70 / 2.37 | 1.11 / 1.69 | 0.016 / 0.022 |
 | 100 | 257 | 1.36 / 2.12 | 1.53 / 1.98 | 1.06 / 1.88 | 0.016 / 0.023 |
 | 1000 | 228 | 1.36 / 1.73 | 1.67 / 2.00 | 1.33 / 1.66 | 0.015 / 0.020 |
+
+## Studio: edit to visible preview
+
+Measured by `pnpm --filter @vibelog/studio smoke` (`packages/studio/scripts/studio-smoke.ts`).
+The Studio and the preview run locally on two origins, the editor in headless Chromium.
+
+- Each sample appends one CSS rule to `styles/theme.css` in the editor. The script then waits
+  until the preview frame reports the new design (`vibe:page`, sent after the stylesheet loaded)
+  and checks the new background color in the frame.
+- *Transaction*: from the start of the `changes` request (the browser's resource timing) to that
+  report. It covers validating the transaction (compiling the design and rendering one route of
+  each kind, ADR-014), the response, the frame's `location.replace`, and rendering and loading
+  the page.
+- *After typing*: from the input to that report. It adds the Studio's 250 ms pause before it
+  sends an edit.
+- 30 samples after 3 warm-up edits, on the machine above.
+
+| Posts | Route | Transaction p50 / p95 (ms) | After typing p50 / p95 (ms) |
+| ---: | --- | ---: | ---: |
+| 6 (fixture) | `/` | 37.1 / 41.7 | 336.1 / 344.0 |
+| 6 (fixture) | `/blog/markdown-fidelity/` | 36.2 / 46.1 | 337.9 / 359.2 |
+| 1000 | `/` | 60.8 / 74.2 | 362.1 / 378.1 |
+| 1000 | `/blog/post-1000/` | 62.3 / 74.8 | 371.4 / 387.6 |
+
+With 1,000 posts the transaction takes about 25 ms longer, at both routes. Profiling the
+transaction alone (median of 30, not a separate table) put almost all of it in one
+representative route: a tag page lists every post of its tag, about 400 posts per tag in the
+synthetic content (render 22.6 ms, against 0.9 ms with 6 posts). The transaction now checks the
+smallest tag, which helps real blogs whose tag sizes vary. In the synthetic content every tag is
+large, so the numbers above do not show that.
 
 ## Against the current V2 (Astro) build
 

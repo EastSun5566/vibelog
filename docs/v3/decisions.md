@@ -401,3 +401,76 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 - **Operations**: adding the check validates existing rows under a short exclusive lock. With
   the current table size that is negligible. For a large table, `NOT VALID` plus `VALIDATE`
   would be the alternative.
+
+## ADR-020: The Studio and the preview are two apps on two origins
+
+- **Decision**: a new private package, `@vibelog/studio`, holds two Hono apps:
+  - `createStudioApp` serves the Studio page, its client bundle and a JSON API over the
+    engine's preview service (`createPreviewService`, `packages/engine/src/preview/`).
+  - `createPreviewApp` serves only capability URLs, `/s/<token>/<sequence>/<site path>`.
+  - The application mounts them on two hosts in Phase 7. Until then
+    `packages/studio/scripts/host.ts` runs both locally, on different hostnames and ports, with
+    in-memory stores.
+- **Preview origin** (extends ADR-009). Every response:
+  - repeats the page CSP as a header, adding `frame-ancestors <studio>` and `sandbox allow-scripts`.
+    A preview is an opaque origin even when opened directly, and only the Studio can frame it.
+  - sends `Referrer-Policy: no-referrer`, so the token does not leak to other hosts;
+  - sends `Access-Control-Allow-Origin: *` without credentials;
+  - sets and reads no cookies;
+  - sends `Cache-Control: no-store`, except for hashed theme CSS and Pagefind files.
+- **Capability token**: 32 random bytes, base64url. Only its SHA-256 is stored, with the session.
+  It expires with the session (2 hours by default). The sequence in the URL picks one of the last
+  few workspace states. An older one answers 410, so a stale frame can never show a design newer
+  than its URL.
+- **On-demand rendering**: the service renders only the requested route, with the session's
+  current workspace and the snapshot pinned when the session opened. Pages, compiled designs and
+  routes are cached by the renderer (ADR-012). A Pagefind index is built per content snapshot,
+  lazily, with a small LRU. Nothing is built for the whole site.
+- **Preview runtime**: in preview mode with a base path, the renderer adds one platform script,
+  `/__vibe/preview.js`. It is the only difference from production besides `noindex` and the path
+  prefix (tested). The runtime:
+  - posts `vibe:page {path, title, sequence}` and throttled `vibe:scroll {y}` to the Studio's
+    origin;
+  - accepts only `vibe:scroll-to {y}` from the parent window with the Studio's origin;
+  - cancels clicks on links that leave the preview prefix.
+
+  The Studio accepts a message only if `event.source` is its own frame and the origin is
+  `"null"`, and it validates every field (`src/client/protocol.ts`).
+- **Studio origin**:
+  - CSP: `script-src 'self'`; `frame-src` is the preview origin only; `connect-src 'self'`;
+    `frame-ancestors 'none'`.
+  - Every write must carry `Origin: <studio>` and a JSON body. This refuses cross-site forms
+    and requests from the opaque preview origin.
+  - Authentication is a port (`authenticate(request)`); the app supplies its session check in
+    Phase 7.
+- **Client**: React and CodeMirror 6, bundled by esbuild into one module (`scripts/build-client.ts`),
+  the same tooling as the app's browser code (no Vite).
+- **Rejected**:
+  - Serving previews from the Studio origin with `allow-same-origin`: design output would then
+    run with the writer's cookies.
+  - A cookie on the preview host: an opaque origin cannot send it.
+  - `srcdoc` frames: they would need inline scripts and lose real URLs, relative links and
+    Pagefind.
+
+## ADR-021: Edits apply to a session; Save commits a revision; undo walks committed revisions
+
+- **Decision**:
+  - **Edits**: the Studio sends edits as workspace transactions (ADR-014), one per pause in
+    typing (250 ms), with the session's expected sequence. A transaction that fails validation
+    changes nothing. Its diagnostics go to the Diagnostics panel and the editor gutter, and the
+    text stays in the editor buffer. A conflict makes the client adopt the newer session and
+    send its buffers again.
+  - **Save** commits the session's workspace as a new revision whose parent is the session's
+    base, then moves the draft pointer with a compare-and-swap. If another session moved the
+    draft, Save fails with `draft-changed` and nothing is lost from the session.
+  - **Undo** moves the draft pointer to the base revision's parent. **Redo** follows a stack of
+    undone revisions kept in the session; Save clears that stack. Both need the session to be
+    saved first, or an explicit `discard`, which the Studio asks the writer to confirm.
+  - **Restore** saves the chosen revision's workspace as a new revision (history is never
+    rewritten). Undo after a restore returns to the revision before it.
+  - **Diff** shows the changes from a revision's parent.
+- **Why**: typing should not create hundreds of revisions, and the draft must only ever hold
+  designs that passed validation and that the writer chose to keep. Undo and redo stay
+  meaningful across AI and manual changes, because both commit revisions the same way.
+- **Editor undo** (Ctrl+Z inside CodeMirror) is separate: it edits the buffer, which is applied as a
+  transaction like any other edit.
