@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "site": {
+    "title": "Fixture Journal",
+    "description": "This is a test author bio. The author writes amazing blog posts for testing purposes.",
+    "language": "zh-Hant"
+  },
+  "author": {
+    "name": "Test Author",
+    "bio": "This is a test author bio. The author writes amazing blog posts for testing purposes."
+  },
+  "contentProfile": {
+    "postCount": 6,
+    "tagCount": 7,
+    "averageLength": "short",
+    "codeUsage": "frequent",
+    "imageUsage": "some",
+    "mathUsage": "some"
+  }
+}

@@ -281,18 +281,65 @@ function providerRequestError(
   );
 }
 
+/**
+ * The provider's model collection and model, with VibeLog's provider names (legacy Azure name,
+ * keyless local Ollama). Throws for an unsupported provider or unknown model.
+ */
+export function resolveAiModel(
+  name: string,
+  modelId: string,
+  models: Models = defaultModels(name, modelId),
+): { models: Models; model: Model<Api> } {
+  if (!getAiProviderNames().includes(name) && !models.getProvider(name))
+    throw new Error(`Unsupported AI provider: ${name}`);
+  const model = models.getModel(providerId(name), modelId);
+  if (!model) throw new Error(`Unknown AI model: ${name}@${modelId}`);
+  return { models, model };
+}
+
+/**
+ * Request options for one model call with VibeLog's provider settings, and how to turn a failure
+ * of that call into an `AiProviderRequestError` (kind, retryable, HTTP status; no secrets).
+ */
+export function aiRequest(
+  name: string,
+  sessionId: string,
+  signal: AbortSignal,
+): {
+  options: SimpleStreamOptions;
+  failure: (error: unknown) => AiProviderRequestError;
+} {
+  const metadata: ProviderRequestMetadata = { networkFailure: false };
+  const openCode = OPENCODE_PROVIDERS.has(name);
+  return {
+    options: {
+      temperature: 0.2,
+      signal,
+      env: requestEnv(name),
+      ...(openCode
+        ? {
+            fetch: requestMetadataFetch(metadata),
+            maxRetries: 0,
+            sessionId,
+            headers: { 'user-agent': VIBELOG_USER_AGENT },
+          }
+        : {}),
+    },
+    failure: (error) => providerRequestError(error, metadata, signal),
+  };
+}
+
 export class PiAiProvider implements AiProvider {
   readonly model: Model<Api>;
+  private readonly models: Models;
   constructor(
     readonly name: string,
     readonly modelId: string,
-    private readonly models: Models = defaultModels(name, modelId),
+    models?: Models,
   ) {
-    if (!getAiProviderNames().includes(name) && !models.getProvider(name))
-      throw new Error(`Unsupported AI provider: ${name}`);
-    const model = models.getModel(providerId(name), modelId);
-    if (!model) throw new Error(`Unknown AI model: ${name}@${modelId}`);
-    this.model = model;
+    const resolved = resolveAiModel(name, modelId, models);
+    this.models = resolved.models;
+    this.model = resolved.model;
     logger.info(`AI provider: ${name} (${modelId})`);
   }
   private async generateOnce(
@@ -311,21 +358,7 @@ export class PiAiProvider implements AiProvider {
     };
     const startedAt = Date.now();
     let response;
-    const openCode = OPENCODE_PROVIDERS.has(this.name);
-    const requestMetadata: ProviderRequestMetadata = { networkFailure: false };
-    const options = {
-      temperature: 0.2,
-      signal,
-      env: requestEnv(this.name),
-      ...(openCode
-        ? {
-            fetch: requestMetadataFetch(requestMetadata),
-            maxRetries: 0,
-            sessionId,
-            headers: { 'user-agent': VIBELOG_USER_AGENT },
-          }
-        : {}),
-    };
+    const { options, failure } = aiRequest(this.name, sessionId, signal);
     try {
       if (onPartialTheme) {
         // Same request as complete(), read as it arrives so the theme can be shown early.
@@ -347,29 +380,26 @@ export class PiAiProvider implements AiProvider {
         response = await this.models.complete(this.model, context, options);
       }
     } catch (error) {
-      throw providerRequestError(error, requestMetadata, signal);
+      throw failure(error);
     }
     if (response.stopReason === 'error' || response.stopReason === 'aborted') {
-      const failure = providerRequestError(
-        response.errorMessage ?? response.stopReason,
-        requestMetadata,
-        signal,
-      );
+      const failed = failure(response.errorMessage ?? response.stopReason);
       if (
-        failure instanceof AiProviderTimeoutError ||
-        failure.kind === 'cancelled' ||
-        failure.kind === 'configuration' ||
-        failure.kind === 'network'
+        failed instanceof AiProviderTimeoutError ||
+        failed.kind === 'cancelled' ||
+        failed.kind === 'configuration' ||
+        failed.kind === 'network'
       )
-        throw failure;
-      if (requestMetadata.status === undefined || requestMetadata.status < 400) {
-        throw new AiProviderRequestError(failure.message, {
-          cause: failure,
+        throw failed;
+      // `status` is the HTTP status the provider answered with, when it answered at all.
+      if (failed.status === undefined || failed.status < 400) {
+        throw new AiProviderRequestError(failed.message, {
+          cause: failed,
           kind: 'upstream',
           retryable: true,
         });
       }
-      throw failure;
+      throw failed;
     }
     logger.info(
       JSON.stringify({

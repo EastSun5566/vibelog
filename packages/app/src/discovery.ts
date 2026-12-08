@@ -60,7 +60,7 @@ export function llmsTxt(origin: string, cliVersion?: string): string {
           '',
           '## CLI',
           '',
-          `- [@vibelog/cli](${CLI_PACKAGE_URL}): Run \`npx --yes @vibelog/cli@${cliVersion}\`; it handles login, context, design validation and builds.`,
+          `- [@vibelog/cli](${CLI_PACKAGE_URL}): Run \`npx --yes @vibelog/cli@${cliVersion}\`; it handles login, context, design files and validation, sync and publishing.`,
         ]
       : []),
     '',

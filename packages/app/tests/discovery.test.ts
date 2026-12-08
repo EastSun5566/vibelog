@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { S3ArtifactStore } from '../src/adapters/s3-artifact-store.js';
+import { createArtifactStore } from '../src/adapters/artifact-store.js';
 import { AgentRepository } from '../src/agent/repository.js';
 import { agentRoutes } from '../src/agent/routes.js';
 import type { AppVariables } from '../src/auth.js';
@@ -15,6 +15,7 @@ import {
   llmsTxt,
 } from '../src/discovery.js';
 import { createApp } from '../src/index.js';
+import type { V3Runtime } from '../src/v3/runtime.js';
 
 const origin = 'https://vibelog.example';
 const baseConfig = loadAppConfig({
@@ -37,9 +38,10 @@ function app(agentCliVersion?: string) {
   return createApp({
     config: { ...baseConfig, agentCliVersion },
     database,
-    artifactStore: new S3ArtifactStore(baseConfig.objectStore),
+    artifactStore: createArtifactStore(baseConfig.objectStore),
     emailSender: { sendMagicLink: () => Promise.resolve() },
     dispatcher: { dispatch: () => Promise.resolve(0) },
+    v3: {} as V3Runtime,
   }).app;
 }
 
@@ -59,9 +61,13 @@ function agentApi(canPublish = false) {
     interval: 5,
     canPublish: false,
   });
-  const routes = agentRoutes(database, { dispatch: () => Promise.resolve(0) }, origin, {
-    betterAuthSecret: baseConfig.betterAuthSecret,
-  });
+  const routes = agentRoutes(
+    database,
+    { dispatch: () => Promise.resolve(0) },
+    origin,
+    { betterAuthSecret: baseConfig.betterAuthSecret, appOrigin: origin },
+    {} as V3Runtime,
+  );
   const parent = new Hono<{ Variables: AppVariables }>();
   parent.use('*', async (c, next) => {
     c.set('requestId', 'request');
@@ -74,6 +80,10 @@ function agentApi(canPublish = false) {
 const token = { Authorization: `Bearer vl_agent_${'a'.repeat(43)}` };
 const key = { 'Idempotency-Key': 'k'.repeat(16) };
 const jsonType = { 'Content-Type': 'application/json' };
+const designChanges = JSON.stringify({
+  baseRevisionId: '11111111-1111-4111-8111-111111111111',
+  changes: [{ type: 'delete', path: 'styles/old.css' }],
+});
 async function errorOf(response: Response) {
   return {
     status: response.status,
@@ -83,11 +93,11 @@ async function errorOf(response: Response) {
 
 describe('discovery documents', () => {
   it('writes llms.txt in the llmstxt.org shape and hides the CLI when it is disabled', () => {
-    const enabled = llmsTxt(origin, '0.5.0');
+    const enabled = llmsTxt(origin, '1.0.0');
     expect(enabled.startsWith('# VibeLog\n\n> ')).toBe(true);
     expect(enabled).toContain('## Docs');
     expect(enabled).toContain(`(${origin}/agent-setup/prompt.md)`);
-    expect(enabled).toContain('npx --yes @vibelog/cli@0.5.0');
+    expect(enabled).toContain('npx --yes @vibelog/cli@1.0.0');
     expect(enabled).toContain(`(${origin}/openapi.json)`);
     for (const [, url] of enabled.matchAll(/\]\((https?:\/\/[^)]+)\)/gu))
       expect(
@@ -102,13 +112,13 @@ describe('discovery documents', () => {
   });
 
   it('lists the agent API in an RFC 9727 linkset', () => {
-    const catalog = apiCatalog(origin, '0.5.0');
+    const catalog = apiCatalog(origin, '1.0.0');
     expect(catalog.linkset[0]).toEqual({
       anchor: `${origin}/.well-known/api-catalog`,
-      item: [{ href: `${origin}/api/agent/v1` }],
+      item: [{ href: `${origin}/api/agent/v2` }],
     });
     expect(catalog.linkset[1]).toMatchObject({
-      anchor: `${origin}/api/agent/v1`,
+      anchor: `${origin}/api/agent/v2`,
       'service-desc': [{ href: `${origin}/openapi.json` }],
       status: [{ href: `${origin}/health` }],
     });
@@ -116,8 +126,8 @@ describe('discovery documents', () => {
   });
 
   it('publishes the agent instructions as a skill whose digest covers the served bytes', () => {
-    const skill = agentSkill(origin, '0.5.0');
-    const index = agentSkillsIndex(origin, '0.5.0');
+    const skill = agentSkill(origin, '1.0.0');
+    const index = agentSkillsIndex(origin, '1.0.0');
     expect(index.$schema).toBe(AGENT_SKILLS_SCHEMA);
     expect(index.skills).toEqual([
       {
@@ -132,7 +142,7 @@ describe('discovery documents', () => {
     expect(skill.description.length).toBeLessThanOrEqual(1024);
     const [, frontmatter, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/u.exec(skill.markdown) ?? [];
     expect(frontmatter).toBe(`name: vibelog\ndescription: ${JSON.stringify(skill.description)}`);
-    expect(body).toContain('npx --yes @vibelog/cli@0.5.0');
+    expect(body).toContain('npx --yes @vibelog/cli@1.0.0');
   });
 });
 
@@ -142,7 +152,7 @@ describe('generated OpenAPI document', () => {
     parameters?: { name: string; in: string }[];
   }
   async function document() {
-    const response = await app('0.5.0').request('/openapi.json', {
+    const response = await app('1.0.0').request('/openapi.json', {
       headers: { Host: 'localhost:3000' },
     });
     expect(response.status).toBe(200);
@@ -157,7 +167,7 @@ describe('generated OpenAPI document', () => {
   it('describes every agent route and only the pairing routes are anonymous', async () => {
     const spec = await document();
     expect(spec.openapi).toBe('3.1.0');
-    expect(spec.servers).toEqual([{ url: 'http://localhost:3000/api/agent/v1' }]);
+    expect(spec.servers).toEqual([{ url: 'http://localhost:3000/api/agent/v2' }]);
     expect(spec.components.securitySchemes.agentToken).toMatchObject({
       type: 'http',
       scheme: 'bearer',
@@ -165,9 +175,13 @@ describe('generated OpenAPI document', () => {
     const documented = Object.entries(spec.paths).flatMap(([path, operations]) =>
       Object.keys(operations).map((method) => `${method.toUpperCase()} ${path}`),
     );
-    const registered = agentRoutes(database, { dispatch: () => Promise.resolve(0) }, origin, {
-      betterAuthSecret: baseConfig.betterAuthSecret,
-    })
+    const registered = agentRoutes(
+      database,
+      { dispatch: () => Promise.resolve(0) },
+      origin,
+      { betterAuthSecret: baseConfig.betterAuthSecret, appOrigin: origin },
+      {} as V3Runtime,
+    )
       .routes.filter(
         ({ method, path }) => ['GET', 'POST', 'DELETE'].includes(method) && path !== '/*',
       )
@@ -243,9 +257,16 @@ describe('agent API errors keep their codes', () => {
       status: 400,
       code: 'invalid_pairing',
     });
-    const invalid = await post('/design/validate', '{"design":{}}', plain);
-    expect(invalid.status).toBe(422);
-    expect(await invalid.json()).toMatchObject({ valid: false });
+    // A well-formed body reaches the handler, which finds no blog.
+    vi.spyOn(database, 'getBlogForUser').mockResolvedValue(null);
+    expect(await errorOf(await post('/design/validate', designChanges, plain))).toEqual({
+      status: 404,
+      code: 'blog_not_found',
+    });
+    expect(await errorOf(await post('/design/validate', '{"design":{}}', plain))).toEqual({
+      status: 400,
+      code: 'invalid_input',
+    });
     expect(await errorOf(await post('/design/validate', 'garbage', {}))).toEqual({
       status: 400,
       code: 'invalid_input',
@@ -304,9 +325,16 @@ describe('agent API errors keep their codes', () => {
       status: 400,
       code: 'invalid_input',
     });
-    const invalid = await post('/design/validate', jsonType, '{"design":{}}');
-    expect(invalid.status).toBe(422);
-    expect(await invalid.json()).toMatchObject({ valid: false });
+    // The retired IR v2 envelope is not a design change.
+    expect(await errorOf(await post('/design/validate', jsonType, '{"design":{}}'))).toEqual({
+      status: 400,
+      code: 'invalid_input',
+    });
+    expect(
+      await errorOf(
+        await post('/design', { ...jsonType, ...key }, '{"stateVersion":"x","design":{}}'),
+      ),
+    ).toEqual({ status: 400, code: 'invalid_input' });
     expect(await errorOf(await api.request('/session'))).toEqual({
       status: 401,
       code: 'agent_unauthorized',
@@ -314,8 +342,40 @@ describe('agent API errors keep their codes', () => {
   });
 });
 
+describe('retired agent API v1', () => {
+  it('still signs older CLIs in and out, and tells them to update for everything else', async () => {
+    const request = (path: string, method = 'GET') =>
+      app('1.0.0').request(`/api/agent/v1${path}`, {
+        method,
+        headers: { Host: 'localhost:3000', ...token, ...jsonType, ...key },
+        body: method === 'POST' ? '{}' : undefined,
+      });
+    for (const [path, method] of [
+      ['/context', 'GET'],
+      ['/design/contract', 'GET'],
+      ['/design', 'POST'],
+      ['/publish', 'POST'],
+      ['/operations/11111111-1111-4111-8111-111111111111', 'GET'],
+    ] as const) {
+      const response = await request(path, method);
+      expect(response.status, path).toBe(410);
+      const body = (await response.json()) as { error: { code: string; message: string } };
+      expect(body.error.code).toBe('api_version_retired');
+      expect(body.error.message).toContain('http://localhost:3000/api/agent/v2');
+    }
+    // The session route is the same handler as v2's: a malformed token is unauthorized.
+    const session = await app('1.0.0').request('/api/agent/v1/session', {
+      headers: { Host: 'localhost:3000', Authorization: 'Bearer not-a-token' },
+    });
+    expect(await errorOf(session)).toEqual({
+      status: 401,
+      code: 'agent_unauthorized',
+    });
+  });
+});
+
 describe('discovery routes', () => {
-  const get = (path: string, version: string | null = '0.5.0', method = 'GET') =>
+  const get = (path: string, version: string | null = '1.0.0', method = 'GET') =>
     app(version ?? undefined).request(path, { method, headers: { Host: 'localhost:3000' } });
 
   it('serves each document with its media type and a public cache', async () => {
@@ -345,7 +405,7 @@ describe('discovery routes', () => {
   });
 
   it('answers HEAD on the API catalog with its Link header', async () => {
-    const response = await get('/.well-known/api-catalog', '0.5.0', 'HEAD');
+    const response = await get('/.well-known/api-catalog', '1.0.0', 'HEAD');
     expect(response.status).toBe(200);
     expect(response.headers.get('link')).toBe('</.well-known/api-catalog>; rel="api-catalog"');
   });

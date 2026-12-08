@@ -7,10 +7,10 @@ import { emailRateLimitKey } from '../src/auth.js';
 import { loadAppConfig } from '../src/config.js';
 import { AppDatabase } from '../src/database.js';
 import { createApp } from '../src/index.js';
-import { hashToken } from '../src/security/crypto.js';
-import { S3ArtifactStore } from '../src/adapters/s3-artifact-store.js';
+import { createArtifactStore } from '../src/adapters/artifact-store.js';
 import type { TransactionalEmailSender } from '../src/ports/transactional-email.js';
-import { account, blogs, rateLimit, session, user, verification } from '../src/schema.js';
+import { account, rateLimit, session, user, verification } from '../src/schema.js';
+import type { V3Runtime } from '../src/v3/runtime.js';
 
 const url = process.env.TEST_DATABASE_URL;
 describe.skipIf(!url)('browser authentication', () => {
@@ -33,9 +33,10 @@ describe.skipIf(!url)('browser authentication', () => {
     createApp({
       config,
       database: db,
-      artifactStore: new S3ArtifactStore(config.objectStore),
+      artifactStore: createArtifactStore(config.objectStore),
       emailSender: { sendMagicLink: send },
       dispatcher: { dispatch: () => Promise.resolve(0) },
+      v3: {} as V3Runtime,
     }).app;
   const app = makeApp(database);
   const secondApp = makeApp(secondDatabase);
@@ -184,25 +185,14 @@ describe.skipIf(!url)('browser authentication', () => {
         },
         {},
       );
-      const previewToken = randomUUID();
-      await database.createPreviewSession(
-        hashToken(previewToken),
-        info.user.id,
-        blog.id,
-        '2099-01-01',
-        design.config,
-      );
       await database.verifyBlogHackmd(info.user.id, blog.id, blog.hackmdUsername);
-      if (conflict === 'draft_not_ready')
-        await database.db
-          .update(blogs)
-          .set({ draftDesignRevisionId: null })
-          .where(eq(blogs.id, blog.id));
-      else await database.createSyncOperation(info.user.id, blog.id, {});
+      // Without a V3 draft (the dashboard prepares one), or with other work queued.
+      if (conflict === 'operation_in_progress')
+        await database.createSyncOperation(info.user.id, blog.id, {});
       const response = await app.request('/actions/publish', {
         method: 'POST',
         headers: { ...headers, Cookie: cookie, Accept: 'application/json' },
-        body: new URLSearchParams({ csrfToken: info.csrfToken, previewToken }),
+        body: new URLSearchParams({ csrfToken: info.csrfToken, expectedLiveId: '' }),
       });
       expect(response.status).toBe(409);
       expect(await response.json()).toHaveProperty(
@@ -306,9 +296,10 @@ describe.skipIf(!url)('browser authentication', () => {
           githubClientSecret: 'test-github-secret',
         },
         database,
-        artifactStore: new S3ArtifactStore(config.objectStore),
+        artifactStore: createArtifactStore(config.objectStore),
         emailSender: { sendMagicLink: send },
         dispatcher: { dispatch: () => Promise.resolve(0) },
+        v3: {} as V3Runtime,
       });
       const context = await configured.auth.$context;
       const provider = context.socialProviders.find((item) => item.id === providerId);

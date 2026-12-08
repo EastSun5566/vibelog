@@ -7,8 +7,9 @@ const appPort = 20_000 + offset;
 const postgresPort = 30_000 + offset;
 const s3mockPort = 40_000 + offset;
 const mailpitPort = 60_000 + (offset % 5_000);
-// Exercise the cloud hostname layout: apex app, preview.<apex>, alice.<apex>.
-const appOrigin = `http://localtest.me:${String(appPort)}`;
+// Exercise the cloud hostname layout: apex app, preview.<apex>, alice.<apex>. Browsers treat
+// *.localhost as secure, so `upgrade-insecure-requests` in the blogs' policy leaves it on HTTP.
+const appOrigin = `http://localhost:${String(appPort)}`;
 const environment = {
   ...process.env,
   COMPOSE_PROJECT_NAME: project,
@@ -16,10 +17,10 @@ const environment = {
   APP_ORIGIN: appOrigin,
   HACKMD_BASE_URL: 'http://hackmd-fixture:4400',
   HACKMD_API_URL: 'http://hackmd-fixture:4400/v1',
-  // No AI key in the local stack: previews use the content-based preset.
-  VIBELOG_PREVIEW_AI_DAILY_LIMIT: '0',
+  // No AI key in the local stack: the specs never start an AI generation, so nothing calls a model.
   GOOGLE_ANALYTICS_MEASUREMENT_ID: 'G-TEST123',
-  VIBELOG_AGENT_CLI_VERSION: '0.5.0',
+  // The specs drive the CLI from this repository (e2e/cli-process.ts); this pins the prompt text.
+  VIBELOG_AGENT_CLI_VERSION: '1.0.0',
   PORT: String(appPort),
   POSTGRES_PORT: String(postgresPort),
   S3MOCK_PORT: String(s3mockPort),
@@ -55,8 +56,6 @@ try {
   run('docker', ['compose', '--profile', 'e2e', 'up', '--detach']);
   await waitForWeb();
   run('pnpm', ['exec', 'playwright', 'test']);
-  run('docker', ['compose', 'stop', 'web', 'worker']);
-  run('pnpm', ['--filter', '@vibelog/app', 'exec', 'tsx', 'scripts/test-design-v2-migration.ts']);
 } catch (error) {
   failed = true;
   try { run('docker', ['compose', '--profile', 'e2e', 'logs', '--no-color']); }

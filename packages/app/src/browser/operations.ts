@@ -18,14 +18,6 @@ async function poll(
   successUrl = '/editor',
   trigger?: HTMLElement | null,
 ): Promise<'succeeded' | 'failed'> {
-  let shownSeq = 0;
-  // Swaps the preview's stylesheet in place, so the page doesn't reload while the AI writes.
-  const showCss = (href: string) => {
-    const preview = dom.currentPreview();
-    const origin = dom.currentPreviewOrigin();
-    if (preview?.contentWindow && origin)
-      preview.contentWindow.postMessage({ type: 'vibelog-preview-css', href }, origin);
-  };
   while (true) {
     const response = await fetch(url, {
       headers: { accept: 'application/json' },
@@ -34,10 +26,6 @@ async function poll(
     const payload = await readPayload(response);
     if (!response.ok) throw new Error(payload.error?.message ?? 'Could not read progress');
     dom.updateProgress(statusNode, payload.progress);
-    if (typeof payload.previewSeq === 'number' && payload.previewSeq > shownSeq) {
-      shownSeq = payload.previewSeq;
-      showCss(`/design.css?ai=${String(shownSeq)}`);
-    }
     dom.showStatus(statusNode, payload.message ?? 'Working…', payload.status);
     if (payload.status === 'succeeded') {
       await sleep(350);
@@ -46,11 +34,7 @@ async function poll(
       else window.location.assign(successUrl);
       return 'succeeded';
     }
-    if (payload.status === 'failed') {
-      // Back to the saved design if a partial theme was showing.
-      if (shownSeq > 0) showCss('/design.css');
-      return 'failed';
-    }
+    if (payload.status === 'failed') return 'failed';
     await sleep(1000);
   }
 }
@@ -76,7 +60,6 @@ export function initializeOperations(root: ClientRoot, dom: EditorDom): void {
       form.setAttribute('aria-busy', 'true');
       for (const item of buttons) item.disabled = true;
       if (button) button.textContent = 'Working…';
-      dom.rememberPreviewPath(dom.getPreviewPath());
       dom.updateProgress(statusNode);
       dom.showStatus(statusNode, 'Submitted and waiting…', 'queued');
       const action = button?.hasAttribute('formaction') ? button.formAction : form.action;
@@ -147,7 +130,6 @@ export function initializeEditorSubmits(root: ClientRoot, dom: EditorDom): void 
         button.disabled = true;
         button.textContent = 'Saving…';
       }
-      dom.rememberPreviewPath(dom.getPreviewPath());
       void fetch(form.action, {
         method: 'POST',
         body,

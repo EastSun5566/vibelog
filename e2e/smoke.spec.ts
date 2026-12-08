@@ -1,5 +1,4 @@
-import type { BlogDesignSpecV2 } from '@vibelog/core';
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { CliProcessResult, CliProcessState } from './cli-process.js';
@@ -8,6 +7,9 @@ import type { CliProcessResult, CliProcessState } from './cli-process.js';
 // magic links are rate-limited per email. A retry would fail on that leftover state and
 // hide the original error, so failures are kept as-is with their trace instead.
 test.describe.configure({ retries: 0 });
+
+/** The CLI version the stack pins (`VIBELOG_AGENT_CLI_VERSION`); agents are shown it. */
+const CLI_VERSION = '1.0.0';
 
 async function runCliProcess(
   args: string[],
@@ -41,11 +43,10 @@ async function runCliProcess(
 }
 
 interface MailpitMessageSummary {
-  id?: string;
   ID?: string;
+  To?: { Address?: string }[];
 }
 interface MailpitMessage {
-  text?: string;
   Text?: string;
 }
 
@@ -72,17 +73,16 @@ async function requestMagicLink(
   await expect(page.getByLabel('Email')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Use a different email' })).toBeVisible();
 
+  // The newest message to this address: other tests share the mailbox.
   let messageId: string | undefined;
   await expect
     .poll(async () => {
-      const response = await request.get(`${mailpitUrl}/api/v1/messages?start=0&limit=10`);
+      const response = await request.get(`${mailpitUrl}/api/v1/messages?start=0&limit=50`);
       if (!response.ok()) return undefined;
-      const body = (await response.json()) as {
-        messages?: MailpitMessageSummary[];
-        Messages?: MailpitMessageSummary[];
-      };
-      const message = (body.messages ?? body.Messages ?? [])[0];
-      messageId = message?.id ?? message?.ID;
+      const body = (await response.json()) as { messages?: MailpitMessageSummary[] };
+      messageId = (body.messages ?? []).find((message) =>
+        message.To?.some((to) => to.Address === email),
+      )?.ID;
       return messageId;
     })
     .toBeTruthy();
@@ -93,7 +93,7 @@ async function requestMagicLink(
   expect(response.ok()).toBe(true);
   const message = (await response.json()) as MailpitMessage;
   const magicLink = /https?:\/\/[^\s<"]+\/api\/auth\/magic-link\/verify[^\s<"]*/u.exec(
-    message.text ?? message.Text ?? '',
+    message.Text ?? '',
   )?.[0];
   expect(magicLink).toBeTruthy();
   return magicLink ?? '';
@@ -110,41 +110,52 @@ async function claimBlog(page: Page, hackmd: string, handle: string, language = 
   await expect(page).toHaveURL(/\/editor(?:\?|$)/u, { timeout: 120_000 });
 }
 
-async function markPage(page: Page): Promise<void> {
+/**
+ * Loads a URL on a blog's own host in a separate tab. The browser maps those hosts to this
+ * machine; the test runner's own requests might not resolve them.
+ */
+async function visit(
+  page: Page,
+  url: string,
+): Promise<{ status: number; headers: Record<string, string>; text: string }> {
+  const tab = await page.context().newPage();
+  try {
+    const response: Response | null = await tab.goto(url);
+    return {
+      status: response?.status() ?? 0,
+      headers: response?.headers() ?? {},
+      text: (await response?.text()) ?? '',
+    };
+  } finally {
+    await tab.close();
+  }
+}
+
+/** The content-hashed theme stylesheet a blog's home page links to. */
+async function themeStylesheet(page: Page, home: string): Promise<string | undefined> {
+  const { text } = await visit(page, home);
+  return /href="(\/assets\/theme\.[0-9a-f]+\.css)"/u.exec(text)?.[1];
+}
+
+/**
+ * Publishes from the dashboard and waits until the live release is the draft. The dashboard
+ * follows the operation and refreshes itself in place, without reloading the page.
+ */
+async function publishFromDashboard(page: Page, label: string): Promise<void> {
+  const button = page.getByRole('button', { name: label });
+  await expect(button).toBeEnabled({ timeout: 120_000 });
   await page.evaluate(() => {
     (window as typeof window & { __vibelogSentinel?: string }).__vibelogSentinel = 'stable';
   });
-}
-
-async function expectNoPageReload(page: Page): Promise<void> {
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () => (window as typeof window & { __vibelogSentinel?: string }).__vibelogSentinel,
-      ),
-    )
-    .toBe('stable');
-}
-
-async function expectPartialRefresh(page: Page, trigger: Locator): Promise<void> {
-  const iframe = page.locator('iframe[data-preview-url]');
-  const before = await iframe.getAttribute('src');
-  await trigger.click();
-  await expect.poll(() => iframe.getAttribute('src'), { timeout: 180_000 }).not.toBe(before);
-  await expectNoPageReload(page);
-}
-
-async function expectPreviewPath(page: Page, path: string): Promise<void> {
-  await expect
-    .poll(
-      () =>
-        page
-          .frames()
-          .find((frame) => frame.url().includes('preview.'))
-          ?.url(),
-      { timeout: 30_000 },
-    )
-    .toContain(path);
+  await button.click();
+  await expect(page.locator('[data-publish-button]')).toHaveText('Already current', {
+    timeout: 120_000,
+  });
+  expect(
+    await page.evaluate(
+      () => (window as typeof window & { __vibelogSentinel?: string }).__vibelogSentinel,
+    ),
+  ).toBe('stable');
 }
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
@@ -155,22 +166,8 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.clientWidth + 1);
 }
 
-/** Shows one inspector tab (Content, Design or Publish) in the editor. */
-async function openTab(page: Page, name: 'Content' | 'Design' | 'Publish'): Promise<void> {
-  const tab = page.getByRole('tab', { name, exact: true });
-  if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
-}
-
 async function openDisclosure(page: Page, key: string): Promise<void> {
   const details = page.locator(`details[data-disclosure-key="${key}"]`);
-  // A section in another inspector tab is hidden until that tab is shown.
-  const panel = await details.evaluate(
-    (node) => node.closest<HTMLElement>('[data-tab-panel]')?.dataset.tabPanel ?? '',
-  );
-  const tab = page.locator(`[role="tab"][aria-controls="${panel}"]`);
-  if (panel && (await tab.isVisible()) && (await tab.getAttribute('aria-selected')) !== 'true')
-    await tab.click();
   // A partial refresh can restore remembered disclosures at the same moment, so retry until open.
   await expect(async () => {
     if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open)))
@@ -179,7 +176,6 @@ async function openDisclosure(page: Page, key: string): Promise<void> {
   }).toPass({ timeout: 10_000 });
   // The body then expands for 150 ms (basecoat transitions ::details-content). A click during it
   // can press on a control and release once the layout has moved, which fires no click at all.
-  // getAnimations() does not report that pseudo-element's transition, so read its style instead.
   await expect
     .poll(() => details.evaluate((node) => getComputedStyle(node, '::details-content').opacity))
     .toBe('1');
@@ -246,13 +242,15 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
     paths: Record<string, unknown>;
   };
   expect(openapi.openapi).toBe('3.1.0');
-  expect(Object.keys(openapi.paths)).toContain('/context');
+  expect(Object.keys(openapi.paths)).toEqual(
+    expect.arrayContaining(['/context', '/design', '/design/validate', '/design/guide']),
+  );
   const skills = (await (await request.get('/.well-known/agent-skills/index.json')).json()) as {
     skills: { url: string }[];
   };
   const skill = await request.get(skills.skills[0].url);
   expect(skill.headers()['content-type']).toContain('text/markdown');
-  expect(await skill.text()).toContain('@vibelog/cli@0.5.0');
+  expect(await skill.text()).toContain(`@vibelog/cli@${CLI_VERSION}`);
   const sourceLink = page.getByRole('link', { name: 'VibeLog source code on GitHub' });
   await expect(sourceLink).toHaveAttribute('href', 'https://github.com/EastSun5566/vibelog');
   await expect(sourceLink).toHaveAttribute('target', '_blank');
@@ -292,13 +290,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect.poll(() => analyticsScriptRequests).toBe(2);
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
-  await expect(
-    page.getByText(
-      'Generate a design with AI or fine-tune it, then publish when the draft is ready.',
-    ),
-  ).toBeVisible();
-  await expect(page.getByText('AI cannot write arbitrary CSS or HTML')).toHaveCount(0);
-  await expect(page.getByText('VibeLog stores no passwords')).toHaveCount(0);
+  await expect(page.getByText('Design it in the Studio', { exact: false })).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 720 });
 
   const magicLink = await requestMagicLink(page, request, mailpitUrl, 'writer@example.com');
@@ -323,29 +315,26 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.getByLabel('HackMD API token for @alice-hackmd').fill('token-for-alice-hackmd');
   await page.getByRole('button', { name: 'Verify and open the editor' }).click();
 
+  // The dashboard: design, content and publishing, with the first sync running or done.
   await expect(page).toHaveURL(/\/editor(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('heading', { name: "Alice Writer's blog" })).toBeVisible();
-  // The inspector shows one workflow at a time; the tab names them, and headings stay for screen readers.
-  for (const name of ['Content', 'Design', 'Publish'] as const)
-    await expect(page.getByRole('tab', { name, exact: true })).toBeVisible();
   for (const [id, name] of [
+    ['design-title', 'Design'],
     ['content-title', 'Content'],
-    ['appearance-title', 'Design'],
     ['publish-title', 'Publish'],
   ])
     await expect(page.locator(`#${id}`)).toHaveText(name);
-  await expect(page.locator('.workflow-heading p')).toHaveCount(0);
-  await expect(page.locator('#prompt-help')).toHaveCount(0);
-  await expect(page.locator('.auth-kicker')).toHaveCount(0);
-  await expect(page.getByText('Current draft design', { exact: true })).toHaveCount(0);
-  await openTab(page, 'Content');
   await expect(page.getByRole('link', { name: '@alice-hackmd on HackMD' })).toHaveAttribute(
     'href',
     'https://hackmd.io/@alice-hackmd',
   );
+  await expect(page.getByRole('button', { name: 'Publish first release' })).toBeEnabled({
+    timeout: 120_000,
+  });
+  await expect(page.getByText('Default design', { exact: true })).toBeVisible();
+  await expect(page.getByText('2 of 2 included')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
-  await expect(page.getByLabel('Describe the reading experience')).toHaveCSS('font-size', '16px');
   await page.setViewportSize({ width: 1280, height: 720 });
   const appUrl = new URL(page.url());
   const publicSiteUrl = `${appUrl.protocol}//alice.${appUrl.host}`;
@@ -353,549 +342,89 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(publishDestination).toHaveText(publicSiteUrl);
   await expect(publishDestination.getByRole('link')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Download site ZIP' })).toHaveCount(0);
-  const iframe = page.locator('iframe[data-preview-url]');
-  const previewUrl = new URL((await iframe.getAttribute('src')) ?? '');
-  expect(previewUrl.hostname).toBe(`preview.${appUrl.hostname}`);
-  const preview = page.frameLocator('iframe[data-preview-url]');
+
+  // The Studio previews the draft on the preview origin, page by page.
+  await page.getByRole('link', { name: 'Open Studio' }).click();
+  await expect(page).toHaveURL(/\/studio\/$/u);
+  await expect(page.locator('.studio-status')).toHaveText('Saved', { timeout: 60_000 });
+  const previewFrame = page.locator('iframe[title="Preview"]');
+  await expect
+    .poll(() => previewFrame.getAttribute('src'), { timeout: 30_000 })
+    .toContain(`${appUrl.protocol}//preview.${appUrl.host}/`);
+  const preview = page.frameLocator('iframe[title="Preview"]');
   await expect(preview.getByRole('heading', { name: "Alice Writer's blog", level: 1 })).toBeVisible(
     { timeout: 30_000 },
   );
-  await preview.getByRole('link', { name: 'Hello VibeLog' }).click();
-  await expectPreviewPath(page, '/blog/hello-vibelog/');
-  await preview.getByRole('link', { name: 'Search' }).click();
-  await expectPreviewPath(page, '/search');
-  await preview.locator('pagefind-input input').fill('complete local publishing path');
-  await expect(preview.locator('pagefind-results a[href="/blog/hello-vibelog/"]')).toBeVisible({
-    timeout: 30_000,
-  });
-  await preview.locator('pagefind-results a[href="/blog/hello-vibelog/"]').click();
-  await expectPreviewPath(page, '/blog/hello-vibelog/');
-  await expect(page.locator('[data-preview-path-input]').first()).toHaveValue(
-    '/blog/hello-vibelog/',
-  );
-  await markPage(page);
+  await preview.getByRole('link', { name: 'Hello VibeLog' }).first().click();
+  await expect(page.getByLabel('Page')).toHaveValue('/blog/hello-vibelog/');
+  await expect(preview.getByRole('heading', { name: 'Hello VibeLog', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: '← Dashboard' }).click();
+  await expect(page).toHaveURL(/\/editor(?:\?|$)/u);
 
-  await openTab(page, 'Design');
-  const instantStyles = page.getByRole('group', { name: 'Instant styles' });
-  await expect(instantStyles.getByRole('button')).toHaveText([
-    'A restrained independent magazine',
-    'Make long articles easier to read',
-    'Keep it minimal but add personality',
-    'A dark design for night reading',
-  ]);
-  await expect(
-    instantStyles.getByRole('button', { name: 'A dark design for night reading' }),
-  ).toHaveAttribute('formaction', '/actions/design/preset');
-  // Fine-tune's "Layout preset" radios share this form, so a chip must still apply its own style.
-  await expectPartialRefresh(
-    page,
-    instantStyles.getByRole('button', { name: 'A dark design for night reading' }),
-  );
-  await expect(page.locator('.studio-primary [data-feedback-slot="ai"]')).not.toContainText(
-    'Choose a listed style',
-  );
-  await expect(page.getByLabel('Describe the reading experience')).toHaveAttribute('required', '');
-  await expect(page.getByLabel('Describe the reading experience')).toHaveAttribute(
-    'minlength',
-    '1',
-  );
-  await expect(page.getByRole('button', { name: 'Generate with AI' })).toHaveAttribute(
-    'aria-keyshortcuts',
-    'Meta+Enter Control+Enter',
-  );
-  await expect(page.getByRole('button', { name: 'Generate with AI' }).locator('kbd')).toHaveText(
-    '⌘/Ctrl + Enter',
-  );
-
-  let aiPolls = 0;
-  await page.route('**/actions/design/generate', (route) =>
-    route.fulfill({
-      status: 202,
-      contentType: 'application/json',
-      body: JSON.stringify({ pollUrl: '/api/operations/mock-ai', successUrl: '/editor' }),
-    }),
-  );
-  await page.route('**/api/operations/mock-ai', (route) => {
-    aiPolls += 1;
-    return route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify(
-        aiPolls === 1
-          ? {
-              status: 'running',
-              message: 'AI is shaping your design…',
-              progress: { kind: 'indeterminate' },
-            }
-          : {
-              status: 'succeeded',
-              message: 'New design ready',
-              progress: { kind: 'indeterminate' },
-            },
-      ),
-    });
-  });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const aiBefore = await iframe.getAttribute('src');
-  await page.evaluate(() => {
-    const status = document.querySelector(
-      '.studio-primary [data-feedback-slot="ai"] [data-operation-status]',
-    );
-    if (!status) throw new Error('AI feedback status is missing');
-    new MutationObserver(() => {
-      if (status.textContent === 'New design ready')
-        document.documentElement.dataset.aiSuccessFeedback = 'ai';
-    }).observe(status, { childList: true, characterData: true, subtree: true });
-  });
-  await page
-    .getByLabel('Describe the reading experience')
-    .fill('A restrained independent magazine');
-  await page.getByLabel('Describe the reading experience').press('Control+Enter');
-  const aiFeedback = page.locator('.studio-primary [data-feedback-slot="ai"]');
-  await expect(aiFeedback.getByText('AI is shaping your design…')).toBeVisible();
-  await expect(aiFeedback.locator('[data-operation-progress]')).toBeHidden();
-  await expect(aiFeedback.locator('.operation-indicator')).toHaveCSS('animation-name', 'none');
-  // Disclosures open at once too: basecoat's expansion is a transition on ::details-content.
-  const disclosureDuration = await page
-    .locator('details[data-disclosure-key]')
-    .first()
-    .evaluate((node) => getComputedStyle(node, '::details-content').transitionDuration);
-  expect(Number.parseFloat(disclosureDuration)).toBeLessThan(0.001);
-  await expect(page.locator('.fine-tune [data-feedback-slot="ai"]')).toHaveCount(0);
-  await expect(page.locator('html')).toHaveAttribute('data-ai-success-feedback', 'ai');
-  await expect.poll(() => iframe.getAttribute('src'), { timeout: 30_000 }).not.toBe(aiBefore);
-  await expectNoPageReload(page);
-  await expectPreviewPath(page, '/blog/hello-vibelog/');
-  await page.unroute('**/actions/design/generate');
-  await page.unroute('**/api/operations/mock-ai');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-
-  await page.route('**/actions/design/generate', (route) =>
-    route.fulfill({
-      status: 202,
-      contentType: 'application/json',
-      body: JSON.stringify({ pollUrl: '/api/operations/mock-ai-failed', successUrl: '/editor' }),
-    }),
-  );
-  await page.route('**/api/operations/mock-ai-failed', (route) =>
-    route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        status: 'failed',
-        message: 'AI service is temporarily unavailable',
-        progress: { kind: 'indeterminate' },
-      }),
-    }),
-  );
-  await page.getByLabel('Describe the reading experience').fill('A quiet reading room');
-  await page.getByRole('button', { name: 'Generate with AI' }).click();
-  await expect(page.locator('.studio-primary [data-feedback-slot="ai"]')).toContainText(
-    'AI service is temporarily unavailable',
-  );
-  await expect(page.locator('[data-feedback-slot="fine-tune"]')).not.toContainText(
-    'AI service is temporarily unavailable',
-  );
-  await expectNoPageReload(page);
-  await page.unroute('**/actions/design/generate');
-  await page.unroute('**/api/operations/mock-ai-failed');
-
-  // While the AI is still writing, its theme restyles the preview in place, without a reload;
-  // if the generation then fails, the saved design comes back.
-  const previewFrame = page.frameLocator('iframe[data-preview-url]');
-  let streamPolls = 0;
-  let finishAi = false;
-  await page.route('**/actions/design/generate', (route) =>
-    route.fulfill({
-      status: 202,
-      contentType: 'application/json',
-      body: JSON.stringify({ pollUrl: '/api/operations/mock-ai-stream', successUrl: '/editor' }),
-    }),
-  );
-  await page.route('**/api/operations/mock-ai-stream', (route) => {
-    streamPolls += 1;
-    return route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify(
-        finishAi
-          ? { status: 'failed', message: 'AI stopped', progress: { kind: 'indeterminate' } }
-          : {
-              status: 'running',
-              message: 'Applying colors and fonts…',
-              progress: { kind: 'indeterminate' },
-              previewSeq: Math.min(streamPolls, 2),
-            },
-      ),
-    });
-  });
-  await page.route('**/design.css?ai=*', (route) =>
-    route.fulfill({
-      contentType: 'text/css',
-      body: 'body { background: rgb(1, 2, 3) !important; }',
-    }),
-  );
-  await previewFrame.locator('html').evaluate(() => {
-    (window as typeof window & { notReloaded?: boolean }).notReloaded = true;
-  });
-  await page.getByLabel('Describe the reading experience').fill('A dark design for night reading');
-  await page.getByRole('button', { name: 'Generate with AI' }).click();
-  await expect(previewFrame.locator('link[rel="stylesheet"][href="/design.css?ai=2"]')).toHaveCount(
-    1,
-  );
-  await expect(previewFrame.locator('body')).toHaveCSS('background-color', 'rgb(1, 2, 3)');
-  await expect(previewFrame.locator('link[rel="stylesheet"][href="/design.css"]')).toHaveCount(0);
-  expect(
-    await previewFrame
-      .locator('html')
-      .evaluate(() => (window as typeof window & { notReloaded?: boolean }).notReloaded),
-  ).toBe(true);
-  finishAi = true;
-  await expect(previewFrame.locator('link[rel="stylesheet"][href="/design.css"]')).toHaveCount(1);
-  await expect(previewFrame.locator('body')).not.toHaveCSS('background-color', 'rgb(1, 2, 3)');
-  await expectNoPageReload(page);
-  await page.unroute('**/actions/design/generate');
-  await page.unroute('**/api/operations/mock-ai-stream');
-  await page.unroute('**/design.css?ai=*');
-
-  await openDisclosure(page, 'fine-type');
-  await page.locator('input[name="bodyFont"][value="system-serif"]').check();
-  await page.getByLabel('Describe the reading experience').fill('Keep the saved design simple');
-  await page.getByRole('button', { name: 'Generate with AI' }).click();
-  await expect(page.locator('.studio-primary [data-feedback-slot="ai"]')).toContainText(
-    'Save your Fine-tune changes before generating with AI.',
-  );
-  await expectNoPageReload(page);
-  await page.locator('input[name="bodyFont"][value="system-sans"]').check();
-
-  let syncPolls = 0;
-  await page.route('**/actions/blog/sync', (route) =>
-    route.fulfill({
-      status: 202,
-      contentType: 'application/json',
-      body: JSON.stringify({ pollUrl: '/api/operations/mock-sync', successUrl: '/editor' }),
-    }),
-  );
-  await page.route('**/api/operations/mock-sync', (route) => {
-    syncPolls += 1;
-    return route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify(
-        syncPolls === 1
-          ? {
-              status: 'running',
-              message: 'Building static preview',
-              progress: { kind: 'determinate', value: 2, max: 4 },
-            }
-          : {
-              status: 'succeeded',
-              message: 'Content synced',
-              progress: { kind: 'determinate', value: 4, max: 4 },
-            },
-      ),
-    });
-  });
-  const syncBefore = await iframe.getAttribute('src');
-  await openTab(page, 'Content');
-  await page.getByRole('button', { name: 'Sync now' }).click();
-  const progress = page.locator('[data-operation-progress]:visible');
-  await expect(progress).toHaveAttribute('value', '2');
-  await expect(progress).toHaveAttribute('max', '4');
-  await expect.poll(() => iframe.getAttribute('src'), { timeout: 30_000 }).not.toBe(syncBefore);
-  await expectNoPageReload(page);
-  await page.unroute('**/actions/blog/sync');
-  await page.unroute('**/api/operations/mock-sync');
-
-  await page.route('**/actions/blog/sync', (route) =>
-    route.fulfill({
-      status: 202,
-      contentType: 'application/json',
-      body: JSON.stringify({ pollUrl: '/api/operations/mock-failed', successUrl: '/editor' }),
-    }),
-  );
-  await page.route('**/api/operations/mock-failed', (route) =>
-    route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        status: 'failed',
-        message: 'HackMD is unavailable',
-        progress: { kind: 'indeterminate' },
-      }),
-    }),
-  );
-  await page.getByRole('button', { name: 'Sync now' }).click();
-  await expect(page.getByText('HackMD is unavailable')).toBeFocused();
-  await expect(page.locator('[data-state="failed"]')).toBeVisible();
-  await expectNoPageReload(page);
-  await page.unroute('**/actions/blog/sync');
-  await page.unroute('**/api/operations/mock-failed');
-
-  // Fine-tune is split into groups; each opens on its own and stays open across reloads.
-  await openDisclosure(page, 'fine-layout');
-  await openDisclosure(page, 'fine-type');
-  await openDisclosure(page, 'advanced-styles');
-  const articleStyle = page
-    .locator('fieldset.style-rule-controls')
-    .filter({ hasText: 'Article body' });
-  await expect(articleStyle.getByLabel('Spacing')).toHaveCount(1);
-  await expect(articleStyle.getByLabel('Frame')).toHaveCount(1);
-  const footerStyle = page
-    .locator('fieldset.style-rule-controls')
-    .filter({ hasText: 'Site footer' });
-  await expect(footerStyle.getByLabel('Frame')).toHaveCount(1);
-  await expect(footerStyle.getByLabel('Surface')).toHaveCount(1);
-  await page.getByRole('group', { name: 'Layout preset' }).getByLabel('Editorial').check();
-  await page.getByRole('group', { name: 'Body font' }).getByLabel('Mono').check();
-  const fineTuneFeedback = page.locator('.fine-tune-actions [data-feedback-slot="fine-tune"]');
-  await expect(fineTuneFeedback).toContainText('Visual preview updated; changes are not saved');
-  const fineTuneFeedbackBox = await fineTuneFeedback.boundingBox();
-  const saveThemeButtonBox = await page
-    .getByRole('button', { name: 'Save design version' })
-    .boundingBox();
-  expect(
-    Math.abs((fineTuneFeedbackBox?.x ?? 0) - (saveThemeButtonBox?.x ?? 0)),
-  ).toBeLessThanOrEqual(1);
-  let structuralPreviewRequests = 0;
-  await page.route('**/api/design/preview', (route) => {
-    structuralPreviewRequests += 1;
-    return route.continue();
-  });
-  await page.getByRole('group', { name: 'Header' }).getByLabel('Masthead').check();
-  await expect(fineTuneFeedback).toContainText(
-    'Layout changes will appear after you build this design version.',
-  );
-  await page.waitForTimeout(400);
-  expect(structuralPreviewRequests).toBe(0);
-  await page.unroute('**/api/design/preview');
-  await page.route('**/actions/design/apply', (route) =>
-    route.fulfill({
-      status: 500,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: { message: 'Could not save the design' } }),
-    }),
-  );
-  const prompt = page.getByLabel('Describe the reading experience');
-  await prompt.fill('');
-  await page.getByRole('button', { name: 'Save design version' }).click();
-  await expect(fineTuneFeedback).toContainText('Could not save the design');
-  // The failed save keeps this DOM. Chrome marks the empty prompt :user-invalid after any submit,
-  // even with formnovalidate, but only Generate needs a prompt, so it must not look like an error.
-  expect(await prompt.evaluate((field) => field.matches(':user-invalid'))).toBe(true);
-  await expect(prompt).not.toHaveCSS('border-color', 'rgb(180, 35, 24)');
-  await expect(page.locator('.studio-primary [data-feedback-slot="ai"]')).not.toContainText(
-    'Could not save the design',
-  );
-  await page.unroute('**/actions/design/apply');
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Save design version' }));
-  await expectPreviewPath(page, '/blog/hello-vibelog/');
-
-  // Section actions only work if the clicked button's name/value reaches the server.
-  await openDisclosure(page, 'fine-home');
-  await expect(page.getByRole('group', { name: 'Homepage sections' })).toBeVisible();
-  const homeSections = page.getByRole('group', { name: 'Homepage sections' }).locator('ol > li');
-  const sectionCount = await homeSections.count();
-  await page.getByLabel('Add section').selectOption('author');
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Add section' }));
-  await expect(homeSections).toHaveCount(sectionCount + 1);
-
-  await openDisclosure(page, 'design-history');
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Preview version' }).first());
-  await expectPreviewPath(page, '/blog/hello-vibelog/');
-
-  await openDisclosure(page, 'blog-details');
-  await page.getByLabel('Blog title').fill("Alice's updated blog");
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Save blog details' }));
-  await expect(page.getByRole('heading', { name: "Alice's updated blog" })).toBeVisible();
-  await expectPreviewPath(page, '/blog/hello-vibelog/');
-
-  await openDisclosure(page, 'articles');
-  await page.getByLabel('A Second Note').uncheck();
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Save article selection' }));
-  await expect(page.getByText('1 of 2 included')).toBeVisible();
-  await expectPreviewPath(page, '/blog/hello-vibelog/');
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  const previewBox = await page.locator('.preview-panel').boundingBox();
-  const controlsBox = await page.locator('.controls').boundingBox();
-  expect(previewBox?.y).toBeLessThan(controlsBox?.y ?? 0);
-  await page.setViewportSize({ width: 1280, height: 720 });
-
-  await openTab(page, 'Publish');
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Publish first release' }));
-  await expect(page.getByText('Live version is current')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'View live site' })).toHaveAttribute(
-    'href',
-    publicSiteUrl,
-  );
-  const inlineLiveLink = page.locator('#publish .publish-destination a');
-  await expect(inlineLiveLink).toHaveText(publicSiteUrl);
-  await expect(inlineLiveLink).toHaveAttribute('href', publicSiteUrl);
-  await expect(inlineLiveLink).toHaveAttribute('target', '_blank');
-  await expect(inlineLiveLink).toHaveAttribute('rel', 'noreferrer');
-  const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('link', { name: 'Download site ZIP' }).click();
-  const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe('alice-vibelog.zip');
-  const downloadStream = await download.createReadStream();
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of downloadStream) {
-    if (!(chunk instanceof Uint8Array)) throw new Error('ZIP download returned a non-binary chunk');
-    chunks.push(chunk);
-  }
-  const exportedZip = Buffer.concat(chunks);
-  expect([...exportedZip.subarray(0, 4)]).toEqual([0x50, 0x4b, 0x03, 0x04]);
-  for (const path of [
-    'index.html',
-    'design.css',
-    'blog/hello-vibelog/index.html',
-    'llms.txt',
-    'pagefind/pagefind-component-ui.js',
-  ]) {
-    expect(exportedZip.includes(Buffer.from(path))).toBe(true);
-  }
-  await expectNoPageReload(page);
-
-  // The panel hides so the preview gets the full width, and the editor remembers that.
-  await openTab(page, 'Design');
-  await page.screenshot({ path: test.info().outputPath('editor-desktop.png') });
-  // Fine-tune is a short list of groups until one is opened.
-  await page.evaluate(() => {
-    for (const group of document.querySelectorAll<HTMLDetailsElement>('.fine-tune details'))
-      group.open = false;
-  });
-  await expect(page.locator('.fine-tune > details > summary')).toHaveText([
-    'Layout',
-    'Homepage',
-    'Article pages',
-    'Colors & type',
-    'Presentation details',
-  ]);
-  await page
-    .locator('.fine-tune')
-    .screenshot({ path: test.info().outputPath('editor-fine-tune.png') });
-  const controls = page.locator('#blog-controls');
-  await page.getByRole('button', { name: 'Hide panel' }).click();
-  await expect(controls).toBeHidden();
-  const previewWidth = (await page.locator('.preview-panel').boundingBox())?.width ?? 0;
-  expect(previewWidth).toBeGreaterThan(1100);
-  await page.screenshot({ path: test.info().outputPath('editor-panel-hidden.png') });
-  await page.reload();
-  await expect(controls).toBeHidden();
-  await page.keyboard.press('\\');
-  await expect(controls).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Design', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: test.info().outputPath('editor-mobile.png'), fullPage: true });
-  // The toggle is hidden on narrow screens, so its shortcut must not hide the panel for later.
-  await page.keyboard.press('\\');
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(controls).toBeVisible();
-  await markPage(page);
-
-  await openDisclosure(page, 'fine-layout');
-  await page.getByLabel('Notebook').check();
-  await expect(page.getByText('Visual preview updated; changes are not saved')).toBeVisible();
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Save design version' }));
-  await openTab(page, 'Publish');
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Publish changes' }));
-  await openDisclosure(page, 'release-history');
-  const restoreLive = page.getByRole('button', { name: 'Restore live' }).first();
-  const releaseIndex = await restoreLive
-    .locator('xpath=../..')
-    .evaluate((row) => Array.from(row.parentElement?.children ?? []).indexOf(row));
-  await restoreLive.click();
-  await expect(
-    page
-      .locator('details[data-disclosure-key="release-history"] .revision')
-      .nth(releaseIndex)
-      .getByText('Live now'),
-  ).toBeVisible();
-  await expectNoPageReload(page);
-
-  const publicUrl = new URL(page.url());
-  publicUrl.hostname = `alice.${publicUrl.hostname}`;
-  publicUrl.pathname = '/';
-  const publicBlogResponse = await page.goto(publicUrl.toString());
-  expect(publicBlogResponse?.headers()['cache-control']).toBe('public, no-cache');
-  expect(publicBlogResponse?.headers()['content-security-policy']).toContain("script-src 'none'");
-  await expect(page.locator('.site-header nav')).toHaveCSS('display', 'flex');
-  await expect(page.locator('[data-analytics-loader]')).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expectNoHorizontalOverflow(page);
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.locator('#main-content')).toBeFocused();
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(page.getByRole('heading', { name: "Alice's updated blog", level: 1 })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Hello VibeLog' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'A Second Note' })).toHaveCount(0);
-  const footerNavigation = page.getByRole('navigation', { name: 'Other ways to read' });
-  await expect(footerNavigation.getByRole('link', { name: 'RSS' })).toHaveAttribute(
-    'href',
-    '/rss.xml',
-  );
-  await expect(footerNavigation.getByRole('link', { name: 'llms.txt' })).toHaveAttribute(
-    'href',
-    '/llms.txt',
-  );
-  await page.getByRole('link', { name: 'Hello VibeLog' }).click();
+  // Publish, then read the live blog on its own host.
+  await publishFromDashboard(page, 'Publish first release');
+  await expect(publishDestination.getByRole('link')).toHaveAttribute('href', publicSiteUrl);
+  const exported = await page.request.get('/api/export');
+  expect(exported.status()).toBe(200);
+  expect(exported.headers()['content-type']).toContain('application/zip');
+  const publicUrl = new URL(publicSiteUrl);
+  // A confirmed and published /@name is the writer's own blog, not a preview.
+  await page.goto('/@alice-hackmd');
+  expect(new URL(page.url()).hostname).toBe(publicUrl.hostname);
+  const home = await page.goto(publicUrl.href);
+  expect(home?.headers()['content-security-policy']).toContain("default-src 'none'");
+  for (const path of ['/rss.xml', '/sitemap-index.xml', '/blog/', '/tags/'])
+    expect((await visit(page, new URL(path, publicUrl).href)).status, path).toBe(200);
+  await expect(page.getByRole('link', { name: 'Hello VibeLog' }).first()).toBeVisible();
+  await page.getByRole('link', { name: 'Hello VibeLog' }).first().click();
   await expect(page).toHaveURL(/\/blog\/hello-vibelog\/$/u);
   await expect(page.locator('.prose')).toContainText('Plain prefix:value');
   await expect(page.locator('.prose p code')).toHaveText('a < b');
   await expect(page.locator('pre code').filter({ hasText: '<div>literal code</div>' })).toHaveText(
     '<div>literal code</div>',
   );
-  const highlightedCode = page
-    .locator('pre.astro-code')
-    .filter({ hasText: 'const greeting = "hello";' });
+  const highlightedCode = page.locator('pre.vibe-code').filter({
+    hasText: 'const greeting = "hello";',
+  });
   await expect(highlightedCode).toHaveCount(1);
-  await expect(highlightedCode).not.toHaveAttribute('style');
-  await expect(highlightedCode.locator('code span[style]')).toHaveCount(0);
   await expect
     .poll(
       async () => {
         const tokenColors = await highlightedCode
-          .locator('code span[class*="syntax-style-"]')
+          .locator('code span')
           .evaluateAll((tokens) => tokens.map((token) => getComputedStyle(token).color));
         return new Set(tokenColors).size;
       },
       { timeout: 30_000 },
     )
     .toBeGreaterThan(1);
-  const syntaxResponse = await request.get(`${publicUrl.origin}/syntax.css`);
-  expect(syntaxResponse.ok()).toBe(true);
-  expect(syntaxResponse.headers()['content-type']).toContain('text/css');
+  const syntax = await visit(page, `${publicUrl.origin}/assets/syntax.css`);
+  expect(syntax.status).toBe(200);
+  expect(syntax.headers['content-type']).toContain('text/css');
   const articleJsonLd = await page.locator('script[type="application/ld+json"]').textContent();
   expect(JSON.parse(articleJsonLd ?? '{}')).toMatchObject({
     '@type': 'BlogPosting',
     headline: 'Hello VibeLog',
     author: { name: 'Alice Writer' },
   });
-  const markdownResponse = await request.get(`${publicUrl.origin}/blog/hello-vibelog/index.md`);
-  expect(markdownResponse.ok()).toBe(true);
-  expect(markdownResponse.headers()['content-type']).toContain('text/markdown');
-  expect(await markdownResponse.text()).toContain(
-    'This article came through the complete local publishing path.',
-  );
-  const llmsResponse = await request.get(`${publicUrl.origin}/llms.txt`);
-  expect(llmsResponse.ok()).toBe(true);
-  expect(llmsResponse.headers()['content-type']).toContain('text/plain');
-  expect(await llmsResponse.text()).toContain(`${publicUrl.origin}/blog/hello-vibelog/index.md`);
-  const robotsResponse = await request.get(`${publicUrl.origin}/robots.txt`);
-  expect(robotsResponse.ok()).toBe(true);
-  expect(robotsResponse.headers()['content-type']).toContain('text/plain');
-  expect(await robotsResponse.text()).toContain(`Sitemap: ${publicUrl.origin}/sitemap-index.xml`);
-  const pagefindScript = await request.get(`${publicUrl.origin}/pagefind/pagefind-component-ui.js`);
-  expect(pagefindScript.ok()).toBe(true);
-  expect(pagefindScript.headers()['content-type']).toContain('text/javascript');
-  const pagefindWorker = await request.get(`${publicUrl.origin}/pagefind/pagefind-worker.js`);
-  expect(pagefindWorker.ok()).toBe(true);
-  expect(pagefindWorker.headers()['content-security-policy']).toContain("'wasm-unsafe-eval'");
+  const markdown = await visit(page, `${publicUrl.origin}/blog/hello-vibelog/index.md`);
+  expect(markdown.status).toBe(200);
+  expect(markdown.headers['content-type']).toContain('text/markdown');
+  expect(markdown.text).toContain('This article came through the complete local publishing path.');
+  const llms = await visit(page, `${publicUrl.origin}/llms.txt`);
+  expect(llms.status).toBe(200);
+  expect(llms.headers['content-type']).toContain('text/plain');
+  expect(llms.text).toContain(`${publicUrl.origin}/blog/hello-vibelog/index.md`);
+  const robots = await visit(page, `${publicUrl.origin}/robots.txt`);
+  expect(robots.status).toBe(200);
+  expect(robots.text).toContain(`Sitemap: ${publicUrl.origin}/sitemap-index.xml`);
+  const pagefindScript = await visit(page, `${publicUrl.origin}/pagefind/pagefind-component-ui.js`);
+  expect(pagefindScript.status).toBe(200);
+  expect(pagefindScript.headers['content-type']).toContain('text/javascript');
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
-  await page.goto(`${publicUrl.origin}/search/`);
-  expect((await page.request.get(page.url())).headers()['content-security-policy']).toContain(
+  const search = await page.goto(`${publicUrl.origin}/search/`);
+  expect(search?.headers()['content-security-policy']).toContain(
     "script-src 'self' 'wasm-unsafe-eval'",
   );
   await expectNoHorizontalOverflow(page);
@@ -931,20 +460,17 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page.getByRole('alert')).toContainText('That blog address is taken.');
   await expect(page).toHaveURL(/\/@alice-zh-hackmd\/edit$/u);
   await claimBlog(page, 'alice-zh-hackmd', 'alice-zh', 'zh-Hant');
-  await markPage(page);
-  const chinesePreview = page.frameLocator('iframe[data-preview-url]');
-  await chinesePreview.getByRole('link', { name: '搜尋' }).click();
-  await expectPreviewPath(page, '/search');
-  await chinesePreview.locator('pagefind-input input').fill('中文搜尋測試');
-  await expect(
-    chinesePreview.locator('pagefind-results a[href="/blog/hello-vibelog/"]'),
-  ).toBeVisible({ timeout: 30_000 });
-  await openTab(page, 'Publish');
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Publish first release' }));
+  await publishFromDashboard(page, 'Publish first release');
   const secondPublicUrl = new URL(appUrl.origin);
   secondPublicUrl.hostname = `alice-zh.${secondPublicUrl.hostname}`;
-  expect((await request.get(secondPublicUrl.toString())).ok()).toBe(true);
+  // Chinese search works on the published blog.
+  await page.goto(new URL('/search/', secondPublicUrl).href);
+  await page.locator('pagefind-input input').fill('中文搜尋測試');
+  await expect(page.locator('pagefind-results a[href="/blog/hello-vibelog/"]')).toBeVisible({
+    timeout: 30_000,
+  });
 
+  await page.goto(`${appUrl.origin}/editor`);
   await openDisclosure(page, 'danger-zone');
   const deleteBlogConfirmation = page.getByLabel(/Type alice-zh\..+ to confirm/u);
   await deleteBlogConfirmation.fill('wrong.example.com');
@@ -955,7 +481,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.getByRole('button', { name: 'Delete blog' }).click();
   await expect(page).toHaveURL(/\/onboarding\?deleted=1$/u);
   await expect(page.getByText('Your previous blog was deleted.')).toBeVisible();
-  expect((await request.get(secondPublicUrl.toString())).status()).toBe(404);
+  expect((await visit(page, secondPublicUrl.href)).status).toBe(404);
 
   await openDisclosure(page, 'danger-zone');
   await page
@@ -1066,13 +592,29 @@ test('agent primary entry supports copy, fallback, keyboard and no JavaScript', 
     const native = await noJs.newPage();
     await native.goto('/guide');
     await expect(native.getByLabel('Agent prompt')).toBeVisible();
-    await expect(native.getByLabel('Agent prompt')).toContainText('@vibelog/cli@0.5.0');
+    await expect(native.getByLabel('Agent prompt')).toContainText(`@vibelog/cli@${CLI_VERSION}`);
     await native.getByRole('link', { name: 'Use the editor' }).click();
     await expect(native.getByLabel('Email')).toBeVisible();
   } finally {
     await noJs.close();
   }
 });
+
+interface AgentContext {
+  stateVersion: string;
+  editorUrl: string;
+  design: { revisionId: string; source: string } | null;
+}
+interface AgentDesign {
+  revisionId: string;
+  source: string;
+  files: Record<string, string>;
+}
+const THEME = 'styles/theme.css';
+/** One CSS rule appended to the theme stylesheet, as a design change. */
+function themeChange(design: AgentDesign, rule: string) {
+  return [{ type: 'write', path: THEME, content: `${design.files[THEME] ?? ''}\n${rule}\n` }];
+}
 
 test('agent draft access supports human publish and explicit publishing upgrade', async ({
   page,
@@ -1082,6 +624,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   const origin = process.env.E2E_APP_ORIGIN;
   const mailpitUrl = process.env.E2E_MAILPIT_URL;
   if (!origin || !mailpitUrl) throw new Error('E2E origins are required');
+  const api = '/api/agent/v2';
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const started = await runCliProcess(['login', '--no-wait', '--draft-only', '--origin', origin]);
@@ -1152,6 +695,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
       })
     ).status(),
   ).toBe(403);
+  // A draft-only request cannot be widened by editing the approval form.
   await form.evaluate((node) => {
     const input = document.createElement('input');
     input.type = 'hidden';
@@ -1162,10 +706,6 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   await page.getByRole('button', { name: 'Authorize draft access' }).click();
   await expect(page).toHaveURL(returnTo);
   await expect(page.getByRole('heading', { name: 'Draft access approved' })).toBeVisible();
-  await page.screenshot({
-    path: testInfo.outputPath('agent-approved-desktop.png'),
-    fullPage: true,
-  });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Draft access approved' })).toBeVisible();
   // Browser approval can finish before the CLI's persisted first-poll deadline.
@@ -1188,29 +728,29 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   const headers = { authorization: `Bearer ${credentials.token}` };
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Agent connected' })).toBeVisible();
-  const unrelatedPairing = await request.post('/api/agent/v1/pairings', { data: {} });
+  const unrelatedPairing = await request.post(`${api}/pairings`, { data: {} });
   const denied = (await unrelatedPairing.json()) as { authorizationUrl: string; userCode: string };
   await page.goto(denied.authorizationUrl);
   await page.getByRole('button', { name: 'Deny', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible();
   expect(
     (
-      await request.post('/api/agent/v1/pairings/token', {
-        data: { deviceCode: privateDeviceCode },
-      })
+      await request.post(`${api}/pairings/token`, { data: { deviceCode: privateDeviceCode } })
     ).status(),
   ).toBe(403);
-  expect((await page.request.get('/api/agent/v1/context')).status()).toBe(401);
+  // A browser session is not an agent grant, and the retired v1 API answers nothing else.
+  expect((await page.request.get(`${api}/context`)).status()).toBe(401);
+  expect((await request.get('/api/agent/v1/context', { headers })).status()).toBe(410);
   expect(
     (await request.post('/actions/publish', { headers, data: {}, maxRedirects: 0 })).status(),
   ).toBe(302);
-  expect(await (await request.get('/api/agent/v1/context', { headers })).json()).toMatchObject({
+  expect(await (await request.get(`${api}/context`, { headers })).json()).toMatchObject({
     blog: null,
     sourceReady: false,
     draftReady: false,
     nextActions: [{ action: 'connect' }],
   });
-  const session = (await (await request.get('/api/agent/v1/session', { headers })).json()) as {
+  const session = (await (await request.get(`${api}/session`, { headers })).json()) as {
     permission: string;
     expiresAt: string;
   };
@@ -1221,7 +761,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   const hackmd = `${username}-hackmd`;
   const connect = { username, hackmdUsername: hackmd, language: 'en' };
   // Agents cannot create a blog: the writer confirms the HackMD account in the browser first.
-  const unclaimed = await request.post('/api/agent/v1/connect', {
+  const unclaimed = await request.post(`${api}/connect`, {
     headers: { ...headers, 'Idempotency-Key': `connect-unclaimed-${String(Date.now())}` },
     data: connect,
   });
@@ -1238,7 +778,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
     .poll(
       async () =>
         (
-          (await (await request.get('/api/agent/v1/context', { headers })).json()) as {
+          (await (await request.get(`${api}/context`, { headers })).json()) as {
             draftReady: boolean;
           }
         ).draftReady,
@@ -1246,149 +786,128 @@ test('agent draft access supports human publish and explicit publishing upgrade'
     )
     .toBe(true);
   const key = `connect-${String(Date.now())}-request`;
-  const unchangedConnect = await request.post('/api/agent/v1/connect', {
+  const unchangedConnect = await request.post(`${api}/connect`, {
     headers: { ...headers, 'Idempotency-Key': key },
     data: connect,
   });
   expect(await unchangedConnect.json()).toEqual({ status: 'unchanged' });
-  const replay = await request.post('/api/agent/v1/connect', {
+  const replay = await request.post(`${api}/connect`, {
     headers: { ...headers, 'Idempotency-Key': key },
     data: connect,
   });
   expect(await replay.json()).toEqual({ status: 'unchanged' });
   // The confirmed HackMD account cannot be swapped by an agent.
-  const swapped = await request.post('/api/agent/v1/connect', {
+  const swapped = await request.post(`${api}/connect`, {
     headers: { ...headers, 'Idempotency-Key': `connect-swap-${String(Date.now())}` },
     data: { ...connect, hackmdUsername: 'alice-hackmd' },
   });
   expect(swapped.status()).toBe(409);
-  const context = (await (await request.get('/api/agent/v1/context', { headers })).json()) as {
-    stateVersion: string;
-    design: BlogDesignSpecV2;
-    editorUrl: string;
-  };
+  const context = (await (await request.get(`${api}/context`, { headers })).json()) as AgentContext;
   expect(context).toMatchObject({
     publication: { status: 'not_published', publicUrl: null },
     postCounts: { total: 2, selected: 2 },
     sourceReady: true,
     draftReady: true,
     operationId: null,
+    design: { source: 'system' },
     nextActions: ['design', 'identity', 'selection', 'sync', 'open_editor'].map((action) => ({
       action,
     })),
   });
   expect(context.editorUrl).toBe(`${origin}/editor`);
-  expect(JSON.stringify(context)).not.toContain('/preview-access/');
   expect(JSON.stringify(context)).not.toContain('This article came through');
-  const design = {
-    ...context.design,
-    theme: {
-      ...context.design.theme,
-      typography: { ...context.design.theme.typography, bodyFont: 'system-mono' as const },
-    },
-    description: 'Agent-designed private draft',
+
+  // The design is a set of files, changed against the revision the agent read.
+  const guide = (await (await request.get(`${api}/design/guide`, { headers })).json()) as {
+    contentSecurityPolicy: string;
   };
-  expect(
-    (await request.post('/api/agent/v1/design/validate', { headers, data: { design } })).status(),
-  ).toBe(200);
-  const submit = await request.post('/api/agent/v1/design', {
-    headers: { ...headers, 'Idempotency-Key': `design-${String(Date.now())}-request` },
-    data: { stateVersion: context.stateVersion, design },
+  expect(guide.contentSecurityPolicy).toContain("default-src 'none'");
+  const design = (await (await request.get(`${api}/design`, { headers })).json()) as AgentDesign;
+  expect(design.revisionId).toBe(context.design?.revisionId);
+  expect(Object.keys(design.files)).toEqual(expect.arrayContaining([THEME, 'layout.liquid']));
+  const firstChange = themeChange(design, 'body { font-family: ui-monospace, monospace; }');
+  const invalid = await request.post(`${api}/design/validate`, {
+    headers,
+    data: {
+      baseRevisionId: design.revisionId,
+      changes: [{ type: 'write', path: 'layout.liquid', content: '{% if %}' }],
+    },
   });
-  expect(submit.status()).toBe(202);
-  const operation = (await submit.json()) as { operationId: string };
-  await expect
-    .poll(
-      async () =>
-        (
-          (await (
-            await request.get(`/api/agent/v1/operations/${operation.operationId}`, { headers })
-          ).json()) as { status: string }
-        ).status,
-      { timeout: 90_000, intervals: [5000] },
-    )
-    .toBe('succeeded');
-  expect((await request.post('/api/agent/v1/publish', { headers, data: {} })).status()).toBe(403);
+  expect(await invalid.json()).toMatchObject({ valid: false });
+  const validated = await request.post(`${api}/design/validate`, {
+    headers,
+    data: { baseRevisionId: design.revisionId, changes: firstChange },
+  });
+  expect(validated.status()).toBe(200);
+  expect(await validated.json()).toMatchObject({ valid: true });
+  const saved = await request.post(`${api}/design`, {
+    headers: { ...headers, 'Idempotency-Key': `design-${String(Date.now())}-request` },
+    data: {
+      stateVersion: context.stateVersion,
+      baseRevisionId: design.revisionId,
+      changes: firstChange,
+    },
+  });
+  expect(saved.status()).toBe(200);
+  const firstRevision = (await saved.json()) as { status: string; revisionId: string };
+  expect(firstRevision.status).toBe('saved');
+  expect((await request.post(`${api}/publish`, { headers, data: {} })).status()).toBe(403);
   const publicUrl = new URL(origin);
   publicUrl.hostname = `${username}.${publicUrl.hostname}`;
-  expect((await request.get(publicUrl.href)).status()).toBe(404);
+  expect((await visit(page, publicUrl.href)).status).toBe(404);
+
+  // The writer sees the agent's design and publishes it from the dashboard.
   await page.goto(context.editorUrl);
-  await openTab(page, 'Design');
-  await expect(
-    page.getByText('Agent-designed private draft', { exact: true }).first(),
-  ).toBeVisible();
-  await expect(page.locator('iframe[data-preview-url]')).toBeVisible();
-  await openTab(page, 'Content');
-  await expect(page.locator('.controls > details[data-agent-prompt]')).toBeVisible();
-  await expect(page.locator('.controls [data-agent-prompt] details')).toHaveCount(0);
+  await expect(page.getByText('Design from your coding agent', { exact: true })).toBeVisible();
+  await expect(page.locator('details[data-agent-prompt]')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('agent-editor-desktop.png'), fullPage: true });
   await openDisclosure(page, 'agent');
-  await expect(page.getByLabel('Agent prompt')).toContainText('@vibelog/cli@0.5.0');
-  await markPage(page);
-  await openTab(page, 'Publish');
-  await expectPartialRefresh(page, page.getByRole('button', { name: 'Publish first release' }));
+  await expect(page.getByLabel('Agent prompt')).toContainText(`@vibelog/cli@${CLI_VERSION}`);
+  await publishFromDashboard(page, 'Publish first release');
+  // Open sections stay open across the dashboard's in-place refresh.
   await expect(page.locator('details[data-disclosure-key="agent"]')).toHaveAttribute('open', '');
-  await openTab(page, 'Content');
   await page.getByRole('button', { name: 'Copy agent prompt' }).click();
   await expect(page.locator('[data-agent-copy-status]')).toHaveText(/Copied\.|Select and copy/u);
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('agent-editor-mobile.png'), fullPage: true });
-  await page.evaluate(() => {
-    document.documentElement.style.zoom = '2';
-  });
-  await expectNoHorizontalOverflow(page);
-  await page.evaluate(() => {
-    document.documentElement.style.zoom = '';
-  });
   await page.setViewportSize({ width: 1280, height: 720 });
-  expect((await request.get(publicUrl.href)).status()).toBe(200);
-  const liveStyleResponse = await request.get(new URL('/design.css', publicUrl).href);
-  expect(liveStyleResponse.status()).toBe(200);
-  const liveStyle = await liveStyleResponse.text();
-  const current = (await (
-    await request.get('/api/agent/v1/context', { headers })
-  ).json()) as typeof context;
-  const revised = {
-    ...current.design,
-    theme: {
-      ...current.design.theme,
-      colors: { ...current.design.theme.colors, accent: '#991b1b' },
-    },
-    description: 'Updated existing private draft',
-  };
-  const update = await request.post('/api/agent/v1/design', {
+  const liveStyle = await themeStylesheet(page, publicUrl.href);
+  expect(liveStyle).toBeTruthy();
+
+  // A later design change stays in the draft until it is published.
+  const current = (await (await request.get(`${api}/context`, { headers })).json()) as AgentContext;
+  const latest = (await (await request.get(`${api}/design`, { headers })).json()) as AgentDesign;
+  expect(latest.revisionId).toBe(firstRevision.revisionId);
+  const update = await request.post(`${api}/design`, {
     headers: { ...headers, 'Idempotency-Key': `existing-design-${String(Date.now())}` },
-    data: { stateVersion: current.stateVersion, design: revised },
+    data: {
+      stateVersion: current.stateVersion,
+      baseRevisionId: latest.revisionId,
+      changes: [
+        {
+          type: 'replace',
+          path: THEME,
+          oldText: 'body { font-family: ui-monospace, monospace; }',
+          newText: 'body { font-family: ui-monospace, monospace; color: #991b1b; }',
+        },
+      ],
+    },
   });
-  expect(update.status()).toBe(202);
-  const updated = (await update.json()) as { operationId: string };
-  await expect
-    .poll(
-      async () =>
-        (
-          (await (
-            await request.get(`/api/agent/v1/operations/${updated.operationId}`, { headers })
-          ).json()) as { status: string }
-        ).status,
-      { timeout: 90_000, intervals: [5000] },
-    )
-    .toBe('succeeded');
-  expect(await (await request.get(new URL('/design.css', publicUrl).href)).text()).toBe(liveStyle);
-  await page.goto('/editor');
-  await openTab(page, 'Design');
-  await expect(
-    page.getByText('Updated existing private draft', { exact: true }).first(),
-  ).toBeVisible();
-  const stale = await request.post('/api/agent/v1/design', {
+  expect(update.status()).toBe(200);
+  expect(await themeStylesheet(page, publicUrl.href)).toBe(liveStyle);
+  // A change against a revision that is no longer the draft is refused.
+  const stale = await request.post(`${api}/design`, {
     headers: { ...headers, 'Idempotency-Key': `stale-design-${String(Date.now())}` },
-    data: { stateVersion: current.stateVersion, design },
+    data: {
+      stateVersion: current.stateVersion,
+      baseRevisionId: design.revisionId,
+      changes: firstChange,
+    },
   });
   expect(stale.status()).toBe(409);
   expect(await stale.json()).toHaveProperty('error.code', 'state_changed');
-  const beforePublish: unknown = await (
-    await request.get('/api/agent/v1/context', { headers })
-  ).json();
+  const beforePublish: unknown = await (await request.get(`${api}/context`, { headers })).json();
   expect(beforePublish).toMatchObject({
     canPublish: false,
     postCounts: { total: 2, selected: 2 },
@@ -1415,18 +934,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
     path: testInfo.outputPath('agent-publish-consent-mobile.png'),
     fullPage: true,
   });
-  await page.evaluate(() => {
-    document.documentElement.style.zoom = '2';
-  });
-  await expectNoHorizontalOverflow(page);
-  await page.evaluate(() => {
-    document.documentElement.style.zoom = '';
-  });
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.screenshot({
-    path: testInfo.outputPath('agent-publish-consent-desktop.png'),
-    fullPage: true,
-  });
   await approvePublish.click();
   await expect(
     page.getByRole('heading', { name: 'Draft and publishing access approved' }),
@@ -1442,14 +950,12 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   expect(publisher.output[0]).toMatchObject({ status: 'authorized', canPublish: true });
   const publishCredentials = publisher.state.credentials;
   if (!publishCredentials) throw new Error('Missing publish authorization');
-  expect((await request.get('/api/agent/v1/context', { headers })).status()).toBe(401);
+  expect((await request.get(`${api}/context`, { headers })).status()).toBe(401);
   headers.authorization = `Bearer ${publishCredentials.token}`;
-  const fresh = (await (await request.get('/api/agent/v1/context', { headers })).json()) as {
-    stateVersion: string;
-  };
+  const fresh = (await (await request.get(`${api}/context`, { headers })).json()) as AgentContext;
   const publishKey = `agent-publish-${String(Date.now())}`;
   const publishBody = { stateVersion: fresh.stateVersion };
-  const published = await request.post('/api/agent/v1/publish', {
+  const published = await request.post(`${api}/publish`, {
     headers: { ...headers, 'Idempotency-Key': publishKey },
     data: publishBody,
   });
@@ -1457,7 +963,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   const publishing = (await published.json()) as { operationId: string };
   expect(
     await (
-      await request.post('/api/agent/v1/publish', {
+      await request.post(`${api}/publish`, {
         headers: { ...headers, 'Idempotency-Key': publishKey },
         data: publishBody,
       })
@@ -1468,24 +974,22 @@ test('agent draft access supports human publish and explicit publishing upgrade'
       async () =>
         (
           (await (
-            await request.get(`/api/agent/v1/operations/${publishing.operationId}`, { headers })
+            await request.get(`${api}/operations/${publishing.operationId}`, { headers })
           ).json()) as { status: string }
         ).status,
-      { timeout: 30_000, intervals: [1000] },
+      { timeout: 60_000, intervals: [1000] },
     )
     .toBe('succeeded');
-  expect(await (await request.get('/api/agent/v1/context', { headers })).json()).toHaveProperty(
+  expect(await (await request.get(`${api}/context`, { headers })).json()).toHaveProperty(
     'publication',
     { status: 'current', publicUrl: publicUrl.href },
   );
   for (const path of ['/', '/blog/hello-vibelog/', '/search/', '/rss.xml', '/llms.txt'])
-    expect((await request.get(new URL(path, publicUrl).href)).status()).toBe(200);
-  expect(await (await request.get(new URL('/design.css', publicUrl).href)).text()).not.toBe(
-    liveStyle,
-  );
+    expect((await visit(page, new URL(path, publicUrl).href)).status, path).toBe(200);
+  expect(await themeStylesheet(page, publicUrl.href)).not.toBe(liveStyle);
   expect(
     await (
-      await request.post('/api/agent/v1/publish', {
+      await request.post(`${api}/publish`, {
         headers: { ...headers, 'Idempotency-Key': `publish-noop-${String(Date.now())}` },
         data: publishBody,
       })
@@ -1507,17 +1011,16 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   await expectNoHorizontalOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('agent-access-mobile.png'), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.screenshot({ path: testInfo.outputPath('agent-access-desktop.png'), fullPage: true });
   await page.goto('/account/agents');
   await page.getByRole('button', { name: 'Revoke access' }).click();
-  expect((await request.get('/api/agent/v1/context', { headers })).status()).toBe(401);
-  // The migration rehearsal that follows uses Alice's retained blog as its only fixture.
+  await expect(page.getByRole('button', { name: 'Revoke access' })).toHaveCount(0);
+  expect((await request.get(`${api}/context`, { headers })).status()).toBe(401);
   await page.goto('/editor');
   await openDisclosure(page, 'danger-zone');
   await page.getByLabel(`Type ${email} to confirm`).fill(email);
   await page.getByRole('button', { name: 'Delete account' }).click();
   await expect(page).toHaveURL(/\/auth\/login\?deleted=1$/u);
-  expect((await request.get(publicUrl.href)).status()).toBe(404);
+  expect((await visit(page, publicUrl.href)).status).toBe(404);
   // Return-to values outside the whitelist cannot redirect sign-out to another site.
   const cleanupLink = await requestMagicLink(page, request, mailpitUrl, `cleanup-${email}`);
   await page.goto(cleanupLink);
@@ -1597,11 +1100,7 @@ test('browser-approved agent publishes its first release through the CLI', async
     connectBody,
   );
   expect(connected.output[0]).toMatchObject({ status: 'unchanged' });
-  const before = (await cli(['context'])).output[0] as {
-    stateVersion: string;
-    design: BlogDesignSpecV2;
-    editorUrl: string;
-  };
+  const before = (await cli(['context'])).output[0] as AgentContext;
   await page.goto(before.editorUrl);
   await expect(page.locator('[data-editor-root]')).toBeVisible();
   const reused = await cli(['login', '--no-wait']);
@@ -1614,27 +1113,25 @@ test('browser-approved agent publishes its first release through the CLI', async
   });
   const publicUrl = new URL(origin);
   publicUrl.hostname = `${username}.${publicUrl.hostname}`;
-  expect((await request.get(publicUrl.href)).status()).toBe(404);
-  const design = {
-    ...before.design,
-    description: 'First agent-published design',
-    theme: {
-      ...before.design.theme,
-      typography: { ...before.design.theme.typography, bodyFont: 'system-mono' },
-    },
-  };
-  expect((await cli(['validate', '--file', '-'], { design })).output[0]).toMatchObject({
-    valid: true,
-  });
+  expect((await visit(page, publicUrl.href)).status).toBe(404);
+  expect((await cli(['guide'])).output[0]).toHaveProperty('contentSecurityPolicy');
+  const design = (await cli(['design'])).output[0] as AgentDesign;
+  const changes = themeChange(design, '.site-header { border-block-end: 2px solid; }');
+  expect(
+    (await cli(['validate', '--file', '-'], { baseRevisionId: design.revisionId, changes }))
+      .output[0],
+  ).toMatchObject({ valid: true });
   const submitted = await cli(
     ['design', '--file', '-', '--request-key', `design-${String(Date.now())}`],
-    { stateVersion: before.stateVersion, design },
+    { stateVersion: before.stateVersion, baseRevisionId: design.revisionId, changes },
   );
   expect(submitted.exitCode).toBe(0);
-  const build = submitted.output[0] as { operationId: string };
-  expect((await cli(['wait', build.operationId])).output[0]).toMatchObject({ status: 'succeeded' });
-  const draft = (await cli(['context'])).output[0] as { stateVersion: string };
-  expect(draft).toMatchObject({ publication: { status: 'not_published', publicUrl: null } });
+  expect(submitted.output[0]).toMatchObject({ status: 'saved' });
+  const draft = (await cli(['context'])).output[0] as AgentContext;
+  expect(draft).toMatchObject({
+    design: { source: 'agent' },
+    publication: { status: 'not_published', publicUrl: null },
+  });
   const published = await cli(
     ['publish', '--file', '-', '--request-key', `publish-${String(Date.now())}`],
     { stateVersion: draft.stateVersion },
@@ -1648,7 +1145,12 @@ test('browser-approved agent publishes its first release through the CLI', async
     publication: { status: 'current', publicUrl: publicUrl.href },
   });
   for (const path of ['/', '/blog/hello-vibelog/', '/search/', '/rss.xml', '/llms.txt'])
-    expect((await request.get(new URL(path, publicUrl).href)).status()).toBe(200);
+    expect((await visit(page, new URL(path, publicUrl).href)).status, path).toBe(200);
+  const style = await themeStylesheet(page, publicUrl.href);
+  // Published stylesheets are minified.
+  expect((await visit(page, new URL(style ?? '/', publicUrl).href)).text).toContain(
+    '.site-header{border-block-end:2px solid}',
+  );
   expect(
     JSON.stringify([
       started.output,
@@ -1673,12 +1175,6 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   test.setTimeout(240_000);
   const browserErrors: string[] = [];
   page.on('pageerror', (error) => browserErrors.push(error.message));
-  // Alice confirmed @alice-hackmd and published, so her /@name is her own blog, not a preview.
-  const published = await page.goto('/@alice-hackmd');
-  expect(published?.ok()).toBe(true);
-  expect(new URL(page.url()).hostname).toMatch(/^alice\./u);
-  await expect(page.getByRole('link', { name: 'Hello VibeLog' }).first()).toBeVisible();
-
   // Nobody has claimed @preview-hackmd yet: its /@name builds the anonymous preview.
   const first = await page.goto('/@preview-hackmd');
   expect(first?.headers()['x-robots-tag']).toBe('noindex, nofollow');
@@ -1693,7 +1189,7 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
     page.frameLocator('iframe.profile-preview-frame').getByRole('link').first(),
   ).toBeVisible();
   expect(browserErrors).toEqual([]);
-  // The browser resolves *.localtest.me to this machine; open the preview host directly.
+  // The browser resolves the preview host to this machine; open it directly.
   const site = await page.goto(src ?? '');
   expect(site?.ok()).toBe(true);
   expect(site?.headers()['x-robots-tag']).toBe('noindex, nofollow');

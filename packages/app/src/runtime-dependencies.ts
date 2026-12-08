@@ -1,7 +1,7 @@
 import { CloudTasksOperationQueue, DirectOperationQueue } from './adapters/cloud-tasks-queue.js';
 import { MailpitTransactionalEmailSender } from './adapters/mailpit-email.js';
 import { ResendTransactionalEmailSender } from './adapters/resend-email.js';
-import { S3ArtifactStore } from './adapters/s3-artifact-store.js';
+import { createArtifactStore } from './adapters/artifact-store.js';
 import type { AppConfig, OperationRuntimeConfig } from './config.js';
 import { AppDatabase } from './database.js';
 import {
@@ -12,17 +12,42 @@ import {
 } from './jobs.js';
 import { DurablePreviewWorker, ProfilePreviewExecutor } from './profile-preview-jobs.js';
 import { ProfilePreviewStore } from './profile-preview.js';
+import { createV3Runtime } from './v3/runtime.js';
+import { createPlaywrightInspector } from '@vibelog/engine/inspection';
 
-function createCoreRuntimeDependencies(config: OperationRuntimeConfig) {
+function createCoreRuntimeDependencies(
+  config: OperationRuntimeConfig,
+  dispatch?: () => Promise<unknown>,
+) {
   const database = new AppDatabase(config.databaseUrl);
-  const artifactStore = new S3ArtifactStore(config.objectStore);
-  const executor = new AppOperationExecutor(database, artifactStore, config);
+  const artifactStore = createArtifactStore(config.objectStore);
+  const v3 = createV3Runtime({
+    database,
+    artifacts: artifactStore,
+    config,
+    studioOrigin: config.appOrigin,
+    // The web process queues generations; whichever process runs the operation executes them.
+    scheduleGenerations: true,
+    dispatch,
+    inspector:
+      config.inspection === 'chromium'
+        ? createPlaywrightInspector({ executablePath: process.env.CHROMIUM_PATH })
+        : undefined,
+  });
+  const executor = new AppOperationExecutor(database, artifactStore, config, v3);
   const previews = new ProfilePreviewStore(database);
-  const previewExecutor = new ProfilePreviewExecutor(previews, artifactStore, config);
-  return { database, artifactStore, executor, previews, previewExecutor };
+  const previewExecutor = new ProfilePreviewExecutor(previews, artifactStore, config, {
+    renderer: v3.renderer,
+  });
+  return { database, artifactStore, v3, executor, previews, previewExecutor };
 }
 export function createWebRuntimeDependencies(config: AppConfig) {
-  const core = createCoreRuntimeDependencies(config);
+  // Generations queued by the Studio are handed to the worker by this process's dispatcher.
+  const queued: { dispatcher?: OutboxDispatcher } = {};
+  const core = createCoreRuntimeDependencies(
+    config,
+    () => queued.dispatcher?.dispatch() ?? Promise.resolve(),
+  );
   const emailSender =
     config.email.provider === 'mailpit'
       ? new MailpitTransactionalEmailSender(
@@ -53,13 +78,9 @@ export function createWebRuntimeDependencies(config: AppConfig) {
     : new DirectOperationQueue(async (message) => {
         await core.previewExecutor.execute(message.operationId);
       });
-  return {
-    ...core,
-    queue,
-    dispatcher: new OutboxDispatcher(core.database, queue),
-    previewQueue,
-    emailSender,
-  };
+  const dispatcher = new OutboxDispatcher(core.database, queue);
+  queued.dispatcher = dispatcher;
+  return { ...core, queue, dispatcher, previewQueue, emailSender };
 }
 export function createWorkerRuntimeDependencies(config: OperationRuntimeConfig) {
   const core = createCoreRuntimeDependencies(config);

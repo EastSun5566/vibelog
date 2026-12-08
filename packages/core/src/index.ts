@@ -34,9 +34,11 @@ export {
   AiProviderTimeoutError,
   FallbackAiProvider,
   PiAiProvider,
+  aiRequest,
   createAiProvider,
   createAiProviderChain,
   getAiProviderNames,
+  resolveAiModel,
 } from './adapters/ai/index.js';
 export type { AiProviderFailureKind, AiProviderRequestErrorOptions } from './adapters/ai/index.js';
 

@@ -13,7 +13,7 @@ export async function login(
   const revoke = async (token: unknown) => {
     if (typeof token !== 'string' || !token) return;
     await client
-      .fetcher(`${client.origin}/api/agent/v1/session`, {
+      .fetcher(`${client.origin}/api/agent/v2/session`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
         redirect: 'error',

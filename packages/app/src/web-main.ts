@@ -13,6 +13,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   shuttingDown = true;
   console.log(`Received ${signal}; stopping VibeLog web`);
   await closeHttpServer(server);
+  await dependencies.v3.close();
   await dependencies.database.close();
 }
 for (const signal of ['SIGINT', 'SIGTERM'] as const)

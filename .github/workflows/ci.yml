@@ -36,6 +36,8 @@ jobs:
       - name: Start PostgreSQL and S3 mock
         run: |
           docker compose up --detach --wait postgres s3mock
+      # The engine's browser inspection tests run against real Chromium.
+      - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm check
       - name: Verify Drizzle baseline is current
         run: |

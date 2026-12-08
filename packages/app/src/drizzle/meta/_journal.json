@@ -57,6 +57,34 @@
       "when": 1796137944979,
       "tag": "0007_better_auth_account_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796601981106,
+      "tag": "0008_v3_content_and_design",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796637688725,
+      "tag": "0009_v3_releases",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796664315658,
+      "tag": "0010_v3_sessions_and_generations",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796664646490,
+      "tag": "0011_design_generation_operations",
+      "breakpoints": true
     }
   ]
 }

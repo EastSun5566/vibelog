@@ -1,0 +1,70 @@
+<p>Keep an inline [TOC] reference visible.</p>
+<aside aria-label="Background" class="callout callout-info"><p class="callout-title">Background</p><p>An informational callout.</p></aside>
+<aside aria-label="Success" class="callout callout-success"><p class="callout-title">Success</p><p>A successful result.</p></aside>
+<aside aria-label="Warning" class="callout callout-warning"><p class="callout-title">Warning</p><p>Something needs attention.</p></aside>
+<aside aria-label="Danger" class="callout callout-danger"><p class="callout-title">Danger</p><p>Something can cause damage.</p></aside>
+<details class="spoiler"><summary class="spoiler-title">Show the answer</summary><p>The answer is 42.</p></details>
+<details class="spoiler"><summary class="spoiler-title">Terminal output</summary><p>The command returned <strong>successfully</strong>.</p></details>
+<details class="spoiler" open=""><summary class="spoiler-title">Open details</summary><p>This starts expanded.</p></details>
+<p>:::custom[Custom heading]
+Unknown directives keep their content.
+:::</p>
+<aside aria-label="A custom note" class="callout callout-note">
+<p class="callout-title">A custom note</p>
+<p>Notes can contain <strong>Markdown</strong>.</p>
+</aside>
+<aside aria-label="Tip" class="callout callout-tip">
+<p class="callout-title">Tip</p>
+<p>A useful suggestion.</p>
+</aside>
+<aside aria-label="Important" class="callout callout-important">
+<p class="callout-title">Important</p>
+<p>Essential context.</p>
+</aside>
+<aside aria-label="Warning" class="callout callout-warning">
+<p class="callout-title">Warning</p>
+<p>A GitHub warning.</p>
+</aside>
+<aside aria-label="Caution" class="callout callout-caution">
+<p class="callout-title">Caution</p>
+<p>A risky operation.</p>
+</aside>
+<blockquote>
+<p>A regular blockquote stays a blockquote.</p>
+</blockquote>
+<dl>
+<dt>Term</dt>
+<dd>A concise definition.
+</dd>
+</dl>
+<p>Emoji aliases become ✨ and inline math becomes <span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">E = mc^2</annotation></semantics></math></span>.</p>
+<p>This is <mark>important</mark>, <ins>new</ins>, H<sub>2</sub>O, x<sup>2</sup>, and <ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby>.</p>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" checked="" disabled=""> Published</li>
+<li class="task-list-item"><input type="checkbox" disabled=""> Shared</li>
+</ul>
+<p>A statement with a footnote.<sup><a href="#user-content-fn-compatibility" id="user-content-fnref-compatibility" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup></p>
+<p>&lt;script&gt;alert(‘unsafe’)&lt;/script&gt;</p>
+<p><a href="about:blank#blocked-alert('unsafe')">Unsafe link</a></p>
+<span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mi>c</mi><mo>=</mo><mo>±</mo><msqrt><mrow><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup></mrow></msqrt></mrow><annotation encoding="application/x-tex">c = \pm\sqrt{a^2 + b^2}</annotation></semantics></math></span>
+<p>Malformed math stays readable: <span class="katex-error" title="ParseError: KaTeX parse error: Expected '}', got 'EOF' at end of input: \broken{" style="color:#cc0000">\broken{</span>.</p>
+<span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mi>x</mi><mo>=</mo><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow><annotation encoding="application/x-tex">x = \frac{1}{2}
+</annotation></semantics></math></span>
+<p>Untrusted math commands: <span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mstyle mathcolor="#cc0000"><mtext>\href</mtext></mstyle></mrow><annotation encoding="application/x-tex">\href{https://example.com/math-probe}{probe}</annotation></semantics></math></span> and <span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mstyle mathcolor="#cc0000"><mtext>\href</mtext></mstyle></mrow><annotation encoding="application/x-tex">\href{javascript:alert(1)}{probe}</annotation></semantics></math></span>.</p>
+<span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mstyle mathcolor="#cc0000"><mtext>\includegraphics</mtext></mstyle></mrow><annotation encoding="application/x-tex">\includegraphics{https://example.com/math-probe.png}</annotation></semantics></math></span>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast has-line-numbers syntax-style-a2a592c98b0f" tabindex="0" data-language="javascript" data-line-start="101"><code><span class="line" data-line-number="101"><span class="syntax-style-0110c3104d37">const</span><span class="syntax-style-95e6bac412e9"> answer</span><span class="syntax-style-0110c3104d37"> =</span><span class="syntax-style-95e6bac412e9"> 42</span><span class="syntax-style-d3680465d0b8">;</span></span>
+<span class="line" data-line-number="102"><span class="syntax-style-d3680465d0b8">:::warning</span></span></code></pre>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast has-line-numbers syntax-style-a2a592c98b0f" tabindex="0" data-language="javascript" data-line-start="1"><code><span class="line" data-line-number="1"><span class="syntax-style-0110c3104d37">const</span><span class="syntax-style-95e6bac412e9"> first</span><span class="syntax-style-0110c3104d37"> =</span><span class="syntax-style-95e6bac412e9"> 1</span><span class="syntax-style-d3680465d0b8">;</span></span>
+<span class="line" data-line-number="2"><span class="syntax-style-0110c3104d37">const</span><span class="syntax-style-95e6bac412e9"> second</span><span class="syntax-style-0110c3104d37"> =</span><span class="syntax-style-95e6bac412e9"> 2</span><span class="syntax-style-d3680465d0b8">;</span></span></code></pre>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast has-line-numbers syntax-style-a2a592c98b0f" tabindex="0" data-language="javascript" data-line-start="3"><code><span class="line" data-line-number="3"><span class="syntax-style-0110c3104d37">const</span><span class="syntax-style-95e6bac412e9"> third</span><span class="syntax-style-0110c3104d37"> =</span><span class="syntax-style-95e6bac412e9"> 3</span><span class="syntax-style-d3680465d0b8">;</span></span></code></pre>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast wrap-code syntax-style-a2a592c98b0f" tabindex="0" data-language="text"><code><span class="line"><span>A very long plaintext line should wrap instead of forcing horizontal scrolling.</span></span></code></pre>
+<pre class="astro-code astro-code-themes github-light-high-contrast github-dark-high-contrast has-line-numbers syntax-style-a2a592c98b0f" tabindex="0" data-language="typescript" data-line-start="10"><code><span class="line highlighted" data-line-number="10"><span class="syntax-style-0110c3104d37">const</span><span class="syntax-style-95e6bac412e9"> first</span><span class="syntax-style-0110c3104d37"> =</span><span class="syntax-style-95e6bac412e9"> 1</span><span class="syntax-style-d3680465d0b8">;</span></span>
+<span class="line" data-line-number="11"><span class="syntax-style-0110c3104d37">const</span><span class="syntax-style-95e6bac412e9"> second</span><span class="syntax-style-0110c3104d37"> =</span><span class="syntax-style-95e6bac412e9"> 2</span><span class="syntax-style-d3680465d0b8">;</span></span>
+<span class="line highlighted" data-line-number="12"><span class="syntax-style-0110c3104d37">const</span><span class="syntax-style-95e6bac412e9"> third</span><span class="syntax-style-0110c3104d37"> =</span><span class="syntax-style-95e6bac412e9"> 3</span><span class="syntax-style-d3680465d0b8">;</span></span></code></pre>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label">Footnotes</h2>
+<ol>
+<li id="user-content-fn-compatibility">
+<p>Footnotes stay close to their source. <a href="#user-content-fnref-compatibility" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>

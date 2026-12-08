@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { buildBlog, searchIndexIdentity, structuralBuildIdentity } from '@vibelog/core';
 import { migratePersistedDesignToV2 } from '@vibelog/core/migration-v1';
-import { S3ArtifactStore } from './adapters/s3-artifact-store.js';
+import { createArtifactStore } from './adapters/artifact-store.js';
+import type { ArtifactStore } from './ports/artifact-store.js';
 import { loadWorkerConfig } from './config.js';
 
 interface DesignRow {
@@ -67,7 +68,7 @@ async function main(): Promise<void> {
   await client.connect();
   const candidates: Candidate[] = [];
   let committed = false;
-  let store: S3ArtifactStore | undefined;
+  let store: ArtifactStore | undefined;
   try {
     const active = await client.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM operations WHERE status IN ('queued', 'running')",
@@ -134,7 +135,7 @@ async function main(): Promise<void> {
       return;
     }
     const config = loadWorkerConfig();
-    store = new S3ArtifactStore(config.objectStore);
+    store = createArtifactStore(config.objectStore);
     // Candidate artifacts are not referenced by a blog until every build succeeds.
     for (const [index, blog] of blogs.rows.entries()) {
       if (draftDispositions[index] !== 'rebuild') continue;

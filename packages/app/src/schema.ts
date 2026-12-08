@@ -1,8 +1,10 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -10,6 +12,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -137,7 +140,8 @@ export const artifacts = pgTable(
     blogId: uuid('blog_id')
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
-    kind: text('kind', { enum: ['source', 'draft', 'release'] }).notNull(),
+    /** `content` holds a V3 content snapshot (manifest and post bodies). */
+    kind: text('kind', { enum: ['source', 'draft', 'release', 'content'] }).notNull(),
     keyPrefix: text('key_prefix').notNull().unique(),
     state: text('state', { enum: ['uploading', 'ready', 'cleanup_pending'] }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -145,7 +149,7 @@ export const artifacts = pgTable(
   },
   (table) => [
     index('artifacts_blog_idx').on(table.blogId),
-    check('artifacts_kind_check', sql`${table.kind} in ('source','draft','release')`),
+    check('artifacts_kind_check', sql`${table.kind} in ('source','draft','release','content')`),
     check('artifacts_state_check', sql`${table.state} in ('uploading','ready','cleanup_pending')`),
   ],
 );
@@ -183,7 +187,15 @@ export const operations = pgTable(
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
     type: text('type', {
-      enum: ['sync', 'generate_design', 'apply_design', 'activate_design', 'publish'],
+      // The design types are V2's; old rows keep them. `design_generation` runs a V3 agent run.
+      enum: [
+        'sync',
+        'generate_design',
+        'apply_design',
+        'activate_design',
+        'publish',
+        'design_generation',
+      ],
     }).notNull(),
     status: text('status', { enum: ['queued', 'running', 'succeeded', 'failed'] }).notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
@@ -201,7 +213,7 @@ export const operations = pgTable(
     index('operations_claim_idx').on(table.status, table.leaseExpiresAt),
     check(
       'operations_type_check',
-      sql`${table.type} in ('sync','generate_design','apply_design','activate_design','publish')`,
+      sql`${table.type} in ('sync','generate_design','apply_design','activate_design','publish','design_generation')`,
     ),
     check(
       'operations_status_check',
@@ -232,22 +244,149 @@ export const publishedReleases = pgTable(
     blogId: uuid('blog_id')
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
-    themeRevisionId: uuid('theme_revision_id')
-      .notNull()
-      .references(() => themeRevisions.id),
+    /** The V2 theme a V2 release was built from. Null on V3 releases. */
+    themeRevisionId: uuid('theme_revision_id').references(() => themeRevisions.id),
     contentVersion: integer('content_version').notNull().default(0),
     snapshot: jsonb('snapshot').$type<Record<string, unknown> | null>(),
     artifactId: uuid('artifact_id')
       .notNull()
       .references(() => artifacts.id),
     active: boolean('active').notNull().default(false),
+    /** V3 releases: the exact engine, content and design they were built from. Null on V2. */
+    engineVersion: text('engine_version'),
+    contentSnapshotId: uuid('content_snapshot_id'),
+    designRevisionV3Id: uuid('design_revision_v3_id'),
+    /** V3 releases: the hash of the validated release manifest the uploaded files match. */
+    manifestHash: text('manifest_hash'),
+    /** V3 releases: how many files the release has and their total size. */
+    fileCount: integer('file_count'),
+    totalBytes: bigint('total_bytes', { mode: 'number' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('published_releases_blog_idx').on(table.blogId),
+    foreignKey({
+      name: 'published_releases_content_snapshot_fk',
+      columns: [table.blogId, table.contentSnapshotId],
+      foreignColumns: [contentSnapshots.blogId, contentSnapshots.id],
+    }),
+    foreignKey({
+      name: 'published_releases_design_v3_fk',
+      columns: [table.blogId, table.designRevisionV3Id],
+      foreignColumns: [designRevisionsV3.blogId, designRevisionsV3.id],
+    }),
+    // A V2 release names its theme and nothing of V3; a V3 release names everything of V3 and
+    // no theme.
+    check(
+      'published_releases_v3_check',
+      sql`case when ${table.engineVersion} is null then ${table.themeRevisionId} is not null and ${table.contentSnapshotId} is null and ${table.designRevisionV3Id} is null and ${table.manifestHash} is null else ${table.themeRevisionId} is null and ${table.contentSnapshotId} is not null and ${table.designRevisionV3Id} is not null and ${table.manifestHash} is not null and ${table.manifestHash} ~ '^[0-9a-f]{64}$' end`,
+    ),
     uniqueIndex('published_releases_one_active')
       .on(table.blogId)
       .where(sql`${table.active}`),
+  ],
+);
+/**
+ * V3 design files, stored once per distinct content (`hash` is the engine's `workspaceHash`).
+ * Rows are never updated; the engine limits a workspace to 512 KiB.
+ */
+export const designWorkspaces = pgTable(
+  'design_workspaces',
+  {
+    hash: text('hash').primaryKey(),
+    files: jsonb('files').$type<Record<string, string>>().notNull(),
+    bytes: integer('bytes').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check('design_workspaces_hash_check', sql`${table.hash} ~ '^[0-9a-f]{64}$'`),
+    check('design_workspaces_bytes_check', sql`${table.bytes} between 0 and 524288`),
+  ],
+);
+/** V3 design revisions: immutable, each pointing at its parent in the same blog. */
+export const designRevisionsV3 = pgTable(
+  'design_revisions_v3',
+  {
+    id: uuid('id').primaryKey(),
+    blogId: uuid('blog_id')
+      .notNull()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    parentId: uuid('parent_id'),
+    workspaceHash: text('workspace_hash')
+      .notNull()
+      .references(() => designWorkspaces.hash),
+    engineVersion: text('engine_version').notNull(),
+    source: text('source', { enum: ['system', 'ai', 'manual', 'agent'] }).notNull(),
+    prompt: text('prompt'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('design_revisions_v3_blog_idx').on(table.blogId, table.createdAt),
+    unique('design_revisions_v3_blog_id_unique').on(table.blogId, table.id),
+    // The parent must be a revision of the same blog.
+    foreignKey({
+      name: 'design_revisions_v3_parent_fk',
+      columns: [table.blogId, table.parentId],
+      foreignColumns: [table.blogId, table.id],
+    }),
+    check(
+      'design_revisions_v3_source_check',
+      sql`${table.source} in ('system','ai','manual','agent')`,
+    ),
+  ],
+);
+/** V3 content snapshots: immutable, stored in an artifact of kind `content`. */
+export const contentSnapshots = pgTable(
+  'content_snapshots',
+  {
+    id: uuid('id').primaryKey(),
+    blogId: uuid('blog_id')
+      .notNull()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    /** The engine's snapshot id: a hash of the processed content. */
+    snapshotHash: text('snapshot_hash').notNull(),
+    artifactId: uuid('artifact_id')
+      .notNull()
+      .references(() => artifacts.id),
+    schemaVersion: integer('schema_version').notNull(),
+    postCount: integer('post_count').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('content_snapshots_blog_hash_unique').on(table.blogId, table.snapshotHash),
+    unique('content_snapshots_blog_id_unique').on(table.blogId, table.id),
+    check('content_snapshots_hash_check', sql`${table.snapshotHash} ~ '^[0-9a-f]{64}$'`),
+    check('content_snapshots_post_count_check', sql`${table.postCount} >= 0`),
+  ],
+);
+/**
+ * A blog's V3 pointers, kept apart from `blogs` so V2 rows and code are untouched. A row exists
+ * once a blog has V3 content or a V3 design.
+ */
+export const blogV3State = pgTable(
+  'blog_v3_state',
+  {
+    blogId: uuid('blog_id')
+      .primaryKey()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    /** The content the draft and the next publish use. */
+    contentSnapshotId: uuid('content_snapshot_id'),
+    /** The design being edited. */
+    draftDesignRevisionId: uuid('draft_design_revision_id'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    // The pointers can only name this blog's own snapshot and revision.
+    foreignKey({
+      name: 'blog_v3_state_content_snapshot_fk',
+      columns: [table.blogId, table.contentSnapshotId],
+      foreignColumns: [contentSnapshots.blogId, contentSnapshots.id],
+    }),
+    foreignKey({
+      name: 'blog_v3_state_draft_design_fk',
+      columns: [table.blogId, table.draftDesignRevisionId],
+      foreignColumns: [designRevisionsV3.blogId, designRevisionsV3.id],
+    }),
   ],
 );
 export const previewSessions = pgTable('preview_sessions', {
@@ -262,6 +401,84 @@ export const previewSessions = pgTable('preview_sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+/**
+ * V3 Studio sessions (the engine's `PreviewSession`). The whole session is one JSON value,
+ * replaced by compare-and-swap on `version`; the token hash is the preview URL's capability.
+ */
+export const previewSessionsV3 = pgTable(
+  'preview_sessions_v3',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    blogId: uuid('blog_id')
+      .notNull()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    version: integer('version').notNull(),
+    session: jsonb('session').$type<Record<string, unknown>>().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('preview_sessions_v3_token_unique').on(table.tokenHash),
+    index('preview_sessions_v3_expires_idx').on(table.expiresAt),
+    check('preview_sessions_v3_version_check', sql`${table.version} >= 0`),
+  ],
+);
+
+/** V3 design agent runs (the engine's `Generation`); at most one unfinished run per blog. */
+export const designGenerations = pgTable(
+  'design_generations',
+  {
+    id: uuid('id').primaryKey(),
+    blogId: uuid('blog_id')
+      .notNull()
+      .references(() => blogs.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    status: text('status', {
+      enum: ['queued', 'running', 'completed', 'failed', 'cancelled'],
+    }).notNull(),
+    generation: jsonb('generation').$type<Record<string, unknown>>().notNull(),
+    cancelRequested: boolean('cancel_requested').notNull().default(false),
+    /** The last event's sequence number; events are numbered under this row's lock. */
+    lastSeq: integer('last_seq').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('design_generations_one_unfinished')
+      .on(table.blogId)
+      .where(sql`${table.status} in ('queued','running')`),
+    index('design_generations_finished_idx').on(table.finishedAt),
+    check(
+      'design_generations_status_check',
+      sql`${table.status} in ('queued','running','completed','failed','cancelled')`,
+    ),
+  ],
+);
+
+/** A generation's event log, numbered from 1 (ADR-023). */
+export const designGenerationEvents = pgTable(
+  'design_generation_events',
+  {
+    generationId: uuid('generation_id')
+      .notNull()
+      .references(() => designGenerations.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    event: jsonb('event').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.generationId, table.seq] }),
+    check('design_generation_events_seq_check', sql`${table.seq} > 0`),
+  ],
+);
+
 export const aiDailyUsage = pgTable(
   'ai_daily_usage',
   {

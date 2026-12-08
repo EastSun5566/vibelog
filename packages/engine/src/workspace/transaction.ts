@@ -1,0 +1,200 @@
+import type { ContentSnapshot } from '../content/types.js';
+import { applyWorkspaceChanges, type ApplyChangesInput } from '../design/changes.js';
+import { checkWorkspace, workspaceHash, type DesignWorkspace } from '../design/workspace.js';
+import type { Renderer } from '../renderer/renderer.js';
+import type { RouteKind, SiteRoute } from '../routes/manifest.js';
+import {
+  DiagnosticError,
+  error,
+  hasErrors,
+  onRoute,
+  type Diagnostic,
+} from '../shared/diagnostics.js';
+
+/** The last accepted state of a design being edited. */
+export interface WorkspaceState {
+  /** Increases by one with every accepted transaction. */
+  sequence: number;
+  workspace: DesignWorkspace;
+  /** `workspaceHash(workspace)`. */
+  hash: string;
+}
+
+export type TransactionResult =
+  | {
+      ok: true;
+      state: WorkspaceState;
+      changedPaths: string[];
+      /** Warnings from checking and rendering; the transaction was accepted. */
+      diagnostics: Diagnostic[];
+    }
+  | {
+      ok: false;
+      /**
+       * True when the changes were written against something that is no longer there: another
+       * sequence, a missing file, or `replace` text that matches zero or several times. The
+       * writer should read the workspace again and retry.
+       */
+      conflict: boolean;
+      /** The last accepted state, unchanged. */
+      state: WorkspaceState;
+      diagnostics: Diagnostic[];
+    };
+
+export interface TransactionInput {
+  state: WorkspaceState;
+  input: ApplyChangesInput;
+  renderer: Renderer;
+  /** The content the design is checked against; representative routes come from it. */
+  content: ContentSnapshot;
+  siteUrl: string;
+}
+
+export function initialWorkspaceState(workspace: DesignWorkspace): WorkspaceState {
+  return { sequence: 0, workspace, hash: workspaceHash(workspace) };
+}
+
+const REPRESENTATIVE_KINDS: readonly RouteKind[] = [
+  'home',
+  'post',
+  'archive',
+  'tags',
+  'tag',
+  'search',
+  'not-found',
+];
+
+const smallestTags = new WeakMap<ContentSnapshot, string | null>();
+
+/** The tag with the fewest posts: tag pages list every post of their tag. */
+function smallestTag(content: ContentSnapshot): string | null {
+  let slug = smallestTags.get(content);
+  if (slug !== undefined) return slug;
+  const counts = new Map(content.tags.map((tag) => [tag.slug, 0]));
+  for (const post of content.posts)
+    for (const tag of post.tags) counts.set(tag.slug, (counts.get(tag.slug) ?? 0) + 1);
+  slug = null;
+  let fewest = Number.POSITIVE_INFINITY;
+  for (const [candidate, count] of counts)
+    if (count < fewest) {
+      fewest = count;
+      slug = candidate;
+    }
+  smallestTags.set(content, slug);
+  return slug;
+}
+
+/**
+ * One route of each kind: every template and the layout render at least once. Given the
+ * content, the tag route is the smallest tag's, so checking an edit does not take longer as a
+ * blog grows; publishing still renders every route.
+ */
+export function representativeRoutes(
+  routes: readonly SiteRoute[],
+  content?: ContentSnapshot,
+): SiteRoute[] {
+  const tag = content ? smallestTag(content) : null;
+  return REPRESENTATIVE_KINDS.flatMap((kind) => {
+    const route =
+      (kind === 'tag' && tag !== null
+        ? routes.find((item) => item.kind === 'tag' && item.tagSlug === tag)
+        : undefined) ?? routes.find((item) => item.kind === kind);
+    return route ? [route] : [];
+  });
+}
+
+/**
+ * Steps 4 and 5 below, for a workspace that already passed `checkWorkspace`: templates and CSS
+ * compiled, then one route of each kind rendered. Errors mean the design cannot be accepted.
+ */
+export async function checkDesign({
+  workspace,
+  renderer,
+  content,
+  siteUrl,
+}: {
+  workspace: DesignWorkspace;
+  renderer: Renderer;
+  content: ContentSnapshot;
+  siteUrl: string;
+}): Promise<Diagnostic[]> {
+  const shape = checkWorkspace(workspace);
+  if (hasErrors(shape.diagnostics)) return shape.diagnostics;
+  const compiled = await renderer.compile(workspace);
+  if (!compiled.design) return compiled.diagnostics;
+  const diagnostics: Diagnostic[] = [...compiled.diagnostics];
+  const routes = representativeRoutes(renderer.routes(content).routes, content);
+  const rendered = await Promise.all(
+    routes.map(async (route) => {
+      try {
+        const page = await renderer.renderPage({
+          content,
+          design: workspace,
+          route,
+          siteUrl,
+          mode: 'preview',
+        });
+        return page.diagnostics;
+      } catch (cause) {
+        if (cause instanceof DiagnosticError) return onRoute(cause.diagnostics, route.path);
+        throw cause;
+      }
+    }),
+  );
+  for (const items of rendered) diagnostics.push(...items);
+  return diagnostics;
+}
+
+/**
+ * Applies a set of workspace changes as one transaction:
+ *
+ * 1. the expected sequence must be the current one;
+ * 2. changes apply to a copy;
+ * 3. paths, limits and the manifest are checked;
+ * 4. templates and CSS are checked, with every referenced file (in a render process);
+ * 5. one route of each kind is rendered, which also checks the structural rules
+ *    (one `vibe-outlet`, one `vibe-post-content` on posts, the final document checks);
+ * 6. the new state is accepted with the next sequence, or nothing changes.
+ *
+ * Templates and CSS can change together, so a design never passes through a broken half-step.
+ */
+export async function applyTransaction({
+  state,
+  input,
+  renderer,
+  content,
+  siteUrl,
+}: TransactionInput): Promise<TransactionResult> {
+  const reject = (conflict: boolean, diagnostics: Diagnostic[]): TransactionResult => ({
+    ok: false,
+    conflict,
+    state,
+    diagnostics,
+  });
+
+  if (input.expectedSequence !== state.sequence)
+    return reject(true, [
+      error(
+        'workspace.sequence-conflict',
+        `The workspace is at sequence ${String(state.sequence)}, not ${String(input.expectedSequence)}; read it again`,
+      ),
+    ]);
+
+  const applied = applyWorkspaceChanges(state.workspace, input.changes);
+  if (!applied.ok) return reject(applied.conflict, applied.diagnostics);
+  const { workspace, changedPaths } = applied;
+
+  // Cheap checks first, in this process: no untrusted parsing beyond JSON.
+  const shape = checkWorkspace(workspace);
+  if (hasErrors(shape.diagnostics)) return reject(false, shape.diagnostics);
+
+  const diagnostics = await checkDesign({ workspace, renderer, content, siteUrl });
+  if (hasErrors(diagnostics)) return reject(false, diagnostics);
+
+  return {
+    ok: true,
+    state: { sequence: state.sequence + 1, workspace, hash: workspaceHash(workspace) },
+    changedPaths,
+    diagnostics,
+  };
+}

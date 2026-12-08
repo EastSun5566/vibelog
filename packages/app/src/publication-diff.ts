@@ -3,7 +3,6 @@ import type {
   PublishedReleaseRecord,
   ReleaseSnapshot,
   SyncedPostSummary,
-  ThemeRevisionRecord,
 } from './database.js';
 
 export type PublicationDiffMode = 'first' | 'tracked' | 'legacy';
@@ -60,9 +59,14 @@ function postChanged(draft: SyncedPostSummary, live: SyncedPostSummary): boolean
   );
 }
 
+/** The design a release was built from: a V3 design revision, or a V2 theme for older ones. */
+const releaseDesignId = (release: PublishedReleaseRecord) =>
+  release.engineVersion ? release.designRevisionV3Id : release.themeRevisionId;
+
+/** What publishing the draft would change on the live site. `draftDesignId` is the draft's design. */
 export function calculatePublicationDiff(
   blog: BlogRecord,
-  activeTheme: ThemeRevisionRecord,
+  draftDesignId: string | null,
   liveRelease: PublishedReleaseRecord | null,
 ): PublicationDiff {
   const draftSnapshot = createReleaseSnapshot(blog);
@@ -82,7 +86,7 @@ export function calculatePublicationDiff(
     return {
       mode: 'legacy',
       ...empty,
-      themeChanged: activeTheme.id !== liveRelease.themeRevisionId,
+      themeChanged: draftDesignId !== releaseDesignId(liveRelease),
       rebuilt: blog.contentVersion !== liveRelease.contentVersion,
     };
   }
@@ -111,7 +115,7 @@ export function calculatePublicationDiff(
     updated,
     removed,
     identityChanges,
-    themeChanged: activeTheme.id !== liveRelease.themeRevisionId,
+    themeChanged: draftDesignId !== releaseDesignId(liveRelease),
     rebuilt: blog.contentVersion !== liveRelease.contentVersion && !hasSemanticContentChange,
     includedCount: draftPosts.size,
   };

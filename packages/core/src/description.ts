@@ -1,5 +1,6 @@
 import type { Paragraph, PhrasingContent } from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { markdownTooComplex } from './markdown/limits.js';
 
 const DESCRIPTION_LIMIT = 160;
 const HTML_TAG = /<\/?[a-z][^>\n]*>/giu;
@@ -51,6 +52,8 @@ function truncateDescription(value: string): string {
 
 function descriptionFromMarkdown(markdown: string): string | undefined {
   try {
+    // Parsing a pathologically nested note can take minutes; such a note gets the title instead.
+    if (markdownTooComplex(markdown)) return undefined;
     const tree = fromMarkdown(markdown);
     for (const node of tree.children) {
       if (node.type !== 'paragraph') continue;

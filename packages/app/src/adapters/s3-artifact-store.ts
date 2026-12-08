@@ -9,46 +9,19 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import type { ObjectStoreConfig } from '../config.js';
+import type { S3ObjectStoreConfig } from '../config.js';
 import type { ArtifactStore, StoredObject } from '../ports/artifact-store.js';
 import { forEachLimit } from '../concurrency.js';
+import { cleanPath, contentType } from './object-paths.js';
 
-const MIME_TYPES: Record<string, string> = {
-  html: 'text/html; charset=utf-8',
-  css: 'text/css; charset=utf-8',
-  js: 'text/javascript; charset=utf-8',
-  json: 'application/json',
-  svg: 'image/svg+xml',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  webp: 'image/webp',
-  ico: 'image/x-icon',
-  xml: 'application/xml; charset=utf-8',
-  md: 'text/markdown; charset=utf-8',
-  txt: 'text/plain; charset=utf-8',
-  wasm: 'application/wasm',
-};
-function cleanPath(path: string): string {
-  const decoded = decodeURIComponent(path.replace(/^\/+/, '') || 'index.html').replaceAll(
-    '\\',
-    '/',
-  );
-  if (decoded.split('/').some((part) => !part || part === '.' || part === '..'))
-    throw new Error('Unsafe object path');
-  return decoded;
-}
 function key(artifactId: string, path?: string): string {
   return path ? `artifacts/${artifactId}/${cleanPath(path)}` : `artifacts/${artifactId}/`;
-}
-function contentType(path: string): string {
-  return MIME_TYPES[path.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'application/octet-stream';
 }
 export class S3ArtifactStore implements ArtifactStore {
   private readonly client: S3Client;
   private readonly concurrency: number;
   constructor(
-    private readonly config: ObjectStoreConfig,
+    private readonly config: S3ObjectStoreConfig,
     options: { concurrency?: number } = {},
   ) {
     this.concurrency = Math.max(1, options.concurrency ?? 48);

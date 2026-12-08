@@ -1,9 +1,11 @@
-import { ContentSourceName, DEFAULT_DESIGN_V2, HackMdSourceError } from '@vibelog/core';
-import type { AiProvider, ContentProfile, ContentSource } from '@vibelog/core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyDesignPreset } from '../src/design-presets.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ContentSourceName, HackMdSourceError } from '@vibelog/core';
+import type { ContentSource } from '@vibelog/core';
+import { createRenderer } from '@vibelog/engine';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactStore } from '../src/ports/artifact-store.js';
-import { PREVIEW_DESIGN_PROMPT, ProfilePreviewExecutor } from '../src/profile-preview-jobs.js';
+import { ProfilePreviewExecutor } from '../src/profile-preview-jobs.js';
 import {
   PreviewLeaseLostError,
   type ProfilePreviewRecord,
@@ -12,28 +14,16 @@ import {
   hackmdNameSchema,
   isPreviewLabel,
   isReservedBlogHandle,
-  pickPreset,
   previewLabel,
   previewNameKey,
   subdomainOrigin,
   previewVisitAction,
 } from '../src/profile-preview.js';
 
-vi.mock('@vibelog/core', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@vibelog/core')>();
-  return { ...actual, buildBlog: vi.fn(() => Promise.resolve()) };
-});
 afterEach(() => vi.clearAllMocks());
+const renderer = createRenderer({ isolation: 'inline' });
+afterAll(() => renderer.close());
 
-const profile = (overrides: Partial<ContentProfile> = {}): ContentProfile => ({
-  postCount: 4,
-  tagCount: 2,
-  averageLength: 'medium',
-  codeUsage: 'none',
-  imageUsage: 'none',
-  mathUsage: 'none',
-  ...overrides,
-});
 const at = new Date('2026-11-27T12:00:00.000Z');
 const record = (overrides: Partial<ProfilePreviewRecord> = {}): ProfilePreviewRecord => ({
   id: 'preview',
@@ -47,8 +37,7 @@ const record = (overrides: Partial<ProfilePreviewRecord> = {}): ProfilePreviewRe
   leaseExpiresAt: new Date(at.getTime() + 60_000).toISOString(),
   sourceArtifactId: null,
   draftArtifactId: null,
-  design: null,
-  designSource: null,
+  legacyBuild: false,
   language: null,
   title: null,
   author: null,
@@ -85,14 +74,7 @@ describe('preview naming', () => {
   });
 });
 
-describe('starter design', () => {
-  it('picks a preset that suits the content', () => {
-    expect(pickPreset(profile({ imageUsage: 'frequent', codeUsage: 'frequent' }))).toBe('magazine');
-    expect(pickPreset(profile({ codeUsage: 'frequent' }))).toBe('personality');
-    expect(pickPreset(profile({ mathUsage: 'frequent' }))).toBe('personality');
-    expect(pickPreset(profile({ averageLength: 'long' }))).toBe('readable');
-    expect(pickPreset(profile())).toBe('magazine');
-  });
+describe('preview language', () => {
   it('guesses the blog language from titles', () => {
     expect(guessLanguage(['用 HackMD 寫部落格', '我的筆記'])).toBe('zh-Hant');
     expect(guessLanguage(['Notes on Rust', 'Weekly log'])).toBe('en');
@@ -151,10 +133,9 @@ describe('preview builds', () => {
       setStage: vi.fn(() => Promise.resolve()),
       complete: vi.fn(() => Promise.resolve(['old-source', 'old-draft'])),
       fail: vi.fn(() => Promise.resolve()),
-      consumeAiBudget: vi.fn(() => Promise.resolve(false)),
     };
     const artifacts = {
-      uploadDirectory: vi.fn(() => Promise.resolve()),
+      uploadDirectory: vi.fn((_id: string, _directory: string) => Promise.resolve()),
       deleteArtifact: vi.fn((_id: string) => Promise.resolve()),
     };
     return { store, artifacts };
@@ -162,88 +143,44 @@ describe('preview builds', () => {
   const config = {
     appOrigin: 'https://vibelog.example',
     hackmdBaseUrl: 'https://hackmd.io',
-    aiProvider: 'openai',
-    aiModel: 'gpt-4o-mini',
-    aiFallbackModels: [],
-    previewAiDailyLimit: 100,
   };
 
-  it('builds with a starter design and removes the previous generation', async () => {
+  it('builds with the default V3 design and removes the previous generation', async () => {
     const { store, artifacts } = setup(record());
+    const uploaded: Record<string, string> = {};
+    artifacts.uploadDirectory.mockImplementation((id: string, directory: string) => {
+      // The build directory is removed afterwards: read what would be uploaded now.
+      const page = join(directory, 'index.html');
+      if (existsSync(page)) uploaded[id] = readFileSync(page, 'utf8');
+      return Promise.resolve();
+    });
     const executor = new ProfilePreviewExecutor(
       store as unknown as ProfilePreviewStore,
       artifacts as unknown as ArtifactStore,
       config,
-      { contentSource: () => source(() => Promise.resolve({ posts })) },
+      { contentSource: () => source(() => Promise.resolve({ posts })), renderer },
     );
     expect(await executor.execute('preview')).toEqual({ message: 'Preview ready' });
     const [, result] = store.complete.mock.calls[0] as unknown as [
       unknown,
       Record<string, unknown>,
     ];
-    expect(result).toMatchObject({
-      designSource: 'preset',
-      title: "Alice's blog",
-      author: 'Alice',
-      design: applyDesignPreset(DEFAULT_DESIGN_V2, 'magazine'),
-    });
+    expect(result).toMatchObject({ title: "Alice's blog", author: 'Alice' });
+    expect(result).not.toHaveProperty('design');
+    const home = Object.values(uploaded)[0] ?? '';
+    expect(home).toContain('Brewing notes');
+    expect(home).toContain(`https://${previewLabel('alice')}.vibelog.example/`);
     expect(artifacts.uploadDirectory).toHaveBeenCalledTimes(2);
     expect(artifacts.deleteArtifact.mock.calls.map(([id]) => id)).toEqual([
       'old-source',
       'old-draft',
     ]);
   });
-  it('asks the AI for a design that fits the posts when the budget allows', async () => {
-    const { store, artifacts } = setup(record());
-    store.consumeAiBudget.mockResolvedValue(true);
-    const aiDesign = applyDesignPreset(DEFAULT_DESIGN_V2, 'night');
-    const generate = vi.fn<AiProvider['generate']>(() => Promise.resolve(aiDesign));
-    const executor = new ProfilePreviewExecutor(
-      store as unknown as ProfilePreviewStore,
-      artifacts as unknown as ArtifactStore,
-      config,
-      {
-        contentSource: () => source(() => Promise.resolve({ posts })),
-        aiProvider: () => ({ name: 'test', modelId: 'test', generate }),
-      },
-    );
-    await executor.execute('preview');
-    const [input] = generate.mock.calls[0] ?? [];
-    expect(input).toMatchObject({
-      prompt: PREVIEW_DESIGN_PROMPT,
-      currentDesign: applyDesignPreset(DEFAULT_DESIGN_V2, 'magazine'),
-      samples: [{ title: 'Brewing notes', tags: ['tea'], excerpt: 'Brewing Green tea at 80°C.' }],
-    });
-    expect(store.setStage).toHaveBeenCalledWith(expect.anything(), 'Designing to match your posts');
-    const [, result] = store.complete.mock.calls[0] as unknown as [
-      unknown,
-      Record<string, unknown>,
-    ];
-    expect(result).toMatchObject({ design: aiDesign, designSource: 'ai' });
-  });
-  it('keeps the starter preset when the AI fails or the budget is spent', async () => {
-    for (const budget of [true, false]) {
-      const { store, artifacts } = setup(record());
-      store.consumeAiBudget.mockResolvedValue(budget);
-      const generate = vi.fn<AiProvider['generate']>(() =>
-        Promise.reject(new Error('provider down')),
-      );
-      await new ProfilePreviewExecutor(
-        store as unknown as ProfilePreviewStore,
-        artifacts as unknown as ArtifactStore,
-        config,
-        {
-          contentSource: () => source(() => Promise.resolve({ posts })),
-          aiProvider: () => ({ name: 'test', modelId: 'test', generate }),
-        },
-      ).execute('preview');
-      expect(generate).toHaveBeenCalledTimes(budget ? 1 : 0);
-      const [, result] = store.complete.mock.calls[0] as unknown as [
-        unknown,
-        Record<string, unknown>,
-      ];
-      expect(result).toMatchObject({ designSource: 'preset' });
-    }
+  it('rebuilds a preview the V2 builder made', () => {
+    const fresh = new Date(at.getTime() + 60_000).toISOString();
+    expect(
+      previewVisitAction(record({ state: 'ready', expiresAt: fresh, legacyBuild: true }), at),
+    ).toBe('refresh');
   });
   it('records the public reason and drops partial uploads when HackMD fails', async () => {
     const lease = record();
@@ -281,7 +218,7 @@ describe('preview builds', () => {
         lost.store as unknown as ProfilePreviewStore,
         lost.artifacts as unknown as ArtifactStore,
         config,
-        { contentSource: () => source(() => Promise.resolve({ posts })) },
+        { contentSource: () => source(() => Promise.resolve({ posts })), renderer },
       ).execute('preview'),
     ).toEqual({ duplicate: true });
     expect(lost.store.fail).not.toHaveBeenCalled();

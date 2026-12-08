@@ -1,0 +1,8 @@
+<header class="page-heading">
+  <h1>{{ text.tags }}</h1>
+</header>
+<ul class="tag-index">
+  {% for tag in tags %}
+    <li><a href="{{ tag.url }}">{{ tag.name }}</a> <span class="tag-count">{{ tag.count }}</span></li>
+  {% endfor %}
+</ul>

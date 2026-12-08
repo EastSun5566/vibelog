@@ -1,0 +1,9 @@
+<header class="page-heading">
+  <p class="eyebrow">{{ text.tags }}</p>
+  <h1>{{ tag.name }}</h1>
+</header>
+<section class="post-list">
+  {% for post in posts %}
+    {% render 'components/post-card.liquid', post: post %}
+  {% endfor %}
+</section>

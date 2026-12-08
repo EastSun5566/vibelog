@@ -7,5 +7,5 @@
     },
     "noEmit": true
   },
-  "include": ["./smoke.spec.ts", "../playwright.config.ts"]
+  "include": ["./smoke.spec.ts", "./v3-exit.spec.ts", "../playwright.config.ts"]
 }

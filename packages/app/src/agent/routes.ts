@@ -6,7 +6,20 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { createHmac } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
-import { analyzeDesignImpact, designContractV2 } from '@vibelog/core';
+import {
+  CONTENT_SECURITY_POLICY,
+  MAX_CHANGES,
+  WORKSPACE_LIMITS,
+  applyTransaction,
+  componentGuide,
+  designLanguageGuide,
+  initialWorkspaceState,
+  saveDesignRevision,
+  ENGINE_VERSION,
+  type DesignWorkspace,
+  type Diagnostic,
+  type WorkspaceChange,
+} from '@vibelog/engine';
 import type { AppVariables } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import { blogIdentitySchema, blogLanguageSchema } from '../blog-sync.js';
@@ -15,12 +28,9 @@ import { AppError, jsonError } from '../http.js';
 import { operationMessage, operationProgress } from '../operation-status.js';
 import { calculatePublicationDiff, type PublicationDiff } from '../publication-diff.js';
 import type { OperationDispatcher } from '../ports/operation-queue.js';
-import {
-  AGENT_PERMISSION,
-  agentNextActions,
-  stateVersion,
-  validateAgentDesign,
-} from './contracts.js';
+import { createPostgresDesignStore, createPostgresDraftPointer } from '../v3/stores.js';
+import { publicOrigin, type V3Runtime } from '../v3/runtime.js';
+import { AGENT_PERMISSION, agentNextActions, stateVersion } from './contracts.js';
 import { AgentRepository, operationResult } from './repository.js';
 
 const state = z
@@ -171,9 +181,19 @@ const ContextBody = z
     publication: Publication,
     postCounts: PostCounts,
     stateVersion: state.optional(),
-    design: z.unknown().optional().openapi({
-      description: 'The saved Presentation IR v2 design, or null. See `GET /design/contract`.',
-    }),
+    design: z
+      .object({
+        revisionId: z.string(),
+        source: z.enum(['system', 'ai', 'manual', 'agent']),
+        prompt: z.string().nullable(),
+        createdAt: z.string(),
+      })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          'The saved draft design revision, or null before the first sync. Read its files with `GET /design`.',
+      }),
     profile: z.unknown().optional().openapi({ description: 'Content profile, or null.' }),
     sourceReady: z.boolean(),
     draftReady: z.boolean(),
@@ -202,15 +222,56 @@ const Operation = z
     editorUrl: z.string(),
   })
   .openapi('Operation');
+const DiagnosticBody = z
+  .object({
+    severity: z.enum(['error', 'warning']),
+    code: z.string(),
+    message: z.string(),
+    path: z.string().optional(),
+    line: z.number().int().optional(),
+    column: z.number().int().optional(),
+    route: z.string().optional(),
+  })
+  .openapi('Diagnostic');
 const ValidationResult = z
-  .union([
-    z.object({ valid: z.literal(true), design: z.unknown() }),
-    z.object({
-      valid: z.literal(false),
-      errors: z.array(z.object({ path: z.string(), message: z.string() })),
+  .object({
+    valid: z.boolean(),
+    conflict: z.boolean().optional().openapi({
+      description: 'The changes do not apply to the files, e.g. `oldText` was not found.',
     }),
-  ])
+    diagnostics: z.array(DiagnosticBody),
+  })
   .openapi('DesignValidation');
+const designPath = z.string().min(1).max(WORKSPACE_LIMITS.maxPathLength);
+const FileChange = z
+  .discriminatedUnion('type', [
+    z
+      .object({
+        type: z.literal('write'),
+        path: designPath,
+        content: z.string().max(WORKSPACE_LIMITS.maxFileBytes),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('replace'),
+        path: designPath,
+        oldText: z.string().min(1).max(WORKSPACE_LIMITS.maxFileBytes),
+        newText: z.string().max(WORKSPACE_LIMITS.maxFileBytes),
+      })
+      .strict(),
+    z.object({ type: z.literal('delete'), path: designPath }).strict(),
+  ])
+  .openapi('FileChange', {
+    description:
+      '`write` replaces a whole file, `replace` changes one exact, unique passage, `delete` removes a file.',
+  });
+const designChanges = {
+  baseRevisionId: z.uuid().openapi({
+    description: 'The `revisionId` the changes were written against, from `GET /design`.',
+  }),
+  changes: z.array(FileChange).min(1).max(MAX_CHANGES),
+};
 const MutationResult = z
   .looseObject({
     status: z.string().openapi({ description: '`accepted` with an operation, or `unchanged`.' }),
@@ -227,7 +288,7 @@ const mutationBodies = {
       excludedSlugs: z.array(z.string().min(1).max(200)).max(1000),
     })
     .strict(),
-  design: z.object({ stateVersion: state, design: z.unknown() }).strict(),
+  design: z.object({ stateVersion: state, ...designChanges }).strict(),
   publish: z.object({ stateVersion: state }).strict(),
 } satisfies Record<MutationAction, z.ZodType>;
 const mutationDocs: Record<
@@ -257,15 +318,16 @@ const mutationDocs: Record<
       '`excludedSlugs` must come from `GET /posts`; at least one article stays selected.',
   },
   design: {
-    operationId: 'buildDesign',
-    summary: 'Build a private draft with a design',
-    description: 'Submit a complete Presentation IR v2 design. Invalid designs return 422.',
+    operationId: 'saveDesign',
+    summary: 'Save changes to the draft design',
+    description:
+      'Applies file changes to the draft design and saves them as a new revision. They are checked like `POST /design/validate`; invalid changes return 422 and save nothing. The writer sees the saved design in the Studio and the next publish uses it.',
   },
   publish: {
     operationId: 'publishDraft',
     summary: 'Publish the saved draft',
     description:
-      'Requires a token approved for publishing (`publish_permission_required` otherwise). Only publish on an explicit human request.',
+      'Publishes the current content with the saved draft design. Requires a token approved for publishing (`publish_permission_required` otherwise). Only publish on an explicit human request.',
   },
 };
 
@@ -304,7 +366,8 @@ export function agentRoutes(
   database: AppDatabase,
   dispatcher: OperationDispatcher,
   origin: string,
-  config: Pick<AppConfig, 'edgeSharedSecret' | 'betterAuthSecret'>,
+  config: Pick<AppConfig, 'edgeSharedSecret' | 'betterAuthSecret' | 'appOrigin'>,
+  v3: V3Runtime,
 ) {
   const app = new OpenAPIHono<{ Variables: Variables }>({
     defaultHook: reject('invalid_input', 'Check the input against the API contract.'),
@@ -542,20 +605,121 @@ export function agentRoutes(
       return c.json({ status: 'revoked' as const }, 200);
     },
   );
+  /** The blog's draft design revision and its files; the blog gets content and a draft first. */
+  async function draftDesign(userId: string) {
+    const blog = await database.getBlogForUser(userId);
+    if (!blog) throw new AppError('blog_not_found', 'Connect HackMD first.', 404);
+    if (blog.state === 'deleting')
+      throw new AppError('deletion_in_progress', 'Finish deleting the blog first.', 409);
+    if (!blog.sourceArtifactId)
+      throw new AppError('draft_not_ready', 'Finish connecting and syncing first.', 409);
+    await v3.prepare(blog);
+    const designs = createPostgresDesignStore(database);
+    const revisionId = await createPostgresDraftPointer(database).get(blog.id);
+    const revision = revisionId ? await designs.getRevision(revisionId) : null;
+    const workspace = revision ? await designs.getWorkspace(revision.workspaceHash) : null;
+    if (!revision || !workspace)
+      throw new AppError('draft_not_ready', 'The draft design is not ready yet.', 409);
+    return { blog, revision, workspace };
+  }
+  /** Applies the changes to the draft design and checks the result against the blog's content. */
+  async function checkChanges(
+    blog: { id: string; username: string },
+    workspace: DesignWorkspace,
+    changes: WorkspaceChange[],
+  ) {
+    const content = await v3.content.provider.current(blog.id);
+    const result = await applyTransaction({
+      state: initialWorkspaceState(workspace),
+      input: { expectedSequence: 0, changes },
+      renderer: v3.renderer,
+      content,
+      siteUrl: publicOrigin(config, blog.username),
+    });
+    const diagnostics = result.diagnostics.slice(0, 50).map((item: Diagnostic) => ({
+      severity: item.severity,
+      code: item.code,
+      message: item.message,
+      ...(item.path === undefined ? {} : { path: item.path }),
+      ...(item.line === undefined ? {} : { line: item.line }),
+      ...(item.column === undefined ? {} : { column: item.column }),
+      ...(item.route === undefined ? {} : { route: item.route }),
+    }));
+    return result.ok
+      ? { valid: true as const, diagnostics, workspace: result.state.workspace }
+      : { valid: false as const, conflict: result.conflict, diagnostics };
+  }
   app.openapi(
     createRoute({
       method: 'get',
-      path: '/design/contract',
-      operationId: 'getDesignContract',
-      summary: 'Get the Presentation IR v2 design contract',
-      description: 'JSON Schema, an example and rules for designs. It omits article bodies.',
+      path: '/design/guide',
+      operationId: 'getDesignGuide',
+      summary: 'Read how designs are written',
+      description:
+        'The template language, the components each route must render, the workspace limits and the content security policy every page is checked against.',
       security,
       responses: {
-        200: json(z.record(z.string(), z.unknown()), 'The design contract.'),
+        200: json(
+          z.object({
+            language: z.string(),
+            components: z.array(z.record(z.string(), z.unknown())),
+            limits: z.record(z.string(), z.number()),
+            contentSecurityPolicy: z.string(),
+          }),
+          'The design guide.',
+        ),
         ...errors(AUTHENTICATED),
       },
     }),
-    (c) => c.json(designContractV2() as Record<string, unknown>, 200),
+    (c) =>
+      c.json(
+        {
+          language: designLanguageGuide(),
+          components: componentGuide() as unknown as Record<string, unknown>[],
+          limits: { ...WORKSPACE_LIMITS, maxChanges: MAX_CHANGES },
+          contentSecurityPolicy: CONTENT_SECURITY_POLICY,
+        },
+        200,
+      ),
+  );
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/design',
+      operationId: 'getDesign',
+      summary: 'Read the draft design files',
+      description:
+        'The saved draft design: Liquid templates, CSS and the manifest. Send changes against its `revisionId`.',
+      security,
+      responses: {
+        200: json(
+          z.object({
+            revisionId: z.string(),
+            source: z.enum(['system', 'ai', 'manual', 'agent']),
+            createdAt: z.string(),
+            files: z.record(z.string(), z.string()),
+          }),
+          'The draft design.',
+        ),
+        ...errors({
+          404: 'No blog yet (`blog_not_found`).',
+          409: 'Not synced yet (`draft_not_ready`).',
+          ...AUTHENTICATED,
+        }),
+      },
+    }),
+    async (c) => {
+      const { revision, workspace } = await draftDesign(c.get('agentUserId'));
+      return c.json(
+        {
+          revisionId: revision.id,
+          source: revision.source,
+          createdAt: revision.createdAt,
+          files: { ...workspace.files },
+        },
+        200,
+      );
+    },
   );
   app.openapi(
     createRoute({
@@ -570,8 +734,18 @@ export function agentRoutes(
         ...errors(AUTHENTICATED),
       },
     }),
-    async (c) =>
-      c.json(
+    async (c) => {
+      // A blog synced before V3 gets its content snapshot and default design on first read, as
+      // in the dashboard. A failure leaves `draftReady` false rather than failing the read.
+      const synced = await database.getBlogForUser(c.get('agentUserId'));
+      if (synced?.sourceArtifactId && synced.state !== 'deleting')
+        await v3.prepare(synced).catch((error: unknown) => {
+          console.error('agent_context_prepare_failed', {
+            blogId: synced.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      return c.json(
         await database.transaction(async (db) => {
           await db.db
             .select({ id: blogs.id })
@@ -590,20 +764,21 @@ export function agentRoutes(
               nextActions: agentNextActions(null, null),
               editorUrl: new URL('/editor', origin).href,
             };
-          const design = await db.getActiveDesign(blog.id);
+          const draft = await db.getV3Draft(blog.id);
           const release = await db.getActiveRelease(blog.id);
           const publicUrl = new URL(origin);
           publicUrl.hostname = `${blog.username}.${publicUrl.hostname}`;
           const operationId = (await db.getActiveOperation(blog.id, blog.userId))?.id ?? null;
           const status = !release
             ? ('not_published' as const)
-            : release.contentVersion === blog.contentVersion &&
-                release.themeRevisionId === design?.id
+            : draft?.contentSnapshotId &&
+                release.contentSnapshotId === draft.contentSnapshotId &&
+                release.designRevisionV3Id === draft.designRevisionId
               ? ('current' as const)
               : ('changes_pending' as const);
           const diff =
-            status === 'changes_pending' && release && design
-              ? calculatePublicationDiff(blog, design, release)
+            status === 'changes_pending' && release
+              ? calculatePublicationDiff(blog, draft?.designRevisionId ?? null, release)
               : null;
           return {
             blog: {
@@ -625,17 +800,21 @@ export function agentRoutes(
               selected: blog.contentManifest?.filter((post) => post.included).length ?? 0,
             },
             stateVersion: stateVersion(blog),
-            design: design?.config ?? null,
+            design:
+              draft?.designRevisionId && draft.design
+                ? { revisionId: draft.designRevisionId, ...draft.design }
+                : null,
             profile: blog.contentProfile,
             sourceReady: Boolean(blog.sourceArtifactId),
-            draftReady: Boolean(blog.draftArtifactId),
+            draftReady: Boolean(draft?.contentSnapshotId && draft.designRevisionId),
             operationId,
             nextActions: agentNextActions(blog, operationId),
             editorUrl: new URL('/editor', origin).href,
           };
         }),
         200,
-      ),
+      );
+    },
   );
   app.openapi(
     createRoute({
@@ -724,7 +903,7 @@ export function agentRoutes(
   );
   const invalidDesignInput = new AppError(
     'invalid_input',
-    'Submit an object containing design.',
+    'Submit baseRevisionId and 1 to 128 file changes.',
     400,
   );
   app.openapi(
@@ -732,27 +911,41 @@ export function agentRoutes(
       method: 'post',
       path: '/design/validate',
       operationId: 'validateDesign',
-      summary: 'Validate a complete design without building',
-      description: 'Free: no build quota is used. Fix errors locally before `POST /design`.',
+      summary: 'Check design changes without saving them',
+      description:
+        "Applies the changes to the draft design, then compiles and renders representative pages against the blog's content. Free: no daily quota is used.",
       security,
       middleware: [onMalformedJson(invalidDesignInput), lenientJsonBody],
       request: {
         body: {
           required: true,
-          content: {
-            'application/json': { schema: z.object({ design: z.unknown() }).strict() },
-          },
+          content: { 'application/json': { schema: z.object(designChanges).strict() } },
         },
       },
       responses: {
-        200: json(ValidationResult, 'The design is valid; `design` is normalized.'),
-        422: json(ValidationResult, 'The design is invalid; `errors` lists up to 20 issues.'),
-        ...errors({ 400: 'Not an object with `design` (`invalid_input`).', ...AUTHENTICATED }),
+        200: json(ValidationResult, 'The changes are valid; `diagnostics` lists warnings.'),
+        422: json(ValidationResult, 'The changes are invalid; `diagnostics` lists the errors.'),
+        ...errors({
+          400: 'Invalid body (`invalid_input`).',
+          409: 'The draft design changed since `baseRevisionId` (`state_changed`), or is not ready.',
+          ...AUTHENTICATED,
+        }),
       },
     }),
-    (c) => {
-      const result = validateAgentDesign(c.req.valid('json').design);
-      return result.valid ? c.json(result, 200) : c.json(result, 422);
+    async (c) => {
+      const input = c.req.valid('json');
+      const { blog, revision, workspace } = await draftDesign(c.get('agentUserId'));
+      if (revision.id !== input.baseRevisionId)
+        throw new AppError(
+          'state_changed',
+          'The draft design changed. Read it again with GET /design.',
+          409,
+        );
+      const { valid, diagnostics, ...rest } = await checkChanges(blog, workspace, input.changes);
+      const conflict = 'conflict' in rest ? { conflict: rest.conflict } : {};
+      return valid
+        ? c.json({ valid, diagnostics }, 200)
+        : c.json({ valid, ...conflict, diagnostics }, 422);
     },
     reject(invalidDesignInput.code, invalidDesignInput.message),
   );
@@ -827,12 +1020,35 @@ export function agentRoutes(
       async (c) => {
         const key = c.req.valid('header')['idempotency-key'];
         const body = c.req.valid('json');
-        let validated: ReturnType<typeof validateAgentDesign> | undefined;
+        // Design and publish need the blog's V3 content and draft design; the check renders
+        // pages, so it runs before the request's transaction.
+        let checked: { baseRevisionId: string; workspace: DesignWorkspace } | undefined;
         if (action === 'design') {
-          validated = validateAgentDesign(body.design);
-          if (!validated.valid) return c.json(validated, 422 as const);
+          const input = body as { baseRevisionId: string; changes: WorkspaceChange[] };
+          const { blog, revision, workspace } = await draftDesign(c.get('agentUserId'));
+          // Against another revision there is nothing to check: the request is either a replay,
+          // answered from its key, or stale, refused in the transaction.
+          if (revision.id === input.baseRevisionId) {
+            const result = await checkChanges(blog, workspace, input.changes);
+            if (!result.valid)
+              return c.json(
+                { valid: false, conflict: result.conflict, diagnostics: result.diagnostics },
+                422 as const,
+              );
+            checked = { baseRevisionId: revision.id, workspace: result.workspace };
+          }
         }
-        const design = validated?.valid ? validated.design : undefined;
+        if (action === 'publish') {
+          const blog = await database.getBlogForUser(c.get('agentUserId'));
+          // A blog whose content cannot be built has no draft: the transaction says so.
+          if (blog?.sourceArtifactId && blog.state !== 'deleting')
+            await v3.prepare(blog).catch((error: unknown) => {
+              console.error('agent_publish_prepare_failed', {
+                blogId: blog.id,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+        }
         const result = await repo.mutation(
           c.get('agentUserId'),
           key,
@@ -861,7 +1077,7 @@ export function agentRoutes(
                 blog.username === input.username &&
                 blog.hackmdUsername === input.hackmdUsername &&
                 blog.language === input.language;
-              if (same && blog.draftArtifactId) return { status: 'unchanged' };
+              if (same && blog.sourceArtifactId) return { status: 'unchanged' };
               return operationResult(await db.retryInitialSync(blog.userId, input));
             }
             if (action === 'publish' && blog) {
@@ -871,18 +1087,38 @@ export function agentRoutes(
                   `Ask the writer to confirm their HackMD account at ${new URL(`/@${encodeURIComponent(blog.hackmdUsername)}/edit`, origin).href} before publishing.`,
                   403,
                 );
-              const operation = await db.createSavedDraftPublishOperation(blog.userId, blog.id);
+              const live = await db.getActiveRelease(blog.id);
+              const operation = await db.createV3PublishOperation(blog.userId, blog.id, {
+                expectedLiveId: live?.id ?? null,
+              });
               return operation ? operationResult(operation) : { status: 'unchanged' };
             }
             if (!blog?.sourceArtifactId)
               throw new AppError('draft_not_ready', 'Finish connecting and syncing first.', 409);
-            if (action === 'design' && design) {
-              const current = await db.getActiveDesign(blog.id);
-              if (current && analyzeDesignImpact(current.config, design) === 'none')
-                return { status: 'unchanged' };
-              return operationResult(
-                await db.createApplyDesignOperation(blog.userId, blog.id, design, '/', 'agent'),
-              );
+            if (action === 'design') {
+              // Saved in this transaction, so a replayed request key returns the same revision.
+              const drafts = createPostgresDraftPointer(db);
+              if (!checked || (await drafts.get(blog.id)) !== checked.baseRevisionId)
+                throw new AppError(
+                  'state_changed',
+                  'The draft design changed. Read it again with GET /design.',
+                  409,
+                );
+              const revision = await saveDesignRevision(createPostgresDesignStore(db), {
+                blogId: blog.id,
+                parentId: checked.baseRevisionId,
+                engineVersion: ENGINE_VERSION,
+                source: 'agent',
+                prompt: null,
+                workspace: checked.workspace,
+              });
+              if (!(await drafts.set(blog.id, revision.id, checked.baseRevisionId)))
+                throw new AppError(
+                  'state_changed',
+                  'The draft design changed. Read it again with GET /design.',
+                  409,
+                );
+              return { status: 'saved', revisionId: revision.id };
             }
             if (action === 'identity') {
               const site = blogIdentitySchema.parse(body.site);

@@ -123,7 +123,7 @@ describe('agent CLI', () => {
     let time = 0;
     const fetcher = vi.fn<typeof fetch>().mockImplementation((url) => {
       time += 200;
-      if (url === 'https://vibelog.org/api/agent/v1/pairings')
+      if (url === 'https://vibelog.org/api/agent/v2/pairings')
         return Promise.resolve(Response.json(pairingResponse));
       polls.push(time);
       return Promise.resolve(
@@ -163,7 +163,7 @@ describe('agent CLI', () => {
     await expect(
       run(['login', '--no-wait', '--draft-only'], { store: credentials, fetcher, write }),
     ).rejects.toMatchObject({ code: 'invalid_response' });
-    expect(fetcher.mock.calls[1]?.[0]).toBe('https://vibelog.org/api/agent/v1/session');
+    expect(fetcher.mock.calls[1]?.[0]).toBe('https://vibelog.org/api/agent/v2/session');
     expect(fetcher.mock.calls[1]?.[1]).toMatchObject({
       method: 'DELETE',
       redirect: 'error',
@@ -212,7 +212,7 @@ describe('agent CLI', () => {
     expect(await credentials.getPairing()).toBeNull();
     expect(pause).not.toHaveBeenCalled();
     expect(
-      fetcher.mock.calls.filter(([url]) => url === 'https://vibelog.org/api/agent/v1/pairings'),
+      fetcher.mock.calls.filter(([url]) => url === 'https://vibelog.org/api/agent/v2/pairings'),
     ).toHaveLength(1);
     expect(fetcher.mock.calls.slice(1).map(([, init]) => init?.body)).toEqual([
       JSON.stringify({ deviceCode: pairingResponse.deviceCode }),
@@ -404,9 +404,9 @@ describe('agent CLI', () => {
       expect.objectContaining({ status: 'authorized', canPublish: false }),
     );
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
-      'https://vibelog.org/api/agent/v1/session',
-      'https://vibelog.org/api/agent/v1/pairings/token',
-      'https://vibelog.org/api/agent/v1/session',
+      'https://vibelog.org/api/agent/v2/session',
+      'https://vibelog.org/api/agent/v2/pairings/token',
+      'https://vibelog.org/api/agent/v2/session',
     ]);
     expect(await credentials.getPairing()).toBeNull();
     expect(await credentials.get()).toHaveProperty('token', 'new-draft-grant');
@@ -761,7 +761,7 @@ describe('agent CLI', () => {
       write: vi.fn(),
       input: () => Promise.resolve('{"stateVersion":"state"}'),
     });
-    expect(fetcher.mock.calls[0]?.[0]).toBe('https://vibelog.org/api/agent/v1/publish');
+    expect(fetcher.mock.calls[0]?.[0]).toBe('https://vibelog.org/api/agent/v2/publish');
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('Idempotency-Key')).toBe(
       'publish-request-123456',
     );
@@ -834,16 +834,62 @@ describe('agent CLI', () => {
       store: store(),
       fetcher,
       write,
-      input: () => Promise.resolve('{"stateVersion":"state","design":{}}'),
+      input: () =>
+        Promise.resolve(
+          '{"stateVersion":"state","baseRevisionId":"11111111-1111-4111-8111-111111111111","changes":[]}',
+        ),
     });
     const [url, request] = fetcher.mock.calls[0];
-    expect(url).toBe('https://vibelog.org/api/agent/v1/design');
+    expect(url).toBe('https://vibelog.org/api/agent/v2/design');
     expect(new Headers(request?.headers).get('Idempotency-Key')).toBe('request-key-123456');
     expect(request?.redirect).toBe('error');
     expect(JSON.stringify(write.mock.calls)).not.toContain('private-test-grant');
   });
 
-  it('accepts streamed selection input for 1,000 long slugs without widening design input', async () => {
+  it('reads the design guide and files, and accepts design changes up to 1.5 MiB', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() => Promise.resolve(Response.json({ ok: true })));
+    for (const command of ['guide', 'design'])
+      expect(await run([command], { store: store(), fetcher, write: vi.fn() })).toBe(0);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      'https://vibelog.org/api/agent/v2/design/guide',
+      'https://vibelog.org/api/agent/v2/design',
+    ]);
+    expect(fetcher.mock.calls.every(([, request]) => (request?.method ?? 'GET') === 'GET')).toBe(
+      true,
+    );
+    await expect(
+      run(['guide', '--request-key', 'request-key-123456'], { store: store(), fetcher }),
+    ).rejects.toMatchObject({ code: 'invalid_arguments' });
+    fetcher.mockClear();
+    const content = 'a'.repeat(1024 * 1024);
+    const body = JSON.stringify({
+      stateVersion: 'state',
+      baseRevisionId: '11111111-1111-4111-8111-111111111111',
+      changes: [{ type: 'write', path: 'styles/theme.css', content }],
+    });
+    for (const command of ['validate', 'design'])
+      await run([command, '--file', '-', '--request-key', 'design-key-1234567'], {
+        store: store(),
+        fetcher,
+        write: vi.fn(),
+        input: () => Promise.resolve(body),
+      });
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      'https://vibelog.org/api/agent/v2/design/validate',
+      'https://vibelog.org/api/agent/v2/design',
+    ]);
+    await expect(
+      run(['design', '--file', '-', '--request-key', 'design-key-1234567'], {
+        store: store(),
+        fetcher,
+        input: () => Promise.resolve('a'.repeat(1536 * 1024 + 1)),
+      }),
+    ).rejects.toMatchObject({ code: 'input_too_large' });
+  });
+
+  it('accepts streamed selection input for 1,000 long slugs without widening sync input', async () => {
     const text = JSON.stringify({
       stateVersion: 'a'.repeat(43),
       excludedSlugs: Array.from(
@@ -872,13 +918,13 @@ describe('agent CLI', () => {
         }),
       ).toBe(0);
       expect(fetcher).toHaveBeenCalledOnce();
-      expect(fetcher.mock.calls[0]?.[0]).toBe('https://vibelog.org/api/agent/v1/selection');
+      expect(fetcher.mock.calls[0]?.[0]).toBe('https://vibelog.org/api/agent/v2/selection');
       const body = fetcher.mock.calls[0]?.[1]?.body;
       if (typeof body !== 'string') throw new Error('Expected a JSON request body');
       expect(JSON.parse(body)).toEqual(JSON.parse(text));
       fetcher.mockClear();
       await expect(
-        run(['design', '--file', '-', '--request-key', 'selection-key-123456'], {
+        run(['sync', '--file', '-', '--request-key', 'selection-key-123456'], {
           store: store(),
           fetcher,
           input: () => Promise.resolve(text),
@@ -1113,7 +1159,7 @@ describe('agent CLI', () => {
     expect(
       await run(['validate', '--file', '-'], {
         store: store(),
-        input: () => Promise.resolve('{"design":{}}'),
+        input: () => Promise.resolve('{"baseRevisionId":"r","changes":[]}'),
         write,
         fetcher: vi
           .fn<typeof fetch>()

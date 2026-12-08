@@ -1,0 +1,12 @@
+# Fixture Journal
+
+> This is a test author bio. The author writes amazing blog posts for testing purposes.
+
+## Posts
+
+- [程式碼與數學 Code and math](https://writer.example.com/blog/code-and-math/index.md): 這篇文章測試中文段落、程式碼區塊與數學式。This post mixes Chinese and English.
+- [A very long post title that keeps going to test how designs wrap long headlines across several lines](https://writer.example.com/blog/long-title/index.md): A short post with a link to the archive and a dangerous link.
+- [HackMD compatibility](https://writer.example.com/blog/hackmd-compatibility/index.md): Keep an inline \[TOC\] reference visible.
+- [Markdown fidelity](https://writer.example.com/blog/markdown-fidelity/index.md): Plain prefix:value and scope:unknown remain complete.
+- [Second Test Post](https://writer.example.com/blog/second-post/index.md): This is the second test post with different content.
+- [First Test Post](https://writer.example.com/blog/first-post/index.md): This is the first test post. It contains some sample content to test the blog generation.

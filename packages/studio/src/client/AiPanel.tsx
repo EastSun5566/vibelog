@@ -1,0 +1,321 @@
+import type { Diagnostic, Generation, GenerationEvent, PreviewSessionView } from '@vibelog/engine';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, ApiError } from './api.js';
+
+interface Activity {
+  id: string;
+  name: string;
+  title: string;
+  state: 'running' | 'done' | 'failed';
+  /** What a browser check found. */
+  detail?: string;
+}
+
+type Ending = Extract<
+  GenerationEvent,
+  { type: 'session.completed' | 'session.failed' | 'session.cancelled' }
+>;
+
+export interface AiPanelProps {
+  session: PreviewSessionView;
+  /** Unsaved edits in the session or the editor: starting discards them. */
+  unsaved: boolean;
+  /** A session whose files the agent changed. */
+  onSession: (session: PreviewSessionView) => void;
+  onDiagnostics: (diagnostics: Diagnostic[]) => void;
+  onRunning: (running: boolean) => void;
+  /** The run ended (or its result was accepted): reload the history. */
+  onSettled: () => Promise<void>;
+}
+
+const ENDINGS = new Set(['session.completed', 'session.failed', 'session.cancelled']);
+
+/**
+ * The AI panel: one request at a time, followed through the generation's event stream. Every
+ * accepted change of the agent arrives as a new preview sequence, so the preview updates while
+ * the agent works; the source editor is read-only until the run ends.
+ */
+export function AiPanel(props: AiPanelProps) {
+  const { session, unsaved, onSession, onDiagnostics, onRunning, onSettled } = props;
+  const [prompt, setPrompt] = useState('');
+  const [generation, setGeneration] = useState<Generation | null>(null);
+  const [text, setText] = useState('');
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [ending, setEnding] = useState<Ending | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const source = useRef<EventSource | null>(null);
+  /** The generation whose events this panel follows. */
+  const followed = useRef<string | null>(null);
+  /** Text after a tool call starts a new paragraph: it is the agent's next turn. */
+  const paragraph = useRef(false);
+  const newest = useRef(session.sequence);
+  const sessionId = session.id;
+
+  /** Loads the session after the agent changed it; out-of-order answers are dropped. */
+  const refresh = useCallback(async () => {
+    const { session: next } = await api.get(sessionId);
+    if (next.sequence < newest.current) return;
+    newest.current = next.sequence;
+    onSession(next);
+  }, [sessionId, onSession]);
+
+  const settle = useCallback(
+    async (id: string) => {
+      source.current?.close();
+      source.current = null;
+      const [{ generation: final }] = await Promise.all([api.generation(id), refresh()]);
+      setGeneration(final);
+      onRunning(false);
+      await onSettled();
+    },
+    [refresh, onRunning, onSettled],
+  );
+
+  const follow = useCallback(
+    (id: string) => {
+      source.current?.close();
+      followed.current = id;
+      // The stream starts from the first event: build the run's view from scratch.
+      setActivities([]);
+      setText('');
+      paragraph.current = false;
+      const events = api.events(id);
+      source.current = events;
+      events.onmessage = (message: MessageEvent<string>) => {
+        const event = JSON.parse(message.data) as GenerationEvent;
+        switch (event.type) {
+          case 'assistant.delta': {
+            const gap = paragraph.current;
+            paragraph.current = false;
+            setText((value) => (gap && value ? `${value}\n\n` : value) + event.text);
+            break;
+          }
+          case 'tool.started':
+            paragraph.current = true;
+            setActivities((items) => [
+              ...items,
+              { id: event.toolCallId, name: event.name, title: event.title, state: 'running' },
+            ]);
+            break;
+          case 'tool.completed':
+            setActivities((items) =>
+              items.map((item) =>
+                item.id === event.toolCallId
+                  ? { ...item, state: event.ok ? 'done' : 'failed' }
+                  : item,
+              ),
+            );
+            break;
+          case 'diagnostics.updated':
+            onDiagnostics(event.diagnostics);
+            break;
+          case 'inspection.completed': {
+            const detail = event.errors
+              ? `${String(event.errors)} problem${event.errors === 1 ? '' : 's'} found`
+              : 'no problems';
+            setActivities((items) => {
+              const index = items.map((item) => item.name).lastIndexOf('inspect_preview');
+              return items.map((item, at) => (at === index ? { ...item, detail } : item));
+            });
+            break;
+          }
+          case 'preview.updated':
+            void refresh().catch(() => undefined);
+            break;
+          default:
+            if (ENDINGS.has(event.type)) {
+              setEnding(event as Ending);
+              void settle(id).catch((cause: unknown) => {
+                setProblem(cause instanceof Error ? cause.message : String(cause));
+              });
+            }
+        }
+      };
+      // Older events are gone: start again from the generation and its session as they are.
+      events.addEventListener('reset', (message: MessageEvent<string>) => {
+        const { generation: current } = JSON.parse(message.data) as { generation: Generation };
+        setGeneration(current);
+        setActivities([]);
+        setText('');
+        if (current.status !== 'queued' && current.status !== 'running')
+          void settle(id).catch(() => undefined);
+        else void refresh().catch(() => undefined);
+      });
+    },
+    [onDiagnostics, refresh, settle],
+  );
+
+  // A generation already running for this session (the page was reloaded): follow it.
+  const attached = useRef(false);
+  useEffect(() => {
+    if (attached.current || !session.generationId || followed.current === session.generationId)
+      return;
+    attached.current = true;
+    const id = session.generationId;
+    onRunning(true);
+    api.generation(id).then(
+      ({ generation: current }) => {
+        setGeneration(current);
+        setPrompt(current.prompt);
+        follow(id);
+      },
+      () => {
+        onRunning(false);
+      },
+    );
+  }, [session.generationId, follow, onRunning]);
+  useEffect(() => () => source.current?.close(), []);
+
+  const running = generation?.status === 'queued' || generation?.status === 'running';
+
+  const start = async () => {
+    const request = prompt.trim();
+    if (!request || running) return;
+    if (
+      unsaved &&
+      !window.confirm('Discard the edits that are not saved and start from the saved design?')
+    )
+      return;
+    setProblem(null);
+    setEnding(null);
+    setBusy(true);
+    try {
+      newest.current = session.sequence;
+      const { generation: started } = await api.generate(session.id, request, unsaved);
+      setGeneration(started);
+      onRunning(true);
+      follow(started.id);
+    } catch (cause) {
+      setProblem(
+        cause instanceof ApiError && cause.code === 'busy'
+          ? 'Another AI request is running for this blog. Try again when it has finished.'
+          : cause instanceof Error
+            ? cause.message
+            : String(cause),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const act = async (work: () => Promise<void>) => {
+    setProblem(null);
+    setBusy(true);
+    try {
+      await work();
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancel = () =>
+    act(async () => {
+      if (generation) await api.cancel(generation.id);
+    });
+  const accept = () =>
+    act(async () => {
+      if (!generation) return;
+      setGeneration((await api.accept(generation.id)).generation);
+      await refresh();
+      await onSettled();
+    });
+  const discard = () =>
+    act(async () => {
+      const { session: next } = await api.discard(session.id);
+      newest.current = next.sequence;
+      onSession(next);
+      onDiagnostics([]);
+    });
+
+  // The result can be kept only while the preview still shows exactly what the agent left.
+  const keepable =
+    generation !== null &&
+    generation.recoverable &&
+    generation.acceptedRevisionId === null &&
+    session.unsaved &&
+    session.generationId === null &&
+    session.sequence === generation.workspaceSequence;
+
+  return (
+    <div className="studio-ai">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void start();
+        }}
+      >
+        <label htmlFor="ai-prompt">Describe the design you want</label>
+        <textarea
+          id="ai-prompt"
+          value={prompt}
+          rows={4}
+          maxLength={4000}
+          placeholder="e.g. A calm editorial look with serif type and a warmer palette"
+          disabled={running}
+          onChange={(event) => {
+            setPrompt(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              void start();
+            }
+          }}
+        />
+        <div className="studio-ai-actions">
+          {running ? (
+            <button type="button" onClick={() => void cancel()} disabled={busy}>
+              Cancel
+            </button>
+          ) : (
+            <button type="submit" className="primary" disabled={busy || !prompt.trim()}>
+              Generate
+            </button>
+          )}
+        </div>
+      </form>
+      {problem ? <p className="studio-problem">{problem}</p> : null}
+      {generation ? (
+        <section className="studio-ai-run" aria-live="polite" data-status={generation.status}>
+          <p className="studio-ai-state">
+            {running
+              ? 'The AI is editing the design. The preview updates after every accepted change.'
+              : generation.status === 'completed'
+                ? ending?.type === 'session.completed' && !ending.changed
+                  ? 'Done. Nothing needed to change.'
+                  : 'Done. Saved as a new revision.'
+                : generation.status === 'cancelled'
+                  ? 'Cancelled.'
+                  : `Stopped: ${generation.error?.message ?? 'the request failed'}`}
+          </p>
+          {activities.length ? (
+            <ol className="studio-ai-activity">
+              {activities.map((item) => (
+                <li key={item.id} data-state={item.state}>
+                  {item.title}
+                  {item.detail ? `: ${item.detail}` : ''}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+          {text ? <p className="studio-ai-text">{text}</p> : null}
+          {keepable ? (
+            <div className="studio-ai-actions">
+              <span>The preview shows the AI’s last valid design.</span>
+              <button type="button" className="primary" onClick={() => void accept()}>
+                Keep it
+              </button>
+              <button type="button" onClick={() => void discard()}>
+                Discard
+              </button>
+            </div>
+          ) : generation.acceptedRevisionId ? (
+            <p className="studio-ai-state">Kept as a new revision.</p>
+          ) : null}
+        </section>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,251 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  closeSearch,
+  createAgentModel,
+  createContentSnapshot,
+  createGenerationService,
+  createPreviewSearchCache,
+  createPreviewService,
+  createRenderer,
+  loadBundledDesign,
+  publishSite,
+  readSourceArtifact,
+  saveDesignRevision,
+  ENGINE_VERSION,
+  type AgentModel,
+  type GenerationService,
+  type GenerationStore,
+  type Inspector,
+  type PreviewService,
+  type ProcessedPostCache,
+  type PublishResult,
+  type Renderer,
+} from '@vibelog/engine';
+import type { OperationRuntimeConfig } from '../config.js';
+import type { AppDatabase, BlogRecord } from '../database.js';
+import type { ArtifactStore } from '../ports/artifact-store.js';
+import { createReleaseSnapshot } from '../publication-diff.js';
+import { createContentRepository, type ContentRepository } from './content.js';
+import { createArtifactReleaseStore, createPostgresReleaseRegistry } from './releases.js';
+import {
+  createPostgresDesignStore,
+  createPostgresDraftPointer,
+  createPostgresGenerationStore,
+  createPostgresPreviewSessionStore,
+} from './stores.js';
+
+type Rendered = NonNullable<Awaited<ReturnType<ProcessedPostCache['get']>>>;
+
+/** Markdown results of recent imports, so a sync only processes posts that changed. */
+export function createLruPostCache(maxEntries = 2_000): ProcessedPostCache {
+  const entries = new Map<string, Rendered>();
+  return {
+    get(key) {
+      const value = entries.get(key);
+      if (value) {
+        entries.delete(key);
+        entries.set(key, value);
+      }
+      return Promise.resolve(value);
+    },
+    set(key, value) {
+      entries.set(key, value);
+      while (entries.size > maxEntries) {
+        const oldest = entries.keys().next().value;
+        if (oldest === undefined) break;
+        entries.delete(oldest);
+      }
+      return Promise.resolve();
+    },
+  };
+}
+
+/** A blog's public origin: `https://<username>.<app host>`. */
+export function publicOrigin(config: Pick<OperationRuntimeConfig, 'appOrigin'>, username: string) {
+  const app = new URL(config.appOrigin);
+  return `${app.protocol}//${username}.${app.hostname}${app.port ? `:${app.port}` : ''}`;
+}
+
+export interface V3RuntimeOptions {
+  database: AppDatabase;
+  artifacts: ArtifactStore;
+  config: OperationRuntimeConfig;
+  /** The origin the Studio runs on: the only one preview pages talk to. */
+  studioOrigin: string;
+  /**
+   * In the web process: hand started generations to the worker through the operation queue.
+   * In the worker: run them here (`generations.execute`).
+   */
+  scheduleGenerations: boolean;
+  /** Hands queued operations to the worker; called after a generation is queued. */
+  dispatch?: () => Promise<unknown>;
+  /** The design agent's model; by default the configured provider and model. */
+  model?: (blogId: string) => AgentModel;
+  /** Browser inspection for the agent; off unless configured (Phase 6, ADR-024). */
+  inspector?: Inspector;
+  /** `inline` only for tests: the default renders designs in sandboxed processes. */
+  rendererIsolation?: 'process' | 'inline';
+}
+
+export interface V3Runtime {
+  content: ContentRepository;
+  preview: PreviewService;
+  generations: GenerationService;
+  generationStore: GenerationStore;
+  renderer: Renderer;
+  /**
+   * Makes sure the blog has V3 content, building it from its source artifact once if not, and a
+   * draft design: the default one until the writer saves another.
+   */
+  prepare(blog: BlogRecord): Promise<void>;
+  /** Imports a source artifact's directory as the blog's next content snapshot. */
+  importSource(blogId: string, directory: string): Promise<{ id: string; unchanged: boolean }>;
+  publish(
+    blog: BlogRecord,
+    input: { contentSnapshotId: string; designRevisionId: string; expectedLiveId: string | null },
+  ): Promise<PublishResult>;
+  /** Removes expired Studio sessions and old finished generations. */
+  prune(): Promise<{ sessions: number; generations: number }>;
+  close(): Promise<void>;
+}
+
+/** The V3 engine over the app's database and artifacts, shared by the web and the worker. */
+export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
+  const { database, artifacts, config } = options;
+  const content = createContentRepository({ database, artifacts });
+  const designs = createPostgresDesignStore(database);
+  const drafts = createPostgresDraftPointer(database);
+  const sessions = createPostgresPreviewSessionStore(database);
+  const generationStore = createPostgresGenerationStore(database);
+  const renderer = createRenderer({ isolation: options.rendererIsolation });
+  const posts = createLruPostCache();
+  const scratch = join(tmpdir(), `vibelog-v3-${randomUUID()}`);
+  // Preview pages carry canonical links to the public site; `siteUrl` is synchronous, so the
+  // origins of blogs this process has prepared are kept here.
+  const origins = new Map<string, string>();
+  const remember = (blog: BlogRecord) => {
+    origins.set(blog.id, publicOrigin(config, blog.username));
+  };
+
+  const preview = createPreviewService({
+    designs,
+    drafts,
+    sessions,
+    content: content.provider,
+    renderer,
+    siteUrl: (blogId) => origins.get(blogId) ?? config.appOrigin,
+    defaultDesign: () => loadBundledDesign(),
+    studioOrigin: options.studioOrigin,
+    search: createPreviewSearchCache({ directory: join(scratch, 'search') }),
+  });
+  const model = options.model ?? (() => createAgentModel(config.aiProvider, config.aiModel));
+  const generations = createGenerationService({
+    preview,
+    store: generationStore,
+    model,
+    inspector: options.inspector,
+    ...(options.scheduleGenerations
+      ? {
+          schedule: async (generation) => {
+            await database.createGenerationOperation(
+              generation.ownerId,
+              generation.blogId,
+              generation.id,
+            );
+            await options.dispatch?.().catch((error: unknown) => {
+              console.error(
+                `[generation:${generation.id}] dispatch failed; outbox will retry`,
+                error,
+              );
+            });
+          },
+        }
+      : {}),
+  });
+
+  const importDirectory = async (blogId: string, directory: string) => {
+    const snapshot = await createContentSnapshot(await readSourceArtifact(directory), {
+      cache: posts,
+    });
+    return content.save(blogId, snapshot);
+  };
+
+  return {
+    content,
+    preview,
+    generations,
+    generationStore,
+    renderer,
+    async prepare(blog) {
+      remember(blog);
+      if (!(await content.current(blog.id))) {
+        if (!blog.sourceArtifactId) throw new Error('Sync the blog before designing it');
+        await mkdir(scratch, { recursive: true });
+        const work = await mkdtemp(join(scratch, 'bootstrap-'));
+        try {
+          await artifacts.materializeArtifact(blog.sourceArtifactId, work);
+          const record = await importDirectory(blog.id, work);
+          // A sync that finished meanwhile set newer content: keep it.
+          await content.setCurrent(blog.id, record.id, { onlyIfMissing: true });
+        } finally {
+          await rm(work, { recursive: true, force: true });
+        }
+      }
+      if (await drafts.get(blog.id)) return;
+      const revision = await saveDesignRevision(designs, {
+        blogId: blog.id,
+        parentId: null,
+        engineVersion: ENGINE_VERSION,
+        source: 'system',
+        prompt: null,
+        workspace: await loadBundledDesign(),
+      });
+      // Losing the race means another request set a draft first: keep that one.
+      await drafts.set(blog.id, revision.id, null);
+    },
+    async importSource(blogId, directory) {
+      const before = await content.current(blogId);
+      const record = await importDirectory(blogId, directory);
+      return { id: record.id, unchanged: before?.id === record.id };
+    },
+    async publish(blog, input) {
+      remember(blog);
+      const snapshot = await content.byId(blog.id, input.contentSnapshotId);
+      const revision = await designs.getRevision(input.designRevisionId);
+      if (!snapshot || !revision || revision.blogId !== blog.id)
+        throw new Error('The content or design to publish no longer exists');
+      const workspace = await designs.getWorkspace(revision.workspaceHash);
+      if (!workspace) throw new Error('The design to publish no longer exists');
+      const loaded = await content.load(snapshot);
+      return publishSite({
+        blogId: blog.id,
+        content: loaded,
+        contentSnapshotId: snapshot.id,
+        design: workspace,
+        designRevisionId: revision.id,
+        siteUrl: publicOrigin(config, blog.username),
+        store: createArtifactReleaseStore(database, artifacts),
+        registry: createPostgresReleaseRegistry(database, {
+          snapshot: () => createReleaseSnapshot(blog),
+        }),
+        expectedLiveId: input.expectedLiveId,
+        renderer,
+      });
+    },
+    async prune() {
+      return {
+        sessions: await sessions.deleteExpired(),
+        generations: await generations.prune(),
+      };
+    },
+    async close() {
+      await renderer.close();
+      await options.inspector?.close();
+      await closeSearch();
+      await rm(scratch, { recursive: true, force: true });
+    },
+  };
+}

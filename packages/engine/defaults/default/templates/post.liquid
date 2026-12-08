@@ -1,0 +1,17 @@
+<article class="article">
+  <header class="article-header">
+    <h1>{{ post.title }}</h1>
+    <p class="article-meta">
+      <time datetime="{{ post.publishedAt }}">{{ post.publishedAt | date: "%Y-%m-%d" }}</time>
+      {% if post.updatedAt %}· {{ text.updatedAt }} <time datetime="{{ post.updatedAt }}">{{ post.updatedAt | date: "%Y-%m-%d" }}</time>{% endif %}
+    </p>
+    <vibe-tag-list class="article-tags"></vibe-tag-list>
+  </header>
+  <div class="reading-layout">
+    <aside class="article-aside">
+      <vibe-toc></vibe-toc>
+    </aside>
+    <vibe-post-content></vibe-post-content>
+  </div>
+  <vibe-post-navigation></vibe-post-navigation>
+</article>

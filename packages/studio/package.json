@@ -1,0 +1,57 @@
+{
+  "name": "@vibelog/studio",
+  "version": "0.0.0",
+  "private": true,
+  "description": "VibeLog V3 Studio: the design editor, its API and the isolated preview origin",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "main": "dist/server/index.js",
+  "types": "dist/server/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/build-client.ts --minify",
+    "client:build": "node scripts/build-client.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
+    "test": "vitest run",
+    "dev": "node scripts/build-client.ts && tsx scripts/dev.ts",
+    "smoke": "node scripts/build-client.ts && tsx scripts/studio-smoke.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@vibelog/engine": "workspace:*",
+    "hono": "^4.13.16",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-liquid": "6.3.4",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@earendil-works/pi-ai": "1.1.0",
+    "@hono/node-server": "^1.19.18",
+    "@playwright/test": "1.61.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsx": "^4.19.4",
+    "typescript": "7.0.2"
+  }
+}

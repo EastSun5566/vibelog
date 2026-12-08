@@ -26,7 +26,8 @@ try {
   assert.equal(pkg.name, '@vibelog/core');
   assert.notEqual(pkg.private, true);
   assert.deepEqual(pkg.publishConfig, { access: 'public', tag: 'beta', registry: 'https://registry.npmjs.org' });
-  assert.deepEqual(Object.keys(pkg.exports), ['.', './migration-v1']);
+  // `markdown-pipeline` and `frontmatter` let the V3 engine render Markdown exactly as core does.
+  assert.deepEqual(Object.keys(pkg.exports), ['.', './migration-v1', './markdown-pipeline', './frontmatter']);
   assert(!pkg.dependencies['remark-math'] && !pkg.dependencies['rehype-katex']);
   assert(!JSON.stringify(pkg.dependencies).includes('workspace:'));
   const lock = JSON.parse(await readFile(join(directory, 'package-lock.json'), 'utf8'));
@@ -43,6 +44,10 @@ try {
   assert(notices.includes('katex@0.18.2') && notices.includes('remark-math@6.0.0') && notices.includes('rehype-katex@7.0.1'));
   const mathSmoke = await readFile(new URL('../../packages/core/scripts/math-bundle-smoke.mjs', import.meta.url), 'utf8');
   run(process.execPath, ['--input-type=module', '--eval', mathSmoke, pathToFileURL(join(core, 'dist/index.js')).href]);
+  for (const subpath of ['markdown-pipeline', 'frontmatter']) {
+    const loaded = run(process.execPath, ['--input-type=module', '--eval', `console.log(Object.keys(await import('@vibelog/core/${subpath}')).length)`], { encoding: 'utf8', stdio: 'pipe' });
+    assert(Number(loaded) > 0, `@vibelog/core/${subpath} exports nothing`);
+  }
   await writeFile(join(directory, 'consumer.mjs'), await readFile(new URL('./core-pack-consumer.mjs', import.meta.url)));
   run(process.execPath, ['consumer.mjs']);
   // Google SDK declarations referenced by pi-ai require their optional MCP peer.

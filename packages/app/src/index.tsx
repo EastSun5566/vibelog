@@ -1,4 +1,5 @@
-import { AGENT_API } from './agent/contracts.js';
+import { AGENT_API, AGENT_API_V1 } from './agent/contracts.js';
+import { withDailyGenerationLimits } from './v3/generation-quota.js';
 import { agentRoutes } from './agent/routes.js';
 import {
   API_CATALOG_PROFILE,
@@ -20,7 +21,13 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { compileDesignCss } from '@vibelog/core';
+import { CONTENT_SECURITY_POLICY } from '@vibelog/engine';
+import {
+  createPreviewApp,
+  createStudioApp,
+  STUDIO_CLIENT_DIR,
+  type StudioUser,
+} from '@vibelog/studio';
 import { createArtifactZip } from './artifact-export.js';
 import { findArtifactObject } from './artifact-serving.js';
 import { createAuth, emailRateLimitKey, readSession, type AppVariables } from './auth.js';
@@ -28,7 +35,6 @@ import { blogIdentitySchema, blogLanguageSchema } from './blog-sync.js';
 import { loadAppConfig, type AppConfig } from './config.js';
 import { HackmdTokenError, hackmdTokenIdentity } from './hackmd-identity.js';
 import {
-  AiQuotaExceededError,
   AppDatabase,
   BlogAddressTakenError,
   BlogAlreadyExistsError,
@@ -38,7 +44,6 @@ import {
   type OperationRecord,
   type OperationType,
 } from './database.js';
-import { applyDesignPreset, DESIGN_PRESET_IDS } from './design-presets.js';
 import {
   AppError,
   assertCsrfToken,
@@ -62,16 +67,11 @@ import { blocksRequest, maintenanceResponse } from './maintenance.js';
 import type { ArtifactStore } from './ports/artifact-store.js';
 import type { TransactionalEmailSender } from './ports/transactional-email.js';
 import { editorUrlWithPreviewPath, safePreviewPath } from './preview-path.js';
-import { hashToken, randomToken } from './security/crypto.js';
 import { edgeIdentity } from './security/edge-identity.js';
-import {
-  hasUnsavedFineTuneChanges,
-  themeFromControls,
-  visualThemeFromControls,
-} from './theme-studio.js';
+import type { V3Runtime } from './v3/runtime.js';
 import {
   deletionPage,
-  editorPage,
+  dashboardPage,
   guidePage,
   landingPage,
   loginPage,
@@ -99,9 +99,6 @@ const hackmdInput = z.object({
     .max(100)
     .regex(/^[\p{L}\p{N}_.-]+$/u),
 });
-const designInput = z.object({ prompt: z.string().trim().min(1).max(1000) });
-const designPresetInput = z.enum(DESIGN_PRESET_IDS);
-const previewTokenInput = z.string().min(32).max(512);
 const uuidInput = z.uuid();
 const deletionConfirmationInput = z.string().trim().min(1).max(320);
 interface AppEnv {
@@ -116,6 +113,8 @@ interface CreateAppOptions {
   dispatcher: OperationDispatcher;
   /** Sends anonymous preview builds to the worker; null when the worker polls for them. */
   previewQueue?: OperationQueue | null;
+  /** The V3 engine: Studio, preview sessions, generations and content. */
+  v3: V3Runtime;
 }
 const formValue = (body: Record<string, string | File>, key: string) =>
   typeof body[key] === 'string' ? body[key] : undefined;
@@ -141,13 +140,6 @@ function previewHostLabel(c: AppContext, config: AppConfig): string | null {
   if (!host.endsWith(suffix)) return null;
   const label = host.slice(0, -suffix.length);
   return isPreviewLabel(label) ? label : null;
-}
-function cookieValue(header: string | undefined, name: string): string | undefined {
-  return header
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${name}=`))
-    ?.slice(name.length + 1);
 }
 function siteUrl(config: AppConfig, username: string): string {
   const origin = new URL(config.appOrigin);
@@ -218,22 +210,14 @@ async function artifactResponse(
     });
   return new Response(found.object.body, { headers: c.res.headers });
 }
-function previewBridge(appOrigin: string, nonce: string): string {
-  const parentOrigin = JSON.stringify(new URL(appOrigin).origin).replaceAll('<', '\\u003c');
-  return `<script nonce="${nonce}">(()=>{const parentOrigin=${parentOrigin};const report=()=>parent.postMessage({type:'vibelog-preview-location',path:location.pathname+location.search+location.hash},parentOrigin);addEventListener('hashchange',report);addEventListener('message',(event)=>{if(event.origin!==parentOrigin||event.source!==parent)return;if(event.data?.type==='vibelog-preview-refresh'){location.reload();return}if(event.data?.type!=='vibelog-preview-css'||typeof event.data.href!=='string'||!/^\\/design\\.css(\\?ai=\\d+)?$/.test(event.data.href))return;const current=[...document.querySelectorAll('link[rel="stylesheet"]')].filter((link)=>new URL(link.href).pathname==='/design.css');const next=document.createElement('link');next.rel='stylesheet';next.href=event.data.href;next.addEventListener('load',()=>{for(const link of current)link.remove()});(current.at(-1)??document.head.lastChild).after(next)});report()})()</script>`;
-}
-function injectPreviewBridge(html: string, script: string): string {
-  return html.includes('</body>')
-    ? html.replace('</body>', `${script}</body>`)
-    : `${html}${script}`;
-}
-
 export function createApp(options: CreateAppOptions) {
   const config = options.config ?? loadAppConfig();
   const database = options.database ?? new AppDatabase(config.databaseUrl);
   const auth = createAuth(database, config, options.emailSender);
   const app = new Hono<AppEnv>();
   const previews = new ProfilePreviewStore(database);
+  const { v3 } = options;
+  const previewApp = createPreviewApp({ service: v3.preview, studioOrigin: config.appOrigin });
   app.use('*', requestContext());
   app.use('*', edgeIdentity(config.edgeSharedSecret));
   for (const path of ['/auth/*', '/api/auth/*']) {
@@ -255,7 +239,10 @@ export function createApp(options: CreateAppOptions) {
     );
   }
   const agentBodyLimit: MiddlewareHandler<AppEnv> = (c, next) => {
-    const limitKiB = c.req.method === 'POST' && c.req.path === `${AGENT_API}/selection` ? 256 : 64;
+    const path = c.req.method === 'POST' ? c.req.path.slice(AGENT_API.length) : '';
+    // Design changes carry whole files: up to the workspace's 512 KiB, JSON-escaped.
+    const limitKiB =
+      path === '/design' || path === '/design/validate' ? 1536 : path === '/selection' ? 256 : 64;
     return bodyLimit({
       maxSize: limitKiB * 1024,
       onError: () =>
@@ -272,6 +259,13 @@ export function createApp(options: CreateAppOptions) {
     })(c, next);
   };
   app.use(`${AGENT_API}/*`, agentBodyLimit);
+  // The retired API only signs in and out: small bodies.
+  const retiredBodyLimit: MiddlewareHandler<AppEnv> = bodyLimit({
+    maxSize: 16 * 1024,
+    onError: (c) =>
+      jsonError(c, new AppError('payload_too_large', 'Request body exceeds 16 KiB', 413)),
+  });
+  app.use(`${AGENT_API_V1}/*`, retiredBodyLimit);
   app.use('*', async (c, next) => {
     if (blocksRequest(config.maintenanceStage, 'web', c.req.path))
       return maintenanceResponse(c.req.method);
@@ -286,75 +280,19 @@ export function createApp(options: CreateAppOptions) {
   app.use('*', async (c, next) => {
     const host = hostName(c);
     if (host === config.appHostname) return next();
-    if (host === new URL(config.previewOrigin).hostname) {
-      if (c.req.path.startsWith('/preview-access/')) return next();
-      const token = cookieValue(c.req.header('cookie'), 'vibelog_preview');
-      const preview = token ? await database.getPreviewSession(hashToken(token)) : null;
-      if (!preview)
-        throw new AppError('preview_access_denied', 'Preview access expired or invalid', 403);
-      const blog = await database.getBlog(preview.blogId);
-      if (!blog?.draftArtifactId || blog.state === 'deleting')
-        throw new AppError('preview_not_ready', 'Preview is not ready', 404);
-      if (c.req.path === '/design.css') {
-        c.header(
-          'Content-Security-Policy',
-          `default-src 'self'; script-src 'none'; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; frame-ancestors ${config.appOrigin}`,
-        );
-        const design = await database.getActiveDesign(blog.id);
-        if (!design) throw new AppError('design_not_found', 'Design not found', 404);
-        c.header('Content-Type', 'text/css; charset=utf-8');
-        c.header('Cache-Control', 'private, no-store');
-        // ?ai=N asks for the theme a running AI generation has written so far. It is shown on
-        // top of the saved design and never stored in the preview session.
-        if (c.req.query('ai') !== undefined) {
-          const theme = await database.getRunningPreviewTheme(blog.id);
-          if (theme !== undefined) {
-            try {
-              return c.body(compileDesignCss({ ...design.config, theme } as typeof design.config));
-            } catch {
-              // An unusable partial theme falls back to the saved design.
-            }
-          }
-        }
-        return c.body(compileDesignCss(preview.designConfig ?? design.config));
-      }
-      const nonce = randomBytes(18).toString('base64');
-      const previewScripts = usesSearchScripts(c.req.path)
-        ? `'nonce-${nonce}' 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:`
-        : `'nonce-${nonce}'`;
-      c.header(
-        'Content-Security-Policy',
-        `default-src 'self'; script-src ${previewScripts}; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; frame-ancestors ${config.appOrigin}`,
-      );
-      return artifactResponse(
-        c,
-        options.artifactStore,
-        blog.draftArtifactId,
-        c.req.path,
-        'private, no-store',
-        undefined,
-        (html) => injectPreviewBridge(html, previewBridge(config.appOrigin, nonce)),
-      );
-    }
+    // The preview origin serves only Studio capability URLs; it never sees a session cookie.
+    if (host === new URL(config.previewOrigin).hostname) return previewApp.fetch(c.req.raw);
     const previewLabel = previewHostLabel(c, config);
     if (previewLabel) {
       const preview = await previews.getByLabel(previewLabel);
-      if (!preview?.draftArtifactId || !preview.design)
+      if (!preview?.draftArtifactId || preview.legacyBuild)
         throw new AppError('site_not_found', 'This preview is not ready', 404);
       // Generated from someone's public notes without their consent: never indexed.
       c.header('X-Robots-Tag', 'noindex, nofollow');
-      const previewScripts = usesSearchScripts(c.req.path)
-        ? "'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"
-        : "'none'";
       c.header(
         'Content-Security-Policy',
-        `default-src 'self'; script-src ${previewScripts}; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; frame-ancestors ${config.appOrigin}`,
+        `${CONTENT_SECURITY_POLICY}; frame-ancestors ${config.appOrigin}`,
       );
-      if (c.req.path === '/design.css') {
-        c.header('Content-Type', 'text/css; charset=utf-8');
-        c.header('Cache-Control', 'public, max-age=60');
-        return c.body(compileDesignCss(preview.design));
-      }
       return artifactResponse(
         c,
         options.artifactStore,
@@ -370,13 +308,18 @@ export function createApp(options: CreateAppOptions) {
       const release = blog ? await database.getActiveRelease(blog.id) : null;
       if (!release)
         throw new AppError('site_not_found', 'This blog has not been published yet', 404);
-      const publicScripts = usesSearchScripts(c.req.path)
-        ? "'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"
-        : "'none'";
-      c.header(
-        'Content-Security-Policy',
-        `default-src 'self'; script-src ${publicScripts}; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
-      );
+      if (release.engineVersion) {
+        // A V3 release: the policy its pages were validated against (ADR-018).
+        c.header('Content-Security-Policy', `${CONTENT_SECURITY_POLICY}; frame-ancestors 'none'`);
+      } else {
+        const publicScripts = usesSearchScripts(c.req.path)
+          ? "'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"
+          : "'none'";
+        c.header(
+          'Content-Security-Policy',
+          `default-src 'self'; script-src ${publicScripts}; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+        );
+      }
       return artifactResponse(
         c,
         options.artifactStore,
@@ -390,6 +333,8 @@ export function createApp(options: CreateAppOptions) {
   });
   app.use('*', async (c, next) => {
     await next();
+    // The Studio sets its own, stricter policy.
+    if (c.req.path === '/studio' || c.req.path.startsWith('/studio/')) return;
     if (!c.res.headers.get('content-type')?.includes('text/html')) return;
     const nonce = c.get('analyticsNonce');
     const scriptSources = nonce
@@ -552,8 +497,25 @@ export function createApp(options: CreateAppOptions) {
       throw new AppError('oauth_failed', 'Could not start OAuth sign-in.', 502);
     return c.redirect(data.url);
   });
-  const agentApi = agentRoutes(database, options.dispatcher, config.appOrigin, config);
+  const agentApi = agentRoutes(database, options.dispatcher, config.appOrigin, config, v3);
   app.route(AGENT_API, agentApi);
+  // The IR v2 agent API is retired. Pairing and the session still answer, so an older CLI can
+  // sign in and out; everything else tells it to update.
+  app.use(`${AGENT_API_V1}/*`, async (c, next) => {
+    const path = c.req.path.slice(AGENT_API_V1.length);
+    if (['/pairings', '/pairings/token', '/session'].includes(path)) return next();
+    return c.json(
+      {
+        error: {
+          code: 'api_version_retired',
+          message: `This agent API version is retired. Update the VibeLog CLI to 1.0 or later; the current API is ${new URL(AGENT_API, config.appOrigin).href}.`,
+          requestId: c.get('requestId') ?? randomUUID(),
+        },
+      },
+      410,
+    );
+  });
+  app.route(AGENT_API_V1, agentApi);
   const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
     const session = await readSession(c, auth, config);
     if (!session)
@@ -816,14 +778,8 @@ export function createApp(options: CreateAppOptions) {
         input.data.username ?? '',
         owner,
         input.data.language ?? 'en',
-        preview?.design
-          ? {
-              design: {
-                config: preview.design,
-                source: preview.designSource === 'ai' ? 'ai' : 'system',
-              },
-            }
-          : {},
+        // Proven by the token above: the blog starts verified.
+        {},
       );
       return await dispatchAndRedirect(c, operation);
     } catch (error) {
@@ -865,7 +821,7 @@ export function createApp(options: CreateAppOptions) {
         openapi: '3.1.0',
         info: {
           title: 'VibeLog Agent API',
-          version: 'v1',
+          version: 'v2',
           license: {
             name: 'MIT',
             url: 'https://github.com/EastSun5566/vibelog/blob/main/LICENSE',
@@ -960,7 +916,7 @@ export function createApp(options: CreateAppOptions) {
   }
   app.get('/onboarding', async (c) => {
     const blog = await database.getBlogForUser(c.get('session').user.id);
-    if (blog?.state === 'deleting' || blog?.draftArtifactId) return c.redirect('/editor');
+    if (blog?.state === 'deleting' || blog?.sourceArtifactId) return c.redirect('/editor');
     // New blogs start by proving the HackMD account at /@name/edit.
     const claim = hackmdNameSchema.safeParse(c.req.query('hackmd')?.trim().replace(/^@/u, ''));
     if (!blog && claim.success) return c.redirect(`/@${encodeURIComponent(claim.data)}/edit`);
@@ -1007,58 +963,15 @@ export function createApp(options: CreateAppOptions) {
   }
   async function enqueue(
     c: AppContext,
-    type: OperationType,
+    type: Extract<OperationType, 'sync'>,
     payload: Record<string, unknown> = {},
   ) {
     const blog = await ownedBlog(c);
     const previewPath = typeof payload.previewPath === 'string' ? payload.previewPath : '/';
     try {
-      const operation =
-        type === 'generate_design'
-          ? await database.createDesignOperation(
-              blog.userId,
-              blog.id,
-              String(payload.prompt),
-              String(payload.baseRevisionId),
-              {
-                userDailyLimit: config.aiUserDailyLimit,
-                globalDailyLimit: config.aiGlobalDailyLimit,
-              },
-              previewPath,
-            )
-          : type === 'apply_design'
-            ? await database.createApplyDesignOperation(
-                blog.userId,
-                blog.id,
-                payload.design,
-                previewPath,
-              )
-            : type === 'activate_design'
-              ? await database.createActivateDesignOperation(
-                  blog.userId,
-                  blog.id,
-                  String(payload.designRevisionId),
-                  previewPath,
-                )
-              : type === 'publish'
-                ? await database.createPublishOperation(
-                    blog.userId,
-                    blog.id,
-                    hashToken(String(payload.previewToken)),
-                    previewPath,
-                  )
-                : await database.createSyncOperation(blog.userId, blog.id, payload);
+      const operation = await database.createSyncOperation(blog.userId, blog.id, payload);
       return await dispatchAndRedirect(c, operation, editorUrlWithPreviewPath(previewPath));
     } catch (error) {
-      if (error instanceof AiQuotaExceededError)
-        throw new AppError(
-          'ai_quota_exceeded',
-          'You’ve used today’s AI designs. Try again tomorrow.',
-          429,
-          {
-            'Retry-After': String(error.retryAfter),
-          },
-        );
       if (error instanceof BlogConnectionConflictError)
         throw new AppError(
           error.code === 'draft_not_ready' ? 'preview_not_ready' : error.code,
@@ -1066,7 +979,6 @@ export function createApp(options: CreateAppOptions) {
           409,
         );
       const known: Record<string, [string, string, number]> = {
-        'Nothing to publish': ['nothing_to_publish', 'There are no unpublished changes.', 409],
         'Nothing to update': ['nothing_to_update', 'The blog details are unchanged.', 409],
         'Nothing to update article selection': [
           'nothing_to_update',
@@ -1082,26 +994,6 @@ export function createApp(options: CreateAppOptions) {
         'Article selection unavailable': [
           'article_selection_unavailable',
           'Finish the first content sync.',
-          409,
-        ],
-        'Blog has no compiled draft. Sync the content first.': [
-          'preview_not_ready',
-          'Finish the first content sync.',
-          409,
-        ],
-        'Preview has unsaved design changes': [
-          'unsaved_design',
-          'Save the design before publishing.',
-          409,
-        ],
-        'Preview session expired or invalid': [
-          'preview_session_expired',
-          'The preview expired. Refresh the editor.',
-          409,
-        ],
-        'Active design changed before generation': [
-          'design_changed',
-          'The saved design changed. Refresh the editor and try again.',
           409,
         ],
       };
@@ -1148,7 +1040,7 @@ export function createApp(options: CreateAppOptions) {
         `Confirm the HackMD account at /@${input.data.hackmdUsername}/edit first.`,
         409,
       );
-    if (blog.draftArtifactId)
+    if (blog.sourceArtifactId)
       throw new AppError(
         'source_locked',
         'The HackMD source cannot change after the first successful sync.',
@@ -1213,102 +1105,6 @@ export function createApp(options: CreateAppOptions) {
       previewPath: safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin),
     });
   });
-  async function designFromBody(c: AppContext, body: Record<string, string | File>) {
-    const blog = await ownedBlog(c);
-    const activeDesign = await database.getActiveDesign(blog.id);
-    if (!activeDesign) throw new AppError('design_not_found', 'Design not found', 404);
-    try {
-      return { blog, activeDesign, design: themeFromControls(activeDesign.config, body) };
-    } catch {
-      throw new AppError('invalid_design', 'Check the design controls and try again.', 400);
-    }
-  }
-  function readPreviewToken(body: Record<string, string | File>): string {
-    const token = previewTokenInput.safeParse(formValue(body, 'previewToken'));
-    if (!token.success)
-      throw new AppError(
-        'preview_session_expired',
-        'The preview expired. Refresh the editor.',
-        409,
-      );
-    return token.data;
-  }
-  async function assertOwnedPreview(blog: BlogRecord, token: string): Promise<void> {
-    const preview = await database.getPreviewSession(hashToken(token));
-    if (!preview || preview.userId !== blog.userId || preview.blogId !== blog.id)
-      throw new AppError(
-        'preview_session_expired',
-        'The preview expired. Refresh the editor.',
-        409,
-      );
-  }
-  app.post('/api/design/preview', async (c) => {
-    const body = await mutationBody(c);
-    const token = readPreviewToken(body);
-    const blog = await ownedBlog(c);
-    const activeDesign = await database.getActiveDesign(blog.id);
-    if (!activeDesign) throw new AppError('design_not_found', 'Design not found', 404);
-    let design;
-    try {
-      design = visualThemeFromControls(activeDesign.config, body);
-    } catch {
-      throw new AppError('invalid_design', 'Check the design controls and try again.', 400);
-    }
-    await database.updatePreviewDesign(hashToken(token), blog.userId, blog.id, design);
-    return c.json({
-      status: 'succeeded',
-      message: 'Visual preview updated; changes are not saved',
-    });
-  });
-  app.post('/actions/design/apply', async (c) => {
-    const body = await mutationBody(c);
-    const { blog, design } = await designFromBody(c, body);
-    await assertOwnedPreview(blog, readPreviewToken(body));
-    return enqueue(c, 'apply_design', {
-      design,
-      previewPath: safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin),
-    });
-  });
-  app.post('/actions/design/preset', async (c) => {
-    const body = await mutationBody(c);
-    const preset = designPresetInput.safeParse(formValue(body, 'designPreset'));
-    if (!preset.success) throw new AppError('invalid_design_preset', 'Choose a listed style.', 400);
-    const { blog, design } = await designFromBody(c, body);
-    await assertOwnedPreview(blog, readPreviewToken(body));
-    return enqueue(c, 'apply_design', {
-      design: applyDesignPreset(design, preset.data),
-      previewPath: safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin),
-    });
-  });
-  app.post('/actions/design/generate', async (c) => {
-    const body = await mutationBody(c);
-    const input = designInput.safeParse({ prompt: formValue(body, 'prompt') });
-    if (!input.success)
-      throw new AppError('invalid_design_prompt', 'Describe the design in 1–1000 characters.', 400);
-    const blog = await ownedBlog(c);
-    const activeDesign = await database.getActiveDesign(blog.id);
-    if (!activeDesign) throw new AppError('design_not_found', 'Design not found', 404);
-    await assertOwnedPreview(blog, readPreviewToken(body));
-    if (hasUnsavedFineTuneChanges(activeDesign.config, body))
-      throw new AppError(
-        'unsaved_design_changes',
-        'Save your Fine-tune changes before generating with AI.',
-        409,
-      );
-    const previewPath = safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin);
-    return enqueue(c, 'generate_design', {
-      ...input.data,
-      baseRevisionId: activeDesign.id,
-      previewPath,
-    });
-  });
-  app.post('/actions/design/:id/activate', async (c) => {
-    const body = await mutationBody(c);
-    return enqueue(c, 'activate_design', {
-      designRevisionId: uuidInput.parse(c.req.param('id')),
-      previewPath: safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin),
-    });
-  });
   /** Publishing, including restoring an old release, needs a proven HackMD owner. */
   function assertVerifiedOwner(blog: BlogRecord) {
     if (!blog.hackmdVerifiedAt)
@@ -1320,11 +1116,33 @@ export function createApp(options: CreateAppOptions) {
   }
   app.post('/actions/publish', async (c) => {
     const body = await mutationBody(c);
-    assertVerifiedOwner(await ownedBlog(c));
-    return enqueue(c, 'publish', {
-      previewToken: readPreviewToken(body),
-      previewPath: safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin),
-    });
+    const blog = await ownedBlog(c);
+    assertVerifiedOwner(blog);
+    const expected = formValue(body, 'expectedLiveId') ?? '';
+    const expectedLiveId = expected === '' ? null : uuidInput.parse(expected);
+    let operation: OperationRecord | null;
+    try {
+      operation = await database.createV3PublishOperation(blog.userId, blog.id, {
+        expectedLiveId,
+      });
+    } catch (error) {
+      if (error instanceof BlogConnectionConflictError) {
+        const [code, message] = (
+          {
+            draft_not_ready: ['preview_not_ready', 'Open the Studio once before publishing.'],
+            state_changed: [
+              'state_changed',
+              'Another release went live meanwhile. Refresh and try again.',
+            ],
+          } as Record<string, [string, string]>
+        )[error.code] ?? [error.code, error.message];
+        throw new AppError(code, message, 409);
+      }
+      throw error;
+    }
+    if (!operation)
+      throw new AppError('nothing_to_publish', 'The live site already shows this draft.', 409);
+    return dispatchAndRedirect(c, operation);
   });
   app.post('/actions/releases/:id/activate', async (c) => {
     const body = await mutationBody(c);
@@ -1333,7 +1151,22 @@ export function createApp(options: CreateAppOptions) {
     const release = await database.getRelease(uuidInput.parse(c.req.param('id')), blog.id);
     if (!release || !(await database.getArtifact(release.artifactId))?.readyAt)
       throw new AppError('release_unavailable', 'This release artifact is unavailable.', 409);
-    await database.activateExistingRelease(release.id, blog.id);
+    // The page sends the release it showed as live; a newer one live meanwhile wins.
+    const expected = formValue(body, 'expectedLiveId') ?? '';
+    const expectedLiveId = expected === '' ? null : uuidInput.parse(expected);
+    try {
+      await database.activateExistingRelease(release.id, blog.id, expectedLiveId);
+    } catch (error) {
+      if (error instanceof BlogConnectionConflictError)
+        throw new AppError(
+          error.code,
+          error.code === 'state_changed'
+            ? 'Another release went live meanwhile. Refresh and try again.'
+            : error.message,
+          409,
+        );
+      throw error;
+    }
     return c.redirect(
       editorUrlWithPreviewPath(
         safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin),
@@ -1405,10 +1238,13 @@ export function createApp(options: CreateAppOptions) {
       if (!plan) return c.redirect('/onboarding', 303);
       await database.finishBlogDeletion(session.user.id, plan.blogId);
       return c.redirect('/onboarding?deleted=1', 303);
-    } catch {
+    } catch (error) {
       if (plan)
         await database.noteBlogDeletionFailure(session.user.id, plan.blogId).catch(() => undefined);
-      console.error(`[deletion:${c.get('requestId')}] cleanup failed`);
+      console.error(
+        `[deletion:${c.get('requestId')}] cleanup failed`,
+        error instanceof Error ? error.message : 'unknown error',
+      );
       return c.redirect(`${plan ? '/editor' : '/onboarding'}?deleteError=cleanup`, 303);
     }
   }
@@ -1426,38 +1262,22 @@ export function createApp(options: CreateAppOptions) {
           deletionError(c.req.query('deleteError')) ?? 'cleanup',
         ),
       );
-    if (!blog.draftArtifactId) return c.redirect('/onboarding');
-    const designs = await database.listDesignRevisions(blog.id);
-    const activeDesign = designs.find((design) => design.active);
-    if (!activeDesign) throw new AppError('design_not_found', 'Design not found', 404);
-    const token = randomToken();
-    await database.createPreviewSession(
-      hashToken(token),
-      blog.userId,
-      blog.id,
-      new Date(Date.now() + 15 * 60_000).toISOString(),
-      activeDesign.config,
-    );
-    const previewPath = safePreviewPath(c.req.query('previewPath'), config.previewOrigin);
-    const accessUrl = new URL(`/preview-access/${encodeURIComponent(token)}`, config.previewOrigin);
-    if (previewPath !== '/') accessUrl.searchParams.set('returnTo', previewPath);
-    const [published, releases, operation] = await Promise.all([
+    if (!blog.sourceArtifactId) return c.redirect('/onboarding');
+    // A blog synced before V3 gets its content snapshot and default design here, once.
+    await v3.prepare(blog);
+    const [draft, published, releases, operation] = await Promise.all([
+      database.getV3Draft(blog.id),
       database.getActiveRelease(blog.id),
       database.listReleases(blog.id),
       database.getActiveOperation(blog.id, blog.userId),
     ]);
     return c.html(
-      editorPage({
+      dashboardPage({
         session: c.get('session'),
         blog,
-        designs,
-        activeDesign,
+        draft,
         published,
         releases,
-        previewUrl: accessUrl.toString(),
-        previewToken: token,
-        previewOrigin: config.previewOrigin,
-        previewPath,
         publicUrl: siteUrl(config, blog.username),
         appHostname: config.appHostname,
         operation,
@@ -1467,6 +1287,63 @@ export function createApp(options: CreateAppOptions) {
           : undefined,
       }),
     );
+  });
+  // The Studio, on the app origin under /studio/. It answers to the writer's session and only
+  // edits their own blog; its writes are checked for this origin and JSON by the Studio itself.
+  const studioUsers = new WeakMap<Request, StudioUser>();
+  const studio = createStudioApp({
+    service: v3.preview,
+    studioOrigin: config.appOrigin,
+    previewOrigin: config.previewOrigin,
+    clientDir: STUDIO_CLIENT_DIR,
+    generations: {
+      service: withDailyGenerationLimits(v3.generations, database, {
+        user: config.aiUserDailyLimit,
+        global: config.aiGlobalDailyLimit,
+      }),
+      store: v3.generationStore,
+    },
+    homeUrl: '/editor',
+    authenticate: (request) => Promise.resolve(studioUsers.get(request) ?? null),
+  });
+  app.use(
+    '/studio/api/*',
+    bodyLimit({
+      maxSize: 2 * 1024 * 1024,
+      onError: (c) => c.json({ error: 'Request body exceeds 2 MiB' }, 413),
+    }),
+  );
+  app.get('/studio', (c) => c.redirect('/studio/', 308));
+  app.all('/studio/*', async (c) => {
+    const url = new URL(c.req.url);
+    const path = url.pathname.slice('/studio'.length) || '/';
+    // The Node adapter's lightweight request cannot be another request's init: copy its parts.
+    const raw = c.req.raw;
+    const request = new Request(new URL(`${path}${url.search}`, url), {
+      method: raw.method,
+      headers: raw.headers,
+      body: raw.method === 'GET' || raw.method === 'HEAD' ? undefined : raw.body,
+      signal: raw.signal,
+      duplex: 'half',
+    } as RequestInit);
+    if (!path.startsWith('/assets/')) {
+      const session = await readSession(c, auth, config);
+      if (!session && path === '/' && c.req.method === 'GET')
+        return c.redirect('/auth/login?returnTo=%2Feditor');
+      const blog = session ? await database.getBlogForUser(session.user.id) : null;
+      const ready = blog?.state !== 'deleting' && Boolean(blog?.sourceArtifactId);
+      if (session && blog && ready) {
+        // Opening the Studio or a session needs content and a draft design.
+        if (path === '/' || (path === '/api/sessions' && c.req.method === 'POST'))
+          await v3.prepare(blog);
+        studioUsers.set(request, { userId: session.user.id, blogIds: [blog.id] });
+      } else if (session && path === '/' && c.req.method === 'GET') return c.redirect('/editor');
+    }
+    const response = await studio.fetch(request);
+    // Session refreshes read above travel with the Studio's answer.
+    for (const cookie of c.res.headers.getSetCookie())
+      response.headers.append('Set-Cookie', cookie);
+    return response;
   });
   app.get('/operations/:id', async (c) => {
     const operation = await database.getOperation(
@@ -1480,7 +1357,7 @@ export function createApp(options: CreateAppOptions) {
       operationPage(
         c.get('session'),
         operation,
-        blog?.draftArtifactId ? '/editor' : '/onboarding',
+        blog?.sourceArtifactId ? '/editor' : '/onboarding',
         editorUrlWithPreviewPath(previewPath),
       ),
     );
@@ -1494,26 +1371,11 @@ export function createApp(options: CreateAppOptions) {
       c.get('session').user.id,
     );
     if (!operation) throw new AppError('operation_not_found', 'Operation not found.', 404);
-    const previewSeq = (operation.result as { previewSeq?: unknown } | null)?.previewSeq;
     return c.json({
       status: operation.status,
       message: operationMessage(operation),
       progress: operationProgress(operation),
-      ...(operation.status === 'running' && typeof previewSeq === 'number' ? { previewSeq } : {}),
     });
-  });
-  app.get('/preview-access/:token', async (c) => {
-    const preview = await database.getPreviewSession(hashToken(c.req.param('token')));
-    if (!preview)
-      throw new AppError('preview_access_denied', 'Preview access expired or invalid', 403);
-    setCookie(c, 'vibelog_preview', c.req.param('token'), {
-      httpOnly: true,
-      secure: config.secureCookies,
-      sameSite: 'Lax',
-      path: '/',
-      maxAge: 900,
-    });
-    return c.redirect(safePreviewPath(c.req.query('returnTo'), config.previewOrigin));
   });
   return { app, auth, database, config };
 }

@@ -1,7 +1,7 @@
 import { getAiProviderNames } from '@vibelog/core';
 import type { MaintenanceStage } from './maintenance.js';
 
-export interface ObjectStoreConfig {
+export interface S3ObjectStoreConfig {
   endpoint: string;
   region: string;
   bucket: string;
@@ -9,6 +9,10 @@ export interface ObjectStoreConfig {
   secretAccessKey: string;
   forcePathStyle: boolean;
 }
+/** S3-compatible storage, or a local directory for development and tests (never production). */
+export type ObjectStoreConfig =
+  | ({ kind: 's3' } & S3ObjectStoreConfig)
+  | { kind: 'filesystem'; directory: string };
 export type EmailConfig =
   | { provider: 'resend'; apiKey: string }
   | { provider: 'mailpit'; apiUrl: string };
@@ -31,9 +35,12 @@ export interface OperationRuntimeConfig {
   hackmdBaseUrl: string;
   aiProvider: string;
   aiModel: string;
-  aiFallbackModels: string[];
-  /** AI designs for anonymous /@name previews per day, separate from writers' AI budget. */
-  previewAiDailyLimit: number;
+  /**
+   * Browser inspection for the design agent: `chromium` launches a local Chromium
+   * (`CHROMIUM_PATH`) in the process that runs generations. Off by default: the image has no
+   * browser and egress rules for it are not in place (ADR-024).
+   */
+  inspection: 'off' | 'chromium';
 }
 export interface AppConfig extends OperationRuntimeConfig {
   appOrigin: string;
@@ -63,6 +70,30 @@ export interface AppConfig extends OperationRuntimeConfig {
   aiProvider: string;
   aiModel: string;
   secureCookies: boolean;
+}
+function inspectionMode(value: string | undefined): 'off' | 'chromium' {
+  const mode = value?.trim() ? value.trim() : 'off';
+  if (mode !== 'off' && mode !== 'chromium')
+    throw new Error('VIBELOG_INSPECTION must be off or chromium');
+  return mode;
+}
+function objectStoreConfig(env: NodeJS.ProcessEnv): ObjectStoreConfig {
+  const kind = env.OBJECT_STORE ?? 's3';
+  if (kind === 'filesystem') {
+    if (env.NODE_ENV === 'production')
+      throw new Error('OBJECT_STORE=filesystem is for development and tests, not production');
+    return { kind, directory: required(env, 'OBJECT_STORE_DIRECTORY') };
+  }
+  if (kind !== 's3') throw new Error('OBJECT_STORE must be s3 or filesystem');
+  return {
+    kind,
+    endpoint: required(env, 'OBJECT_STORE_ENDPOINT'),
+    region: env.OBJECT_STORE_REGION ?? 'auto',
+    bucket: required(env, 'OBJECT_STORE_BUCKET'),
+    accessKeyId: required(env, 'OBJECT_STORE_ACCESS_KEY_ID'),
+    secretAccessKey: required(env, 'OBJECT_STORE_SECRET_ACCESS_KEY'),
+    forcePathStyle: boolean(env.OBJECT_STORE_FORCE_PATH_STYLE, false),
+  };
 }
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]?.trim();
@@ -96,37 +127,13 @@ function maintenanceStage(value: string | undefined): MaintenanceStage {
   if (value === 'draining' || value === 'locked') return value;
   throw new Error('VIBELOG_MAINTENANCE_STAGE must be normal, draining, or locked');
 }
-function stringArray(value: string | undefined, name: string): string[] {
-  if (value === undefined || value.trim().length === 0) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    throw new Error(`${name} must be a JSON array of model IDs`);
-  }
-  if (
-    !Array.isArray(parsed) ||
-    parsed.some((item) => typeof item !== 'string' || item.trim().length === 0)
-  )
-    throw new Error(`${name} must be a JSON array of non-empty model IDs`);
-  const models = parsed.map((item) => (item as string).trim());
-  if (new Set(models).size !== models.length)
-    throw new Error(`${name} must not contain duplicate model IDs`);
-  return models;
-}
 
 function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeConfig {
-  const origin = parseOrigin(env.APP_ORIGIN ?? 'http://app.localtest.me:3000', 'APP_ORIGIN');
+  const origin = parseOrigin(env.APP_ORIGIN ?? 'http://localhost:3000', 'APP_ORIGIN');
   const aiProvider = env.VIBELOG_AI_PROVIDER ?? 'openai';
   if (!getAiProviderNames().includes(aiProvider))
     throw new Error(`VIBELOG_AI_PROVIDER is not in the pi-ai catalog: ${aiProvider}`);
   const aiModel = env.VIBELOG_AI_MODEL ?? 'gpt-4o-mini';
-  const aiFallbackModels = stringArray(
-    env.VIBELOG_AI_FALLBACK_MODELS,
-    'VIBELOG_AI_FALLBACK_MODELS',
-  );
-  if (aiFallbackModels.includes(aiModel))
-    throw new Error('VIBELOG_AI_FALLBACK_MODELS must not repeat VIBELOG_AI_MODEL');
   const queueMode = env.OPERATION_QUEUE ?? 'direct';
   if (!['direct', 'postgres', 'cloud-tasks'].includes(queueMode))
     throw new Error('OPERATION_QUEUE must be direct, postgres, or cloud-tasks');
@@ -145,15 +152,9 @@ function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeCon
     appHostname: origin.hostname,
     databaseUrl: required(env, 'DATABASE_URL'),
     maintenanceStage: maintenanceStage(env.VIBELOG_MAINTENANCE_STAGE),
-    objectStore: {
-      endpoint: required(env, 'OBJECT_STORE_ENDPOINT'),
-      region: env.OBJECT_STORE_REGION ?? 'auto',
-      bucket: required(env, 'OBJECT_STORE_BUCKET'),
-      accessKeyId: required(env, 'OBJECT_STORE_ACCESS_KEY_ID'),
-      secretAccessKey: required(env, 'OBJECT_STORE_SECRET_ACCESS_KEY'),
-      forcePathStyle: boolean(env.OBJECT_STORE_FORCE_PATH_STYLE, false),
-    },
+    objectStore: objectStoreConfig(env),
     queueMode: queueMode as OperationRuntimeConfig['queueMode'],
+    inspection: inspectionMode(env.VIBELOG_INSPECTION),
     operationPollIntervalMs: positiveInteger(
       env.OPERATION_POLL_INTERVAL_MS,
       1000,
@@ -165,16 +166,6 @@ function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeCon
       .origin,
     aiProvider,
     aiModel,
-    aiFallbackModels,
-    // 0 turns AI off for previews; they keep the content-based starter preset.
-    previewAiDailyLimit:
-      env.VIBELOG_PREVIEW_AI_DAILY_LIMIT?.trim() === '0'
-        ? 0
-        : positiveInteger(
-            env.VIBELOG_PREVIEW_AI_DAILY_LIMIT,
-            100,
-            'VIBELOG_PREVIEW_AI_DAILY_LIMIT',
-          ),
   };
 }
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): OperationRuntimeConfig {
@@ -191,9 +182,17 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (betterAuthSecret.length < 32)
     throw new Error('BETTER_AUTH_SECRET must be at least 32 characters');
   const googleAnalyticsMeasurementId = optional(env, 'GOOGLE_ANALYTICS_MEASUREMENT_ID');
-  const agentCliVersion = optional(env, 'VIBELOG_AGENT_CLI_VERSION');
-  if (agentCliVersion && !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u.test(agentCliVersion))
+  const pinnedCliVersion = optional(env, 'VIBELOG_AGENT_CLI_VERSION');
+  if (
+    pinnedCliVersion &&
+    !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u.test(pinnedCliVersion)
+  )
     throw new Error('VIBELOG_AGENT_CLI_VERSION must be a pinned stable version');
+  // CLI 0.x speaks the retired agent API v1 (ADR-027): the agent prompt stays off until a
+  // 1.x CLI is published and pinned, rather than sending agents to retired endpoints.
+  const agentCliVersion = pinnedCliVersion?.startsWith('0.') ? undefined : pinnedCliVersion;
+  if (pinnedCliVersion && !agentCliVersion)
+    console.warn('agent_cli_version_retired', { version: pinnedCliVersion });
   if (googleAnalyticsMeasurementId && !/^G-[A-Z0-9]+$/u.test(googleAnalyticsMeasurementId))
     throw new Error('GOOGLE_ANALYTICS_MEASUREMENT_ID must be a GA4 measurement ID');
   const emailProvider = env.EMAIL_PROVIDER ?? 'resend';

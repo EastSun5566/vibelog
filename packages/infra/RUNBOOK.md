@@ -125,3 +125,34 @@ Deploy the V1-compatible maintenance guardrails to `main` while the stage is `no
 Only after the site is locked, merge the V2 PR and wait for CI on its exact main SHA. Run **Run production data migration** with `design-v2`, the recorded revision count, and `backupConfirmed`. That workflow audits before conversion and requires zero V1 revisions and preview sessions afterward. If it fails, remain locked, audit again, and investigate before retrying. The V2 deployment workflow rejects unconverted V1 data before Pulumi preview. Its first V2 deployment also requires the existing stack stage and target stage to be `locked`.
 
 Deploy the V2 SHA while locked, verify ready web and worker revisions and health, then return to `normal` using `confirmResume`. Verify login, editor history, private previews, a public article, worker smoke, and resumed Scheduler jobs before ending the window. Once conversion commits, never roll back only to a V1 image; restore the tested DB backup and V1 runtime together only while writes are still closed. After reopening, repair V2 forward so new writes are not lost.
+
+### V3 engine cutover
+
+V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisions.md`, ADR-028). Nothing here has been run against production; rehearse it on a staging stack first (below).
+
+**What changes in the data.** Migrations `0009`–`0011` only add or widen: new tables for content snapshots, design revisions, Studio sessions and generations; nullable columns on `published_releases`; check constraints dropped and re-added with more allowed values. No row is rewritten or removed. V2 drafts are not converted; a blog's first V3 action builds its content snapshot from its existing source artifact and starts from the default design. Existing live releases keep serving and stay restorable.
+
+**Why a maintenance window.** The V3 worker refuses the V2 operation types (`generate_design`, `apply_design`, `activate_design`) with a message asking the writer to retry in the Studio, and a V2 web revision still serving during a rolling update would queue them. Drain first:
+
+1. Publish `@vibelog/cli` 1.0.0 (agent API v2) and verify anonymous installation, or plan to remove `vibelog:agentCliVersion` for the window. The stack pins `0.6.0`, which calls agent API v1; V3 answers its routes with `410 api_version_retired`. Publishing needs separate approval.
+2. `normal → draining → locked` with the V2 commit, as above. Confirm no queued or running operations and no Cloud Tasks tasks.
+3. Take and record a restorable database backup.
+4. Deploy the V3 commit while locked; the migration gate applies `0009`–`0011`. Set `agentCliVersion` to the new CLI version (or leave it out) in the same change. Confirm `PREVIEW_ORIGIN` (`https://preview.<root domain>`) resolves through the wildcard record and the edge Worker.
+5. Verify while locked: `/health`, ready revisions, worker smoke after unlocking (it is skipped while locked).
+6. `confirmResume` to `normal`. Verify: login, sync of a real HackMD account, opening the Studio, a CSS edit in the preview, publish, the release on the author's host, restore of the previous (V2) release and back, and the agent prompt page if enabled.
+
+**Configuration.** Browser inspection stays off (`VIBELOG_INSPECTION` unset). Do not turn it on until it runs in a worker whose egress is denied at the network level; the image also has no Chromium. The design agent uses the existing `aiProvider`, `aiModel` and `aiApiKey` settings. `VIBELOG_PREVIEW_AI_DAILY_LIMIT` is no longer read.
+
+**Rolling back.** Before any V3 release goes live, the V2 image still runs on the migrated schema: roll back by deploying the V2 commit through the same window. After V3 releases exist, a V2 image meets releases without a theme revision and serves V3 releases with the V2 content security policy, which blocks their style attributes. Then prefer fixing forward; to undo the change for a writer, restore their last V2 release from the dashboard (it is still stored). Restoring the database backup loses every write since the window and needs a new window.
+
+**Capacity.** `docs/benchmarks.md` (application section) has the measured cost of sync, Studio edits and publish at 10, 100 and 1,000 posts on one development machine, with a local disk in place of R2. Measure again on staging before relying on them.
+
+### Staging release
+
+There is no staging stack yet. A staging release of V3 needs, with approval for each:
+
+- A `staging` Pulumi stack and ESC environment: its own GCP project or service names, Neon project, R2 bucket, Resend domain and a root domain separate from production (`vibelog:environment: staging`).
+- Credentials scoped to the staging resources only; nothing shared with production.
+- The V3 commit deployed with the steps above, then the verification list in step 6, the worker smoke, the S3 integration tests against the staging bucket, and the application benchmark against a copy of real-sized data.
+
+Production is deployed only after staging is verified and the production deployment is approved separately.

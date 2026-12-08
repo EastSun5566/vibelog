@@ -1,0 +1,4 @@
+ALTER TABLE "published_releases" DROP CONSTRAINT "published_releases_v3_check";--> statement-breakpoint
+ALTER TABLE "published_releases" ALTER COLUMN "theme_revision_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "published_releases" ADD COLUMN "manifest_hash" text;--> statement-breakpoint
+ALTER TABLE "published_releases" ADD CONSTRAINT "published_releases_v3_check" CHECK (case when "published_releases"."engine_version" is null then "published_releases"."theme_revision_id" is not null and "published_releases"."content_snapshot_id" is null and "published_releases"."design_revision_v3_id" is null and "published_releases"."manifest_hash" is null else "published_releases"."theme_revision_id" is null and "published_releases"."content_snapshot_id" is not null and "published_releases"."design_revision_v3_id" is not null and "published_releases"."manifest_hash" is not null and "published_releases"."manifest_hash" ~ '^[0-9a-f]{64}$' end);
