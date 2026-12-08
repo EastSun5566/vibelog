@@ -7,7 +7,6 @@ This package builds the management app and its background worker from one image.
 - `dist/web-main.js`: authentication, the blog dashboard, the Studio (`/studio/`), previews, and published sites.
 - `dist/worker-main.js`: operations (sync, publish, design generations), outbox delivery, and maintenance.
 - `dist/migrate.js`: checked-in PostgreSQL migrations.
-- `dist/migrate-design-v2.js`: one-time, guarded conversion of saved V1 designs and drafts.
 
 The containers keep no durable state on disk. Runtime queries use pooled `DATABASE_URL`; migrations use the direct `DATABASE_MIGRATION_URL`. PostgreSQL stores application state and S3-compatible storage holds generated sites.
 
@@ -32,12 +31,6 @@ Every durable mode uses the same operation lease and idempotency rules. See [`.e
 Magic links expire after ten minutes and can be used once. Only a hash of the link token is stored. When deploying the hashed-token change, links issued by the older app become invalid; request a new link after deployment. Existing signed-in sessions remain valid, so no data migration or logout is required.
 
 Browser sessions last twelve hours and become eligible for refresh after one hour. Every session read still checks the database, so logout and revocation take effect immediately. Session refresh cookies are forwarded to the browser. Authentication bodies are limited to 16 KiB, and authentication responses and session-dependent pages/APIs use `private, no-store`. Public blog caching is unchanged. Automatic linking of new Google/GitHub accounts requires verified email addresses on both accounts.
-
-## V2 design cutover
-
-This section is for operators of a V2 deployment that still holds V1 designs. The V3 app does not read IR designs; this tool stays only for that history. The design converter preserves every revision and rebuilds each current draft from its frozen source. Published artifacts remain unchanged. Run it only in a maintenance window after taking a database backup and stopping all web writes, workers, Cloud Tasks delivery, and scheduled jobs. `--maintenance-mode` is an operator assertion, not an automatic traffic block. Keep writers stopped until the V2-only app is deployed; the old app cannot read converted designs. Do not deploy the V2-only app before conversion.
-
-With the same database and object-store environment used by the worker, run `pnpm --filter @vibelog/app db:migrate-design-v2` first. This is read-only and reports `v1Revisions`. Review the count and then run `pnpm --filter @vibelog/app exec node dist/migrate-design-v2.js --apply --maintenance-mode --expected-v1=<count>`. Run the read-only command again and require `v1Revisions: 0` and `v1PreviewSessions: 0` before resuming traffic. The conversion checks for active operations and changed inputs, switches all drafts in one database transaction, and removes uncommitted candidate objects on failure. A failed or interrupted run should be audited again before retrying; do not reset or delete the historical revisions.
 
 ## Agent onboarding
 

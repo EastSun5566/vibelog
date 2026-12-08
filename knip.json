@@ -16,8 +16,6 @@
         ".github/scripts/guard-pulumi-preview.mjs",
         ".github/scripts/guard-maintenance-stage.mjs",
         ".github/scripts/guard-maintenance-stage.test.mjs",
-        ".github/scripts/check-design-v2-audit.mjs",
-        ".github/scripts/check-design-v2-audit.test.mjs",
         ".github/scripts/require-verified-tree.mjs",
         ".github/scripts/require-verified-tree.test.mjs",
         "e2e/run-local.mjs",
@@ -36,8 +34,6 @@
         ".github/scripts/guard-pulumi-preview.mjs",
         ".github/scripts/guard-maintenance-stage.mjs",
         ".github/scripts/guard-maintenance-stage.test.mjs",
-        ".github/scripts/check-design-v2-audit.mjs",
-        ".github/scripts/check-design-v2-audit.test.mjs",
         ".github/scripts/require-verified-tree.mjs",
         ".github/scripts/require-verified-tree.test.mjs",
         "e2e/run-local.mjs",
@@ -66,7 +62,7 @@
       "project": ["src/**/*.{ts,tsx}", "tests/**/*.ts", "scripts/*.ts"]
     },
     "packages/app": {
-      "entry": ["src/main.ts", "src/web-main.ts", "src/worker-main.ts", "src/migrate.ts", "src/migrate-design-v2.ts", "src/browser/main.ts", "src/browser/analytics.ts", "src/styles/app.css", "scripts/*.ts", "tests/**/*.test.ts", "drizzle.config.ts"],
+      "entry": ["src/main.ts", "src/web-main.ts", "src/worker-main.ts", "src/migrate.ts", "src/browser/main.ts", "src/browser/analytics.ts", "src/styles/app.css", "scripts/*.ts", "tests/**/*.test.ts", "drizzle.config.ts"],
       "project": ["src/**/*.{ts,tsx,css}", "scripts/*.ts", "tests/**/*.ts", "drizzle.config.ts"]
     },
     "packages/edge": {

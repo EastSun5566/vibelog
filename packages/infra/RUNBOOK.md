@@ -35,7 +35,7 @@ environment:
   - <esc-project>/prod
 ```
 
-`containerImageRepository` is required only in application mode and must name a public GHCR package without a tag. Optional application settings are `aiProvider`, `aiModel`, `aiFallbackModels`, `aiApiKeyEnv`, `googleAnalyticsMeasurementId`, `agentCliVersion`, and `neonProjectName`. Fallback models use the same provider and API key as the primary model. The Neon project name defaults to `vibelog-<environment>`.
+`containerImageRepository` is required only in application mode and must name a public GHCR package without a tag. Optional application settings are `aiProvider`, `aiModel`, `aiApiKeyEnv`, `googleAnalyticsMeasurementId`, `agentCliVersion`, and `neonProjectName`. The Neon project name defaults to `vibelog-<environment>`.
 
 `agentCliVersion` enables the homepage agent prompt and `/agent-setup/prompt.md` on web only. Pin a stable CLI version after verifying anonymous npm installation and the deployed draft API; omit the setting to keep the prompt disabled.
 
@@ -118,14 +118,6 @@ Use the same **Deploy production** workflow and exact main commit for each stage
 
 Do not unlock simply because the deployment succeeded. Before an irreversible data conversion, test a database backup restore on an isolated copy and record its recovery point. After conversion commits, do not roll back only the runtime image to a version that cannot read the new data.
 
-### Presentation IR v2 cutover
-
-Deploy the V1-compatible maintenance guardrails to `main` while the stage is `normal`. Update and verify the V2 PR on that base. Then enter `draining` and `locked` using the V1 commit as described above. Take a restorable database backup, rehearse the conversion against an isolated copy of production data, and record the read-only V1 revision count. Leave existing R2 drafts in place.
-
-Only after the site is locked, merge the V2 PR and wait for CI on its exact main SHA. Run **Run production data migration** with `design-v2`, the recorded revision count, and `backupConfirmed`. That workflow audits before conversion and requires zero V1 revisions and preview sessions afterward. If it fails, remain locked, audit again, and investigate before retrying. The V2 deployment workflow rejects unconverted V1 data before Pulumi preview. Its first V2 deployment also requires the existing stack stage and target stage to be `locked`.
-
-Deploy the V2 SHA while locked, verify ready web and worker revisions and health, then return to `normal` using `confirmResume`. Verify login, editor history, private previews, a public article, worker smoke, and resumed Scheduler jobs before ending the window. Once conversion commits, never roll back only to a V1 image; restore the tested DB backup and V1 runtime together only while writes are still closed. After reopening, repair V2 forward so new writes are not lost.
-
 ### V3 engine cutover
 
 V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisions.md`, ADR-028). Nothing here has been run against production; rehearse it on a staging stack first (below).
@@ -143,7 +135,7 @@ V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisi
 
 **Configuration.** Browser inspection stays off (`VIBELOG_INSPECTION` unset). Do not turn it on until it runs in a worker whose egress is denied at the network level; the image also has no Chromium. The design agent uses the existing `aiProvider`, `aiModel` and `aiApiKey` settings. `VIBELOG_PREVIEW_AI_DAILY_LIMIT` is no longer read.
 
-**Rolling back.** Before any V3 release goes live, the V2 image still runs on the migrated schema: roll back by deploying the V2 commit through the same window. After V3 releases exist, a V2 image meets releases without a theme revision and serves V3 releases with the V2 content security policy, which blocks their style attributes. Then prefer fixing forward; to undo the change for a writer, restore their last V2 release from the dashboard (it is still stored). Restoring the database backup loses every write since the window and needs a new window.
+**Rolling back.** Before any V3 release goes live, the V2 image still runs on the migrated schema: roll back by deploying the V2 commit through the same window. Blogs created after the V2 cleanup have no V2 theme revision at all, so a V2 image cannot serve their dashboard. After V3 releases exist, a V2 image meets releases without a theme revision and serves V3 releases with the V2 content security policy, which blocks their style attributes. Then prefer fixing forward; to undo the change for a writer, restore their last V2 release from the dashboard (it is still stored). Restoring the database backup loses every write since the window and needs a new window.
 
 **Capacity.** `docs/benchmarks.md` (application section) has the measured cost of sync, Studio edits and publish at 10, 100 and 1,000 posts on one development machine, with a local disk in place of R2. Measure again on staging before relying on them.
 

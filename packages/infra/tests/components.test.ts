@@ -116,7 +116,6 @@ describe('Pulumi components', () => {
           objectStoreBucket: 'artifacts',
           aiProvider: 'openai',
           aiModel: 'gpt-4o-mini',
-          aiFallbackModels: ['fallback-model'],
           aiApiKeyEnv: 'OPENAI_API_KEY',
           googleAnalyticsMeasurementId: 'G-TEST123',
           agentCliVersion: '0.1.0',
@@ -178,8 +177,8 @@ describe('Pulumi components', () => {
       };
       expect(template.scaling).toMatchObject({ minInstanceCount: 0, maxInstanceCount: 3 });
       expect(template.containers[0]?.envs).toContainEqual({
-        name: 'VIBELOG_AI_FALLBACK_MODELS',
-        value: '["fallback-model"]',
+        name: 'VIBELOG_AI_MODEL',
+        value: 'gpt-4o-mini',
       });
       expect(service.inputs.traffics).toEqual([
         { type: 'TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST', percent: 100 },
@@ -325,7 +324,6 @@ describe('Pulumi components', () => {
             objectStoreBucket: 'artifacts',
             aiProvider: 'openai',
             aiModel: 'gpt-4o-mini',
-            aiFallbackModels: [],
             aiApiKeyEnv: 'OPENAI_API_KEY',
             emailFrom: 'login@example.com',
             emailReplyTo: 'support@example.com',

@@ -100,7 +100,6 @@ function createApplication() {
       objectStoreBucket: foundation.bucket.name,
       aiProvider: config.get('aiProvider') ?? 'openai',
       aiModel: config.get('aiModel') ?? 'gpt-4o-mini',
-      aiFallbackModels: config.getObject<string[]>('aiFallbackModels') ?? [],
       aiApiKeyEnv: config.get('aiApiKeyEnv') ?? 'OPENAI_API_KEY',
       googleAnalyticsMeasurementId: config.get('googleAnalyticsMeasurementId'),
       agentCliVersion: config.get('agentCliVersion'),
@@ -144,7 +143,6 @@ const application = phase === 'application' ? createApplication() : undefined;
 
 export const deploymentPhase = phase;
 export const maintenanceStage = application?.maintenanceStage ?? 'normal';
-export const presentationVersion = 2;
 export const r2Bucket = foundation.bucket.name;
 export const databaseProjectId = foundation.database.id;
 export const databaseMigrationUrl = directDatabaseUrl;
