@@ -40,7 +40,7 @@ can check it (`packages/engine/tests/publish.test.ts`).
 | `sanitizeMarkdown` | `packages/core/src/markdown.ts` | unchanged |
 | Markdown plugins and Shiki config | `packages/core/src/markdown/pipeline.ts` (moved out of `render-worker.ts` in Phase 0) | shared by V2 and V3 so both render the same HTML |
 | HackMD compatibility, math plugins | `packages/core/src/core/math-plugins.ts`, remark plugins | through the shared pipeline |
-| Source artifact (`source.json` + `content/**/*.md`) | `writeSourceSnapshot` in core | V3's input format (`readSourceArtifact`) |
+| Source artifact (`source.json` + `content/**/*.md`) | `createSourceSnapshot` in core (no Astro template) | V3's input format (`readSourceArtifact`) |
 | Frontmatter parser | `@vibelog/core/frontmatter` | reading the source artifact |
 | AI providers (pi-ai, streaming tool calls) | `packages/core/src/adapters/ai/index.ts` | base for the Phase 5 agent loop |
 | Artifact store, operations/outbox queue, auth | `packages/app` | unchanged |

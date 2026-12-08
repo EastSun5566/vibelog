@@ -11,6 +11,7 @@ import { createArtifactStore } from '../src/adapters/artifact-store.js';
 import type { TransactionalEmailSender } from '../src/ports/transactional-email.js';
 import { account, rateLimit, session, user, verification } from '../src/schema.js';
 import type { V3Runtime } from '../src/v3/runtime.js';
+import { completeLegacySync, emptyProfile } from './legacy-sync.js';
 
 const url = process.env.TEST_DATABASE_URL;
 describe.skipIf(!url)('browser authentication', () => {
@@ -161,30 +162,13 @@ describe.skipIf(!url)('browser authentication', () => {
         `writer-${info.user.id.slice(0, 8)}`,
       );
       const lease = await database.claimOperation(operation.id);
-      const design = await database.getActiveDesign(blog.id);
-      if (!lease || !design) throw new Error('Missing test sync or design');
+      if (!lease) throw new Error('Missing test sync');
       const source = await database.createArtifact(blog.id, 'source');
-      const draft = await database.createArtifact(blog.id, 'draft');
-      await database.completeSyncOperation(
-        lease,
-        {
-          title: 'Writer',
-          description: '',
-          author: 'Writer',
-          sourceArtifactId: source.id,
-          draftArtifactId: draft.id,
-          designRevisionId: design.id,
-          contentProfile: {
-            postCount: 0,
-            tagCount: 0,
-            averageLength: 'short',
-            codeUsage: 'none',
-            imageUsage: 'none',
-            mathUsage: 'none',
-          },
-        },
-        {},
-      );
+      await completeLegacySync(database, lease, blog.id, {
+        title: 'Writer',
+        sourceArtifactId: source.id,
+        contentProfile: emptyProfile,
+      });
       await database.verifyBlogHackmd(info.user.id, blog.id, blog.hackmdUsername);
       // Without a V3 draft (the dashboard prepares one), or with other work queued.
       if (conflict === 'operation_in_progress')

@@ -10,6 +10,8 @@ export {
   structuralBuildIdentity,
   contentBuildIdentity,
 } from './core/builder.js';
+export { createSourceSnapshot } from './core/source-snapshot.js';
+export type { CreateSourceSnapshotOptions } from './core/source-snapshot.js';
 export type {
   DevBuilderOptions,
   BuildOptions,

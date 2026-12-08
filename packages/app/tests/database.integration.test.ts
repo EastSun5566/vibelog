@@ -27,6 +27,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { jsonError, requestContext } from '../src/http.js';
+import { completeLegacySync, emptyProfile } from './legacy-sync.js';
 import { agentDailyUsage, agentGrants, agentPairings, agentRequests } from '../src/schema.js';
 import { handleOperationTask } from '../src/adapters/cloud-tasks-transport.js';
 import {
@@ -39,6 +40,7 @@ import {
   previewSessions,
   publishedReleases,
   rateLimit,
+  themeRevisions,
   user,
 } from '../src/schema.js';
 
@@ -482,35 +484,36 @@ describe.skipIf(!url)('operation crash recovery', () => {
       database.updateOperationProgress(first, { kind: 'indeterminate' }, 'stale progress'),
     ).rejects.toBeInstanceOf(OperationLeaseLostError);
     const sourceArtifact = await database.createArtifact(blog.id, 'source');
-    const draftArtifact = await database.createArtifact(blog.id, 'draft');
-    const design = await database.getActiveDesign(blog.id);
-    if (!design) throw new Error('Missing initial design');
+    const contentArtifact = await database.createArtifact(blog.id, 'content');
+    const contentSnapshotId = randomUUID();
+    await database.db.insert(contentSnapshots).values({
+      id: contentSnapshotId,
+      blogId: blog.id,
+      snapshotHash: 'a'.repeat(64),
+      artifactId: contentArtifact.id,
+      schemaVersion: 1,
+      postCount: 0,
+    });
     const metadata = {
       title: 'Recovered draft',
       description: '',
       author: 'Writer',
+      language: 'en',
       sourceArtifactId: sourceArtifact.id,
-      draftArtifactId: draftArtifact.id,
-      designRevisionId: design.id,
-      contentProfile: {
-        postCount: 0,
-        tagCount: 0,
-        averageLength: 'short' as const,
-        codeUsage: 'none' as const,
-        imageUsage: 'none' as const,
-        mathUsage: 'none' as const,
-      },
+      contentSnapshotId,
+      contentProfile: emptyProfile,
+      contentManifest: [],
     };
-    await expect(database.completeSyncOperation(first, metadata, {})).rejects.toBeInstanceOf(
+    await expect(database.completeV3SyncOperation(first, metadata, {})).rejects.toBeInstanceOf(
       OperationLeaseLostError,
     );
     expect((await database.getBlog(blog.id))?.contentVersion).toBe(0);
-    await database.completeSyncOperation(current, metadata, { message: 'done' });
+    await database.completeV3SyncOperation(current, metadata, { message: 'done' });
     expect((await database.getBlog(blog.id))?.contentVersion).toBe(1);
     expect(await executor().execute(operation.id)).toEqual({ duplicate: true });
     // An ambiguous post-commit error cannot schedule the now-live artifact for deletion.
-    await database.markArtifactCleanup(draftArtifact.id);
-    expect((await database.getArtifact(draftArtifact.id))?.state).toBe('ready');
+    await database.markArtifactCleanup(sourceArtifact.id);
+    expect((await database.getArtifact(sourceArtifact.id))?.state).toBe('ready');
   });
   it('recovers stranded queued tasks and terminates after the execution retry budget', async () => {
     const { operation, blog } = await fixture();
@@ -946,31 +949,15 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     expect(await context()).toMatchObject({ operationId: accepted.operationId });
     const lease = await database.claimOperation(accepted.operationId);
     if (!lease) throw new Error('Missing sync claim');
-    const initial = await database.getActiveDesign(blog.id);
-    if (!initial) throw new Error('Missing initial design');
     const source = await database.createArtifact(blog.id, 'source');
     await seedSource(source.id, [{ slug: 'one', title: 'One' }]);
+    await completeLegacySync(database, lease, blog.id, {
+      title: 'Writer',
+      sourceArtifactId: source.id,
+      contentProfile: emptyProfile,
+    });
+    // A V2 draft artifact a blog synced before V3 may still point at.
     const draft = await database.createArtifact(blog.id, 'draft');
-    await database.completeSyncOperation(
-      lease,
-      {
-        title: 'Writer',
-        description: '',
-        author: 'Writer',
-        sourceArtifactId: source.id,
-        draftArtifactId: draft.id,
-        designRevisionId: initial.id,
-        contentProfile: {
-          postCount: 0,
-          tagCount: 0,
-          averageLength: 'short',
-          codeUsage: 'none',
-          imageUsage: 'none',
-          mathUsage: 'none',
-        },
-      },
-      {},
-    );
     // A later failure must not make the existing draft look like a fresh account.
     await database.db.update(blogs).set({ state: 'failed' }).where(eq(blogs.id, blog.id));
     const readyContext = await context();
@@ -988,7 +975,6 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     expect(await (await connect()).json()).toEqual({ status: 'unchanged' });
     expect((await connect({ ...input, hackmdUsername: 'other-profile' })).status).toBe(409);
     expect(await database.getActiveOperation(blog.id, id)).toBeNull();
-    expect(await database.listDesignRevisions(blog.id)).toHaveLength(1);
     expect(
       (await database.db.select().from(agentDailyUsage).where(eq(agentDailyUsage.subject, id)))[0]
         ?.count,
@@ -1229,7 +1215,6 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       contentVersion: 0,
     });
     expect(await pendingOutbox(database, accepted.operationId)).toHaveLength(1);
-    expect(await database.listDesignRevisions(blog.id)).toHaveLength(1);
     expect(
       (await database.db.select().from(agentDailyUsage).where(eq(agentDailyUsage.subject, id)))[0]
         ?.count,
@@ -1354,12 +1339,20 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       .set({ state: 'failed', contentVersion: 0, sourceArtifactId: null, draftArtifactId: null })
       .where(eq(blogs.id, blog.id));
     const artifact = await database.createArtifact(blog.id, 'release');
-    const design = await database.getActiveDesign(blog.id);
-    if (!design) throw new Error('Missing design');
+    // A V2 release from before V3 still locks the source.
+    const themeRevisionId = randomUUID();
+    await database.db.insert(themeRevisions).values({
+      id: themeRevisionId,
+      blogId: blog.id,
+      config: DEFAULT_DESIGN_V2,
+      description: DEFAULT_DESIGN_V2.description,
+      source: 'system',
+      active: true,
+    });
     await database.db.insert(publishedReleases).values({
       id: randomUUID(),
       blogId: blog.id,
-      themeRevisionId: design.id,
+      themeRevisionId,
       contentVersion: 0,
       artifactId: artifact.id,
       active: false,
@@ -1532,41 +1525,23 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       `${prefix}-${id.slice(0, 8)}`,
       `${prefix}-hackmd-${id.slice(0, 8)}`,
       'en',
-      {},
+      true,
     );
     const lease = await database.claimOperation(operation.id);
     if (!lease) throw new Error('Missing sync claim');
-    const initial = await database.getActiveDesign(blog.id);
-    if (!initial) throw new Error('Missing design');
     const source = await database.createArtifact(blog.id, 'source');
     await seedSource(source.id, posts.slice(0, 1));
-    const draft = await database.createArtifact(blog.id, 'draft');
-    await database.completeSyncOperation(
-      lease,
-      {
-        title: 'Writer',
-        description: '',
-        author: 'Writer',
-        sourceArtifactId: source.id,
-        draftArtifactId: draft.id,
-        designRevisionId: initial.id,
-        contentProfile: {
-          postCount: posts.length,
-          tagCount: 0,
-          averageLength: 'short',
-          codeUsage: 'none',
-          imageUsage: 'none',
-          mathUsage: 'none',
-        },
-        contentManifest: posts.map((post, index) => ({
-          ...post,
-          publishedAt: '2026-01-01',
-          included: index === 0,
-          tags: [],
-        })),
-      },
-      {},
-    );
+    await completeLegacySync(database, lease, blog.id, {
+      title: 'Writer',
+      sourceArtifactId: source.id,
+      contentProfile: { ...emptyProfile, postCount: posts.length },
+      contentManifest: posts.map((post, index) => ({
+        ...post,
+        publishedAt: '2026-01-01',
+        included: index === 0,
+        tags: [],
+      })),
+    });
     const router = agentRoutes(
       database,
       { dispatch: () => Promise.resolve(0) },

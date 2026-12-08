@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_DESIGN_V2 } from '@vibelog/core';
-import type {
-  BlogRecord,
-  PublishedReleaseRecord,
-  SyncedPostSummary,
-  ThemeRevisionRecord,
-} from '../src/database.js';
+import type { BlogRecord, PublishedReleaseRecord, SyncedPostSummary } from '../src/database.js';
 import { calculatePublicationDiff, createReleaseSnapshot } from '../src/publication-diff.js';
 
 const post = (slug: string, overrides: Partial<SyncedPostSummary> = {}): SyncedPostSummary => ({
@@ -46,24 +40,15 @@ const blog = (posts: SyncedPostSummary[], overrides: Partial<BlogRecord> = {}): 
   },
   language: overrides.language ?? 'en',
 });
-const theme = (overrides: Partial<ThemeRevisionRecord> = {}): ThemeRevisionRecord => ({
-  id: '33333333-3333-4333-8333-333333333333',
-  blogId: '11111111-1111-4111-8111-111111111111',
-  config: DEFAULT_DESIGN_V2,
-  prompt: null,
-  description: 'Current theme',
-  source: 'system',
-  active: true,
-  createdAt: '2026-01-01T00:00:00.000Z',
-  ...overrides,
-});
+/** The design both sides were built from; a release before V3 names a V2 theme revision. */
+const designId = '33333333-3333-4333-8333-333333333333';
 const release = (
   source: BlogRecord,
   overrides: Partial<PublishedReleaseRecord> = {},
 ): PublishedReleaseRecord => ({
   id: '44444444-4444-4444-8444-444444444444',
   blogId: source.id,
-  themeRevisionId: theme().id,
+  themeRevisionId: designId,
   contentVersion: source.contentVersion,
   snapshot: createReleaseSnapshot(source),
   artifactId: '77777777-7777-4777-8777-777777777777',
@@ -81,7 +66,7 @@ const release = (
 describe('publication diff', () => {
   it('describes a first publication without exposing internal identifiers', () => {
     const draft = blog([post('one'), post('hidden', { included: false })]);
-    expect(calculatePublicationDiff(draft, theme().id, null)).toMatchObject({
+    expect(calculatePublicationDiff(draft, designId, null)).toMatchObject({
       mode: 'first',
       includedCount: 1,
       rebuilt: false,
@@ -104,7 +89,7 @@ describe('publication diff', () => {
       post('renamed-new'),
       post('excluded-both', { included: false }),
     ]);
-    const diff = calculatePublicationDiff(draft, theme().id, release(liveBlog));
+    const diff = calculatePublicationDiff(draft, designId, release(liveBlog));
     expect(diff.added.map(({ slug }) => slug)).toEqual(['renamed-new']);
     expect(diff.updated.map(({ slug }) => slug)).toEqual(['changed']);
     expect(diff.removed.map(({ slug }) => slug)).toEqual(['renamed-old']);
@@ -144,7 +129,7 @@ describe('publication diff', () => {
     });
     const diff = calculatePublicationDiff(
       blog([draftPost]),
-      theme().id,
+      designId,
       release(blog([livePost], { contentVersion: 1 })),
     );
     expect(diff.updated).toEqual([]);
@@ -155,7 +140,7 @@ describe('publication diff', () => {
     const liveBlog = blog([post('one', { description: 'Old summary' })], { contentVersion: 1 });
     const draft = blog([post('one', { description: 'New summary' })]);
 
-    const diff = calculatePublicationDiff(draft, theme().id, release(liveBlog));
+    const diff = calculatePublicationDiff(draft, designId, release(liveBlog));
 
     expect(diff.updated.map(({ slug }) => slug)).toEqual(['one']);
   });
@@ -163,7 +148,7 @@ describe('publication diff', () => {
   it('marks semantic-equivalent content-version changes as a rebuilt draft', () => {
     const liveBlog = blog([post('one')], { contentVersion: 1 });
     expect(
-      calculatePublicationDiff(blog([post('one')]), theme().id, release(liveBlog)),
+      calculatePublicationDiff(blog([post('one')]), designId, release(liveBlog)),
     ).toMatchObject({ mode: 'tracked', rebuilt: true });
   });
 
@@ -172,7 +157,7 @@ describe('publication diff', () => {
     expect(
       calculatePublicationDiff(
         draft,
-        theme().id,
+        designId,
         release(draft, { snapshot: null, contentVersion: 1 }),
       ),
     ).toMatchObject({

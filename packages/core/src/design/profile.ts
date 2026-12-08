@@ -6,7 +6,7 @@ function usage(count: number, total: number): ContentProfile['codeUsage'] {
   return count >= Math.max(2, Math.ceil(total / 2)) ? 'frequent' : 'some';
 }
 
-export function createContentProfile(posts: Post[]): ContentProfile {
+export function createContentProfile(posts: Pick<Post, 'content' | 'tags'>[]): ContentProfile {
   const postCount = posts.length;
   const average =
     postCount === 0

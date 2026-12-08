@@ -13,21 +13,25 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, fork } from 'node:child_process';
 import type { RenderOptions, RenderMessage } from './render-worker.js';
 import fs from 'fs-extra';
-import { z } from 'zod';
 
-import { resolvePostDescription } from '../description.js';
 import { ContentSourceName } from '../consts.js';
-import { createContentProfile } from '../design/profile.js';
 import { compileDesignCss } from '../design/compile-css-v2.js';
 import { structuralDesignV2 } from '../design/impact-v2.js';
 import { resolveHomeComposition, type ResolvablePost } from '../design/resolve-v2.js';
 import { validateBlogDesignSpecV2, type BlogDesignSpecV2 } from '../design/schema-v2.js';
-import type { ContentProfile, SourceSnapshotV1 } from '../design/types.js';
+import type { SourceSnapshotV1 } from '../design/types.js';
 import { validateSourceSnapshot } from '../design/validate.js';
-import { generateSlug, slugify } from './utils.js';
 import { logger } from './logger.js';
-import { parseFrontMatter, stringifyFrontMatter } from './frontmatter.js';
-import type { ContentSource, Post } from '../types.js';
+import { parseFrontMatter } from './frontmatter.js';
+import type { ContentSource } from '../types.js';
+import {
+  normalizeSourcePosts,
+  summarizeSource,
+  validateAuthor,
+  writeSourceContent,
+} from './source-snapshot.js';
+import type { BuildContentSummary } from './source-snapshot.js';
+export type { BuildContentSummary, BuildPostSummary, BuildPostTag } from './source-snapshot.js';
 import { loadConfig } from './config.js';
 import { rendererFingerprint, templateFingerprint } from './build-fingerprints.js';
 
@@ -97,73 +101,6 @@ export function contentBuildIdentity(
     .digest('hex');
 }
 
-const postSchema = z.object({
-  id: z.string().min(1),
-  title: z.string(),
-  content: z.string(),
-  description: z.string().optional(),
-  slug: z.string(),
-  date: z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Invalid post date'),
-  tags: z.array(z.string()).optional().default([]),
-  updatedAt: z
-    .string()
-    .refine((value) => !Number.isNaN(Date.parse(value)), 'Invalid post modified date')
-    .optional(),
-});
-
-function normalizeTagName(value: string): string {
-  return value.normalize('NFKC').trim().replace(/\s+/gu, ' ');
-}
-
-function tagKey(value: string): string {
-  return value.toLocaleLowerCase('und');
-}
-
-function tagHash(value: string): string {
-  return createHash('sha256').update(value).digest('hex').slice(0, 8);
-}
-
-function normalizePostTags(posts: z.infer<typeof postSchema>[]): BuildPostTag[][] {
-  const displayNames = new Map<string, string>();
-  const postKeys: string[][] = [];
-  for (const post of posts) {
-    const seen = new Set<string>();
-    const keys: string[] = [];
-    for (const rawTag of post.tags) {
-      const name = normalizeTagName(rawTag);
-      if (!name) continue;
-      const key = tagKey(name);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      keys.push(key);
-      if (!displayNames.has(key)) displayNames.set(key, name);
-    }
-    postKeys.push(keys);
-  }
-
-  const keysByBaseSlug = new Map<string, string[]>();
-  for (const [key, name] of displayNames) {
-    const baseSlug = slugify(name);
-    const keys = keysByBaseSlug.get(baseSlug) ?? [];
-    keys.push(key);
-    keysByBaseSlug.set(baseSlug, keys);
-  }
-  const tagsByKey = new Map<string, BuildPostTag>();
-  for (const [key, name] of displayNames) {
-    const baseSlug = slugify(name);
-    const collides = (keysByBaseSlug.get(baseSlug)?.length ?? 0) > 1;
-    const slug = !baseSlug || collides ? `${baseSlug || 'tag'}-${tagHash(key)}` : baseSlug;
-    tagsByKey.set(key, { name, slug });
-  }
-
-  return postKeys.map((keys) =>
-    keys
-      .map((key) => tagsByKey.get(key))
-      .filter((tag): tag is BuildPostTag => Boolean(tag))
-      .sort((left, right) => left.name.localeCompare(right.name, 'zh-Hant')),
-  );
-}
-
 function isPathInside(root: string, target: string): boolean {
   const pathFromRoot = relative(root, target);
   return (
@@ -192,26 +129,6 @@ export interface DevBuilderOptions {
   root: string;
   contentSource: ContentSource;
   baseDir?: string;
-}
-export interface BuildPostSummary {
-  title: string;
-  slug: string;
-  description?: string;
-  publishedAt: string;
-  included: boolean;
-  tags: BuildPostTag[];
-  updatedAt?: string;
-  contentHash?: string;
-}
-export interface BuildPostTag {
-  name: string;
-  slug: string;
-}
-export interface BuildContentSummary {
-  site: { title: string; description: string; language: string };
-  author: { name: string; bio: string };
-  posts: BuildPostSummary[];
-  contentProfile: ContentProfile;
 }
 export class DevBuilder {
   readonly root: string;
@@ -318,10 +235,8 @@ export class DevBuilder {
       this.contentSource.getPosts(),
       this.contentSource.getAuthor(),
     ]);
-    const posts = z.array(postSchema).parse(rawPosts);
-    if (!author.name || typeof author.bio !== 'string') {
-      throw new Error('Content source returned an invalid author');
-    }
+    const posts = normalizeSourcePosts(rawPosts, excludedSlugs);
+    validateAuthor(author);
     logger.info(`Found ${String(posts.length)} posts by ${author.name}`);
 
     const config = await loadConfig(this.root);
@@ -343,63 +258,9 @@ export const SITE_LANGUAGE = ${JSON.stringify(siteLanguage)};
     const contentDir = join(sourceDir, 'content');
     const stagedContentDir = join(sourceDir, `.content-staging-${randomUUID()}`);
     const backupContentDir = join(sourceDir, `.content-backup-${randomUUID()}`);
-    const blogDir = join(stagedContentDir, 'blog');
-    await fs.ensureDir(blogDir);
-
-    const excluded = new Set(excludedSlugs);
-    const usedSlugs = new Set<string>();
-    const tagsByPost = normalizePostTags(posts);
-    const normalizedPosts = posts.map((post, index) => {
-      const title = post.title || 'Untitled';
-      const baseSlug =
-        slugify(post.slug) || slugify(post.title) || slugify(post.id) || generateSlug();
-      const slug = baseSlug;
-      if (usedSlugs.has(slug)) throw new Error(`Duplicate post slug after normalization: ${slug}`);
-      usedSlugs.add(slug);
-      const description = resolvePostDescription(post.description, post.content, title);
-      const publishedAt = new Date(post.date).toISOString();
-      let updatedAt: string | undefined;
-      if (post.updatedAt) {
-        const modified = new Date(post.updatedAt);
-        if (modified.getTime() > new Date(publishedAt).getTime())
-          updatedAt = modified.toISOString();
-      }
-      return {
-        ...post,
-        title,
-        slug,
-        description,
-        publishedAt,
-        contentHash: createHash('sha256').update(post.content, 'utf8').digest('hex'),
-        tags: tagsByPost[index] ?? [],
-        ...(updatedAt ? { updatedAt } : {}),
-        included: !excluded.has(slug),
-      };
-    });
-    if (!normalizedPosts.some((post) => post.included)) throw new Error('No articles selected');
 
     logger.info('Writing selected blog posts...');
-    for (const post of normalizedPosts) {
-      if (!post.included) continue;
-      const fileContent = stringifyFrontMatter(post.content, {
-        title: post.title,
-        description: post.description,
-        date: post.publishedAt,
-        slug: post.slug,
-        ...(post.updatedAt ? { updatedDate: post.updatedAt } : {}),
-        tags: post.tags,
-      });
-
-      const filePath = join(blogDir, `${post.slug}.md`);
-      await fs.writeFile(filePath, fileContent);
-    }
-
-    logger.info('Writing author profile...');
-    const authorContent = stringifyFrontMatter(author.bio, {
-      name: author.name,
-    });
-    const authorPath = join(stagedContentDir, 'author.md');
-    await fs.writeFile(authorPath, authorContent);
+    await writeSourceContent(stagedContentDir, posts, author);
 
     const hadContent = await fs.exists(contentDir);
     const hadConfig = await fs.exists(configPath);
@@ -435,35 +296,11 @@ export const SITE_LANGUAGE = ${JSON.stringify(siteLanguage)};
     if (configBackedUp) await fs.remove(configBackupPath);
 
     logger.info('Content updated successfully');
-    const includedPosts = normalizedPosts.filter((post) => post.included);
-    return {
-      site: { title: siteTitle, description: siteDescription, language: siteLanguage },
+    return summarizeSource(
+      { title: siteTitle, description: siteDescription, language: siteLanguage },
       author,
-      posts: normalizedPosts
-        .map(
-          ({ title, slug, description, publishedAt, included, tags, updatedAt, contentHash }) => ({
-            title,
-            slug,
-            description,
-            publishedAt,
-            included,
-            tags,
-            contentHash,
-            ...(updatedAt ? { updatedAt } : {}),
-          }),
-        )
-        .sort(
-          (left, right) =>
-            right.publishedAt.localeCompare(left.publishedAt) ||
-            left.slug.localeCompare(right.slug),
-        ),
-      contentProfile: createContentProfile(
-        includedPosts.map((post) => ({
-          ...post,
-          tags: post.tags.map((tag) => tag.name),
-        })) as Post[],
-      ),
-    };
+      posts,
+    );
   }
 }
 export function createDevBuilder(options: DevBuilderOptions) {

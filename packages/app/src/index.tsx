@@ -781,7 +781,7 @@ export function createApp(options: CreateAppOptions) {
         owner,
         input.data.language ?? 'en',
         // Proven by the token above: the blog starts verified.
-        {},
+        true,
       );
       return await dispatchAndRedirect(c, operation);
     } catch (error) {

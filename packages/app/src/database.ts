@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import type { BlogDesignSpecV2, ContentProfile } from '@vibelog/core';
-import { DEFAULT_DESIGN_V2, contentProfileSchema, validateBlogDesignSpecV2 } from '@vibelog/core';
+import type { ContentProfile } from '@vibelog/core';
+import { contentProfileSchema } from '@vibelog/core';
 import { z } from 'zod';
 import { parseSyncOperationPayload } from './blog-sync.js';
 import type { OperationMessage } from './ports/operation-queue.js';
@@ -22,7 +22,6 @@ export type OperationStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 export type OperationProgress =
   | { kind: 'indeterminate' }
   | { kind: 'determinate'; value: number; max: number };
-export type ThemeRevisionSource = 'system' | 'ai' | 'manual' | 'agent';
 export type ArtifactState = 'uploading' | 'ready' | 'cleanup_pending';
 export interface SyncedPostTag {
   name: string;
@@ -70,18 +69,6 @@ export interface ArtifactRecord {
   createdAt: string;
   readyAt: string | null;
 }
-export interface DesignRevisionRecord {
-  id: string;
-  blogId: string;
-  config: BlogDesignSpecV2;
-  prompt: string | null;
-  description: string;
-  source: ThemeRevisionSource;
-  active: boolean;
-  createdAt: string;
-}
-/** Legacy name retained only for downstream source compatibility. */
-export type ThemeRevisionRecord = DesignRevisionRecord;
 export interface OperationRecord {
   id: string;
   userId: string;
@@ -289,11 +276,6 @@ const mapArtifact = (row: typeof schema.artifacts.$inferSelect): ArtifactRecord 
   createdAt: row.createdAt.toISOString(),
   readyAt: iso(row.readyAt),
 });
-const mapTheme = (row: typeof schema.themeRevisions.$inferSelect): DesignRevisionRecord => ({
-  ...row,
-  config: validateBlogDesignSpecV2(row.config),
-  createdAt: row.createdAt.toISOString(),
-});
 const mapOperation = (row: typeof schema.operations.$inferSelect): OperationRecord => ({
   ...row,
   payload: row.payload,
@@ -347,11 +329,6 @@ export class HackmdAlreadyClaimedError extends Error {
     super('This HackMD account already backs another VibeLog blog');
     this.name = 'HackmdAlreadyClaimedError';
   }
-}
-/** Options for a blog whose writer proved they own the HackMD account. */
-export interface VerifiedBlogOptions {
-  /** The design the writer already saw in their /@name preview. */
-  design?: { config: BlogDesignSpecV2; source: 'system' | 'ai' };
 }
 function hasBlogAddressConflict(error: unknown): boolean {
   const cause = error instanceof Error && error.cause ? error.cause : error;
@@ -482,24 +459,13 @@ export class AppDatabase {
     username: string,
     hackmdUsername: string,
     language = 'en',
-    verified?: VerifiedBlogOptions,
+    /** The writer proved they own the HackMD account, so the blog starts verified. */
+    verified = false,
   ): Promise<{ blog: BlogRecord; operation: OperationRecord }> {
     const id = randomUUID();
     const op = newOperation(userId, id, 'sync', { intent: 'content', excludedSlugs: [] });
-    const design = verified?.design
-      ? { ...verified.design, config: validateBlogDesignSpecV2(verified.design.config) }
-      : { config: DEFAULT_DESIGN_V2, source: 'system' as const };
     try {
-      return await this.insertBlog(
-        userId,
-        id,
-        username,
-        hackmdUsername,
-        language,
-        op,
-        design,
-        verified,
-      );
+      return await this.insertBlog(userId, id, username, hackmdUsername, language, op, verified);
     } catch (error) {
       if (violates(error, 'blogs_verified_hackmd_unique')) throw new HackmdAlreadyClaimedError();
       throw error;
@@ -512,8 +478,7 @@ export class AppDatabase {
     hackmdUsername: string,
     language: string,
     op: ReturnType<typeof newOperation>,
-    design: { config: BlogDesignSpecV2; source: 'system' | 'ai' },
-    verified: VerifiedBlogOptions | undefined,
+    verified: boolean,
   ): Promise<{ blog: BlogRecord; operation: OperationRecord }> {
     return this.db.transaction(async (tx) => {
       // Share the agent admission lock while allowing existing operations' foreign-key checks.
@@ -541,14 +506,6 @@ export class AppDatabase {
         .onConflictDoNothing({ target: schema.blogs.username })
         .returning();
       if (!blog) throw new BlogAddressTakenError(username);
-      await tx.insert(schema.themeRevisions).values({
-        id: randomUUID(),
-        blogId: id,
-        config: design.config,
-        description: design.config.description,
-        source: design.source,
-        active: true,
-      });
       const [operation] = await tx.insert(schema.operations).values(op).returning();
       await insertOutbox(tx, operation.id);
       return { blog: mapBlog(blog), operation: mapOperation(operation) };
@@ -734,112 +691,6 @@ export class AppDatabase {
       .set({ state: 'cleanup_pending' })
       .where(and(eq(schema.artifacts.id, id), eq(schema.artifacts.state, 'uploading')));
   }
-  async completeSyncOperation(
-    lease: OperationLease,
-    metadata: {
-      title: string;
-      description: string;
-      author: string;
-      language?: string;
-      sourceArtifactId: string;
-      draftArtifactId: string;
-      designRevisionId: string;
-      contentProfile: ContentProfile;
-      contentManifest?: SyncedPostSummary[];
-      lastSyncedAt?: string;
-    },
-    result: Record<string, unknown>,
-  ): Promise<void> {
-    const syncedAt = metadata.lastSyncedAt ? new Date(metadata.lastSyncedAt) : new Date();
-    const manifest = contentManifestSchema
-      .parse(metadata.contentManifest ?? [])
-      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.slug.localeCompare(b.slug));
-    const profile = contentProfileSchema.parse(metadata.contentProfile);
-    await this.db.transaction(async (tx) => {
-      const [operation] = await tx
-        .select()
-        .from(schema.operations)
-        .where(and(ownedLease(lease), eq(schema.operations.type, 'sync')))
-        .for('update');
-      if (!operation) throw new OperationLeaseLostError();
-      const ready = await tx
-        .update(schema.artifacts)
-        .set({ state: 'ready', readyAt: new Date() })
-        .where(
-          and(
-            inArray(schema.artifacts.id, [metadata.sourceArtifactId, metadata.draftArtifactId]),
-            eq(schema.artifacts.blogId, operation.blogId),
-            eq(schema.artifacts.state, 'uploading'),
-          ),
-        )
-        .returning({ id: schema.artifacts.id });
-      if (ready.length !== 2) throw new Error('Uploading source or draft artifact not found');
-      const [blog] = await tx
-        .select({
-          sourceArtifactId: schema.blogs.sourceArtifactId,
-          draftArtifactId: schema.blogs.draftArtifactId,
-        })
-        .from(schema.blogs)
-        .where(eq(schema.blogs.id, operation.blogId));
-      await tx
-        .update(schema.blogs)
-        .set({
-          title: metadata.title,
-          description: metadata.description,
-          author: metadata.author,
-          language: metadata.language,
-          contentProfile: profile,
-          contentManifest: manifest,
-          lastSyncedAt: syncedAt,
-          contentVersion: sql`${schema.blogs.contentVersion} + 1`,
-          state: 'ready',
-          lastError: null,
-          sourceArtifactId: metadata.sourceArtifactId,
-          draftArtifactId: metadata.draftArtifactId,
-          draftDesignRevisionId: metadata.designRevisionId,
-          updatedAt: syncedAt,
-        })
-        .where(
-          and(eq(schema.blogs.id, operation.blogId), eq(schema.blogs.userId, operation.userId)),
-        );
-      const expired = [blog?.sourceArtifactId, blog?.draftArtifactId].filter((id): id is string =>
-        Boolean(id),
-      );
-      if (expired.length)
-        await tx
-          .update(schema.artifacts)
-          .set({ state: 'cleanup_pending' })
-          .where(inArray(schema.artifacts.id, expired));
-      await tx
-        .update(schema.operations)
-        .set({
-          status: 'succeeded',
-          result,
-          errorMessage: null,
-          leaseExpiresAt: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.operations.id, lease.id));
-    });
-  }
-
-  async listDesignRevisions(blogId: string): Promise<DesignRevisionRecord[]> {
-    return (
-      await this.db
-        .select()
-        .from(schema.themeRevisions)
-        .where(eq(schema.themeRevisions.blogId, blogId))
-        .orderBy(desc(schema.themeRevisions.createdAt))
-    ).map(mapTheme);
-  }
-  async getActiveDesign(blogId: string): Promise<DesignRevisionRecord | null> {
-    const [row] = await this.db
-      .select()
-      .from(schema.themeRevisions)
-      .where(and(eq(schema.themeRevisions.blogId, blogId), eq(schema.themeRevisions.active, true)));
-    return row ? mapTheme(row) : null;
-  }
-
   async createOperation(
     userId: string,
     blogId: string,
