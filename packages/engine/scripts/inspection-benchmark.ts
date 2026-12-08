@@ -21,9 +21,15 @@ import {
   type InspectPreviewInput,
 } from '../src/index.js';
 import { createPlaywrightInspector } from '../src/inspection/index.js';
+import { syntheticContent } from '../src/testing/synthetic.js';
 
 const { values } = parseArgs({
-  options: { samples: { type: 'string', default: '10' }, json: { type: 'string' } },
+  options: {
+    samples: { type: 'string', default: '10' },
+    json: { type: 'string' },
+    // Synthetic posts in place of the fixture's six, to see whether blog size matters.
+    posts: { type: 'string' },
+  },
 });
 const SAMPLES = Number(values.samples);
 
@@ -32,8 +38,9 @@ const percentile = (items: number[], fraction: number) => {
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * fraction) - 1)] ?? Number.NaN;
 };
 
+const fixture = await readSourceArtifact(join(import.meta.dirname, '..', 'fixtures', 'source'));
 const content = await createContentSnapshot(
-  await readSourceArtifact(join(import.meta.dirname, '..', 'fixtures', 'source')),
+  values.posts ? syntheticContent(fixture, Number(values.posts)) : fixture,
   { createdAt: new Date().toISOString() },
 );
 const scratch = await mkdtemp(join(tmpdir(), 'vibelog-inspection-benchmark-'));

@@ -4,7 +4,7 @@
 //        tsx scripts/benchmark.ts --size 100 (one size, prints JSON)
 //        tsx scripts/benchmark.ts --v2 100   (the current Astro build on the same posts, prints JSON)
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { cpus, totalmem, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -282,7 +282,7 @@ if (sizeFlag !== -1) {
     dependencies: Record<string, string>;
   };
   const pagefind = dependencies.pagefind ?? 'unknown';
-  const report = `# V3 engine benchmarks
+  const report = `## Engine: content, build and render
 
 Measured by \`pnpm --filter @vibelog/engine benchmark\` (\`packages/engine/scripts/benchmark.ts\`).
 Numbers are from one run on the machine below; rerun the script to compare, do not edit them by hand.
@@ -290,7 +290,7 @@ Numbers are from one run on the machine below; rerun the script to compare, do n
 - Date: ${new Date().toISOString().slice(0, 10)}
 - Node ${process.version}, Pagefind ${pagefind}
 - CPU: ${cpus()[0]?.model ?? 'unknown'} × ${String(cpus().length)}, memory ${(totalmem() / 1024 ** 3).toFixed(0)} GiB
-- Content: synthetic posts (\`scripts/synthetic.ts\`): CJK and English prose, 8 headings, a code block, a task list, math in every fifth post
+- Content: synthetic posts (\`src/testing/synthetic.ts\`): CJK and English prose, 8 headings, a code block, a task list, math in every fifth post
 - Design: bundled \`default\` workspace
 - Renders: preview mode, ${String(RENDER_SAMPLES)} samples after 20 warm-up renders, design already checked
 
@@ -334,7 +334,7 @@ ${rows
   )
   .join('\n')}
 
-## Against the current V2 (Astro) build
+### Against the current V2 (Astro) build
 
 Same synthetic posts. V2 converts Markdown inside its Astro build, so its time compares with V3's content snapshot plus full build; after a design-only change V3 reuses the snapshot and only the full build runs again. V2 renders in a forked process, so its memory is not comparable and is not reported.
 
@@ -342,17 +342,27 @@ Same synthetic posts. V2 converts Markdown inside its Astro build, so its time c
 | ---: | ---: | ---: | ---: |
 ${rows.map((row) => `| ${String(row.size)} | ${fixed(row.v2BuildMs, 0)} | ${fixed(row.contentMs + row.buildMs, 0)} | ${fixed(row.buildMs, 0)} |`).join('\n')}
 
-## Notes
+### Notes
 
 - *Content snapshot*: Markdown to HTML (Shiki, KaTeX, HackMD syntax), text, headings and tags for every post. Done once per content import, not per render.
 - *Re-import*: the same import again with one post's Markdown changed and a warm post cache (\`createContentSnapshot\`'s \`cache\`), so only that post goes through the Markdown pipeline.
 - *Full build*: every route, feeds, sitemaps, Markdown exports, files written to a local temp directory, and the Pagefind index.
 - Render processes run from the TypeScript sources here (Node's type stripping); built code starts slightly faster.
 - *Release* files and size include the Pagefind index.
-- Not measured here: S3 upload and browser inspection.
+- Not measured here: S3 upload and browser inspection (below).
 `;
+  // Only this script's section: the Studio, inspection and application sections come from
+  // their own scripts.
   const path = join(import.meta.dirname, '..', '..', '..', 'docs', 'benchmarks.md');
-  await mkdir(join(path, '..'), { recursive: true });
-  await writeFile(path, report);
+  const start = '<!-- benchmark:engine -->';
+  const end = '<!-- /benchmark:engine -->';
+  const current = await readFile(path, 'utf8');
+  const from = current.indexOf(start);
+  const to = current.indexOf(end);
+  if (from < 0 || to < from) throw new Error(`${path} has no ${start} section`);
+  await writeFile(
+    path,
+    `${current.slice(0, from)}${start}\n${report.trim()}\n${end}${current.slice(to + end.length)}`,
+  );
   console.error(`Wrote ${path}`);
 }

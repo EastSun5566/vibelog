@@ -27,7 +27,8 @@
     "db:migrate": "node dist/migrate.js",
     "db:migrate-design-v2": "node dist/migrate-design-v2.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
+    "benchmark": "tsx scripts/benchmark.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1121.0",
