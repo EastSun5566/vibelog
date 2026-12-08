@@ -101,3 +101,14 @@ describe('extractPostDescription', () => {
     expect(resolvePostDescription(long, 'Article body', 'Fallback')).toBe(`${'文'.repeat(159)}…`);
   });
 });
+
+describe('descriptions of pathologically nested notes', () => {
+  it('uses the title without parsing the note', () => {
+    const nested = Array.from({ length: 2_000 }, (_, depth) => `${'  '.repeat(depth)}- level`).join(
+      '\n',
+    );
+    const started = performance.now();
+    expect(extractPostDescription(nested, 'Nested lists')).toBe('Nested lists');
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});

@@ -98,3 +98,5 @@ export const markdownPlugins: UnifiedProcessorOptions = {
   ],
   remarkRehype: { handlers: defListHastHandlers },
 };
+
+export { MARKDOWN_LIMITS, markdownStructure, markdownTooComplex } from './limits.js';

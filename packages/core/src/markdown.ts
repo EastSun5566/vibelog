@@ -1,5 +1,6 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import type { PhrasingContent, Root, RootContent } from 'mdast';
+import { markdownTooComplex } from './markdown/limits.js';
 
 const DANGEROUS_SCHEME = /\]\(\s*(?:javascript|vbscript|data):/gi;
 
@@ -12,6 +13,10 @@ export function isDangerousMarkdownUrl(url: string): boolean {
 export function sanitizeMarkdown(markdown: string): string {
   const source = markdown.replaceAll('\0', '');
   if (!source.includes('<') && !source.includes('](')) return source;
+  // Parsing a pathologically nested note can take minutes. Without the parse there is no telling
+  // code from text, so every `<` is escaped and every dangerous link blocked, code included.
+  if (markdownTooComplex(source))
+    return source.replaceAll('<', '&lt;').replace(DANGEROUS_SCHEME, '](about:blank#blocked-');
   const protectedRanges: { start: number; end: number }[] = [];
   const edits: { start: number; end: number; value: string }[] = [];
   function visit(node: Root | RootContent | PhrasingContent): void {

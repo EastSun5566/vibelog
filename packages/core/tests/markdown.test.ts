@@ -52,3 +52,20 @@ describe('Markdown URL policy', () => {
     expect(isDangerousMarkdownUrl(url)).toBe(false);
   });
 });
+
+describe('sanitizeMarkdown on a pathologically nested note', () => {
+  // 2,000 nested list levels take minutes to parse; such a note is neutralized without a parse.
+  const nested = (line: string) =>
+    Array.from({ length: 2_000 }, (_, depth) => `${'  '.repeat(depth)}- ${line}`).join('\n');
+
+  it('escapes every tag and blocks every dangerous link, quickly', () => {
+    const started = performance.now();
+    const output = sanitizeMarkdown(
+      nested('<img src=x onerror=alert(1)> [x](javascript:alert(1))'),
+    );
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(output).not.toMatch(/<img/u);
+    expect(output).not.toMatch(/\]\(\s*javascript:/iu);
+    expect(output.split('](about:blank#blocked-alert(1))')).toHaveLength(2_001);
+  });
+});
