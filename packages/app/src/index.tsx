@@ -1151,7 +1151,22 @@ export function createApp(options: CreateAppOptions) {
     const release = await database.getRelease(uuidInput.parse(c.req.param('id')), blog.id);
     if (!release || !(await database.getArtifact(release.artifactId))?.readyAt)
       throw new AppError('release_unavailable', 'This release artifact is unavailable.', 409);
-    await database.activateExistingRelease(release.id, blog.id);
+    // The page sends the release it showed as live; a newer one live meanwhile wins.
+    const expected = formValue(body, 'expectedLiveId') ?? '';
+    const expectedLiveId = expected === '' ? null : uuidInput.parse(expected);
+    try {
+      await database.activateExistingRelease(release.id, blog.id, expectedLiveId);
+    } catch (error) {
+      if (error instanceof BlogConnectionConflictError)
+        throw new AppError(
+          error.code,
+          error.code === 'state_changed'
+            ? 'Another release went live meanwhile. Refresh and try again.'
+            : error.message,
+          409,
+        );
+      throw error;
+    }
     return c.redirect(
       editorUrlWithPreviewPath(
         safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin),

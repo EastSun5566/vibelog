@@ -1423,8 +1423,24 @@ export class AppDatabase {
       return true;
     });
   }
-  async activateExistingRelease(id: string, blogId: string): Promise<PublishedReleaseRecord> {
+  /**
+   * Restores a release the blog already has, only if `expectedActiveId` is still the live release
+   * (null: none is): the same compare-and-swap as publishing, so a page opened before a newer
+   * publish cannot silently put an older release back. Refused while an operation is queued or
+   * running.
+   */
+  async activateExistingRelease(
+    id: string,
+    blogId: string,
+    expectedActiveId: string | null,
+  ): Promise<PublishedReleaseRecord> {
     return this.db.transaction(async (tx) => {
+      const [blog] = await tx
+        .select({ id: schema.blogs.id })
+        .from(schema.blogs)
+        .where(eq(schema.blogs.id, blogId))
+        .for('update');
+      if (!blog) throw new Error('Blog not found');
       const [release] = await tx
         .select()
         .from(schema.publishedReleases)
@@ -1432,7 +1448,17 @@ export class AppDatabase {
           and(eq(schema.publishedReleases.id, id), eq(schema.publishedReleases.blogId, blogId)),
         );
       if (!release) throw new Error('Release not found');
-      if (release.active) throw new Error('Release already active');
+      const [live] = await tx
+        .select({ id: schema.publishedReleases.id })
+        .from(schema.publishedReleases)
+        .where(
+          and(
+            eq(schema.publishedReleases.blogId, blogId),
+            eq(schema.publishedReleases.active, true),
+          ),
+        );
+      if ((live?.id ?? null) !== expectedActiveId || release.active)
+        throw new BlogConnectionConflictError('state_changed');
       const [active] = await tx
         .select({ id: schema.operations.id })
         .from(schema.operations)
@@ -1442,7 +1468,7 @@ export class AppDatabase {
             inArray(schema.operations.status, ['queued', 'running']),
           ),
         );
-      if (active) throw new Error('Blog already has an active operation');
+      if (active) throw new BlogConnectionConflictError('operation_in_progress');
       await tx
         .update(schema.publishedReleases)
         .set({ active: false })

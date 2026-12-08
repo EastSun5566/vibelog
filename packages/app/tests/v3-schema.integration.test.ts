@@ -280,7 +280,12 @@ describe.skipIf(!url)('V3 schema', () => {
       expect(await database.activateReleaseIfLive(second.id, blogId, first.id)).toBe(true);
       expect(await live(blogId)).toBe(second.id);
       // Rollback in the V2 editor works on V3 releases too.
-      await database.activateExistingRelease(first.id, blogId);
+      // Restore is a compare-and-swap too: a stale expectation changes nothing.
+      await expect(database.activateExistingRelease(first.id, blogId, null)).rejects.toMatchObject({
+        code: 'state_changed',
+      });
+      expect(await live(blogId)).toBe(second.id);
+      await database.activateExistingRelease(first.id, blogId, second.id);
       expect(await live(blogId)).toBe(first.id);
       await expect(database.activateReleaseIfLive(randomUUID(), blogId, first.id)).rejects.toThrow(
         /Release not found/u,

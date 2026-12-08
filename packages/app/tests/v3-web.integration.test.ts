@@ -277,9 +277,15 @@ describe.skipIf(!url)('V3 in the web app', () => {
     await drain();
     const second = await database.getActiveRelease(blogId);
     expect(second?.id).not.toBe(firstRelease?.id);
+    // A page that still shows the first release as live cannot restore over the second.
+    const stale = await form(`/actions/releases/${firstRelease?.id ?? ''}/activate`, {
+      expectedLiveId: firstRelease?.id ?? '',
+    });
+    expect(stale.status).toBe(409);
+    expect((await database.getActiveRelease(blogId))?.id).toBe(second?.id);
     const restore = await page(`/actions/releases/${firstRelease?.id ?? ''}/activate`, {
       method: 'POST',
-      body: new URLSearchParams({ csrfToken }),
+      body: new URLSearchParams({ csrfToken, expectedLiveId: second?.id ?? '' }),
     });
     expect(restore.status).toBe(303);
     expect((await database.getActiveRelease(blogId))?.id).toBe(firstRelease?.id);

@@ -230,7 +230,7 @@ describe.skipIf(!url)('V3 operations', () => {
     expect((await database.getActiveRelease(blogId))?.contentSnapshotId).toBe(changed?.id);
 
     // Restore: the first release is live again, exactly as it was uploaded.
-    await database.activateExistingRelease(firstId, blogId);
+    await database.activateExistingRelease(firstId, blogId, secondId);
     expect((await database.getActiveRelease(blogId))?.id).toBe(firstId);
     // Nothing was rebuilt: the files are the ones uploaded for the first release.
     expect(await releaseCss(firstId)).toEqual(published);

@@ -1193,6 +1193,7 @@ export function dashboardPage(input: DashboardPageInput) {
                       {release.active ? null : (
                         <form method="post" action={`/actions/releases/${release.id}/activate`}>
                           <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
+                          <input type="hidden" name="expectedLiveId" value={published?.id ?? ''} />
                           <button
                             class="btn"
                             data-variant="outline"
