@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +18,7 @@ import { createApp } from '../src/index.js';
 import { AppOperationExecutor } from '../src/jobs.js';
 import type { TransactionalEmailSender } from '../src/ports/transactional-email.js';
 import { user, verification } from '../src/schema.js';
+import { closeHttpServer, startHttpServer } from '../src/server-runtime.js';
 import { createV3Runtime, type V3Runtime } from '../src/v3/runtime.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -162,6 +166,8 @@ describe.skipIf(!url)('V3 in the web app', () => {
     expect(dashboard.status).toBe(200);
     const html = await dashboard.text();
     expect(html).toContain('href="/studio/"');
+    // The dashboard script: in-place refreshes, operation progress and remembered sections.
+    expect(html).toContain('src="/assets/client.js"');
     expect(html).toContain('Default design');
     expect(html).toContain('Publish first release');
 
@@ -279,6 +285,65 @@ describe.skipIf(!url)('V3 in the web app', () => {
     expect((await database.getActiveRelease(blogId))?.id).toBe(firstRelease?.id);
     const restored = await (await page('/editor')).text();
     expect(restored).toContain('Unpublished changes');
+  });
+
+  it('forwards Studio requests with their bodies through the Node server', async () => {
+    // app.request() hands Hono a built-in Request; the Node adapter does not, so test it too.
+    const server = startHttpServer(app.fetch, { PORT: '0', HOST: '127.0.0.1' });
+    try {
+      await once(server, 'listening');
+      const { port } = server.address() as AddressInfo;
+      const body = JSON.stringify({ blogId });
+      const response = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+        const outgoing = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            method: 'POST',
+            path: '/studio/api/sessions',
+            headers: { ...appHost, Cookie: cookie, 'Content-Type': 'application/json' },
+          },
+          (incoming) => {
+            let text = '';
+            incoming.on('data', (chunk: Buffer) => (text += chunk.toString()));
+            incoming.on('end', () => {
+              resolve({ status: incoming.statusCode ?? 0, text });
+            });
+          },
+        );
+        outgoing.on('error', reject);
+        outgoing.end(body);
+      });
+      expect(response.status).toBe(201);
+      expect(JSON.parse(response.text)).toHaveProperty('previewBase');
+      // A body without Content-Length goes through the body limit's re-wrap of the request.
+      const revoke = await new Promise<number>((resolve, reject) => {
+        const outgoing = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            method: 'DELETE',
+            path: '/api/agent/v2/session',
+            headers: {
+              ...appHost,
+              Authorization: 'Bearer vla_unknown',
+              'Transfer-Encoding': 'chunked',
+            },
+          },
+          (incoming) => {
+            incoming.resume();
+            incoming.on('end', () => {
+              resolve(incoming.statusCode ?? 0);
+            });
+          },
+        );
+        outgoing.on('error', reject);
+        outgoing.end();
+      });
+      expect(revoke).toBe(401);
+    } finally {
+      await closeHttpServer(server);
+    }
   });
 
   it('keeps the V2 design routes and preview cookies retired', async () => {

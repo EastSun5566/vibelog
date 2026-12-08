@@ -7,10 +7,14 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
-    baseURL: process.env.E2E_APP_ORIGIN ?? 'http://app.localtest.me:3100',
+    baseURL: process.env.E2E_APP_ORIGIN ?? 'http://localhost:3100',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    launchOptions: { args: ['--host-resolver-rules=MAP *.localtest.me 127.0.0.1'] },
+    launchOptions: {
+      args: ['--host-resolver-rules=MAP localtest.me 127.0.0.1, MAP *.localtest.me 127.0.0.1'],
+      // A preinstalled Chromium, where the pinned Playwright's own browser is not installed.
+      executablePath: process.env.CHROMIUM_PATH?.trim() ? process.env.CHROMIUM_PATH : undefined,
+    },
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 });

@@ -32,6 +32,7 @@ import { handleOperationTask } from '../src/adapters/cloud-tasks-transport.js';
 import {
   aiDailyUsage,
   blogV3State,
+  contentSnapshots,
   blogs,
   operationOutbox,
   operations,
@@ -1013,10 +1014,11 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       .set({ sourceArtifactId: source.id, draftArtifactId: draft.id })
       .where(eq(blogs.id, blog.id));
     await database.beginBlogDeletion(id);
+    // Deletion releases the V3 draft state at once, so its content artifacts can go.
     expect(await context()).toMatchObject({
       blog: { state: 'deleting' },
       sourceReady: true,
-      draftReady: true,
+      draftReady: false,
       nextActions: [{ action: 'open_editor', reason: 'deletion_in_progress' }],
     });
     expect((await connect()).status).toBe(409);
@@ -1725,6 +1727,29 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       .set({ hackmdVerifiedAt: new Date(), state: 'deleting' })
       .where(eq(blogs.id, f.blog.id));
     expect(await database.getPublishedHandleByHackmd(hackmd)).toBeNull();
+  });
+  it('deletes a published V3 blog with its content snapshots and artifacts', async () => {
+    const f = await publishFixture();
+    const result = (await (
+      await f.publish({ stateVersion: stateVersion(await f.read()) })
+    ).json()) as { operationId: string };
+    await f.finish(result.operationId);
+    const plan = await database.beginBlogDeletion(f.id);
+    expect(plan?.artifacts.map((artifact) => artifact.kind)).toEqual(
+      expect.arrayContaining(['content', 'release']),
+    );
+    for (const artifact of plan?.artifacts ?? []) {
+      await v3Artifacts.deleteArtifact(artifact.id);
+      await database.deleteArtifactRecord(artifact.id);
+    }
+    await database.finishBlogDeletion(f.id, f.blog.id);
+    expect(await database.getBlog(f.blog.id)).toBeNull();
+    expect(
+      await database.db
+        .select()
+        .from(contentSnapshots)
+        .where(eq(contentSnapshots.blogId, f.blog.id)),
+    ).toHaveLength(0);
   });
   it('reports exact counts and publication state, replays publish and never charges build quota', async () => {
     const f = await publishFixture();

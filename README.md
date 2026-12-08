@@ -18,13 +18,16 @@ a sitemap, `llms.txt`, and a Markdown copy of each post.
 
 1. Open [VibeLog](https://vibelog.org) and enter your public HackMD username to preview a blog.
 2. Sign in and verify ownership to claim the blog. Choose which notes to include.
-3. Review your draft in the editor, then select **Publish** to make it public.
+3. Open the Studio to design your blog and preview every page, then select **Publish** on the
+   dashboard to make it public.
 
-Sync to bring in changes from HackMD. Your live blog updates when you publish.
+Sync to bring in changes from HackMD. Your live blog updates when you publish, and you can
+restore any earlier release from the dashboard.
 See the [writer guide](https://vibelog.org/guide) for more on drafts, design, and publishing.
 
-Give the editor a design prompt to change the layout, fonts, and colors. AI proposes a design
-specification. VibeLog checks it and builds the pages, search index, and feeds.
+A design is a small set of templates and stylesheets. Edit them in the Studio, or ask the AI for
+a new look: it changes the files on your draft, and you see the result in the preview before you
+save. VibeLog checks every page and builds the pages, search index, and feeds when you publish.
 
 ### Use a coding agent
 
@@ -61,18 +64,24 @@ pnpm install
 docker compose up --build
 ```
 
-Open [the local app](http://app.localtest.me:3000). Read sign-in emails in
-[Mailpit](http://localhost:8025).
+Open [the local app](http://localhost:3000). Published blogs are served at
+`http://<address>.localhost:3000` and previews at `http://preview.localhost:3000`: browsers
+resolve `*.localhost` to this machine and treat it as secure, so the pages' content security
+policy (`upgrade-insecure-requests`) does not move their requests to HTTPS. Read sign-in emails
+in [Mailpit](http://localhost:8025).
 
 Run `pnpm check` before submitting changes. To run the browser tests, install Chromium with
-`pnpm exec playwright install chromium`, then run `pnpm test:e2e`.
+`pnpm exec playwright install chromium`, then run `pnpm test:e2e` (it uses Docker Compose).
+[`e2e/README.md`](e2e/README.md) describes a run without Docker.
 
 ## Packages
 
 - [`@vibelog/cli`](packages/cli/README.md) connects coding agents to a VibeLog blog.
 - [`@vibelog/core`](packages/core/README.md) imports HackMD notes and builds static blogs.
   The current public API is available under the npm `beta` tag.
-- [`app`](packages/app) serves the editor and runs background jobs.
+- [`app`](packages/app) serves the dashboard and the Studio, and runs background jobs.
+- `engine` (private) renders, validates and publishes V3 designs; `studio` (private) is the
+  design editor and the preview app.
 - [`edge`](packages/edge) routes requests to the right site.
 - [`infra`](packages/infra) defines the hosted stack.
 

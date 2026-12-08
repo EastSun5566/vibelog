@@ -129,7 +129,7 @@ function maintenanceStage(value: string | undefined): MaintenanceStage {
 }
 
 function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeConfig {
-  const origin = parseOrigin(env.APP_ORIGIN ?? 'http://app.localtest.me:3000', 'APP_ORIGIN');
+  const origin = parseOrigin(env.APP_ORIGIN ?? 'http://localhost:3000', 'APP_ORIGIN');
   const aiProvider = env.VIBELOG_AI_PROVIDER ?? 'openai';
   if (!getAiProviderNames().includes(aiProvider))
     throw new Error(`VIBELOG_AI_PROVIDER is not in the pi-ai catalog: ${aiProvider}`);

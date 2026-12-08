@@ -63,7 +63,7 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3000
-      APP_ORIGIN: ${APP_ORIGIN:-http://app.localtest.me:3000}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
       HACKMD_BASE_URL: ${HACKMD_BASE_URL:-https://hackmd.io}
       DATABASE_URL: postgresql://vibelog:local-vibelog@postgres:5432/vibelog
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-local-vibelog-secret-that-is-longer-than-thirty-two-characters}

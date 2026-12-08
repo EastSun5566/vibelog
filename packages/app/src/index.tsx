@@ -1223,10 +1223,13 @@ export function createApp(options: CreateAppOptions) {
       if (!plan) return c.redirect('/onboarding', 303);
       await database.finishBlogDeletion(session.user.id, plan.blogId);
       return c.redirect('/onboarding?deleted=1', 303);
-    } catch {
+    } catch (error) {
       if (plan)
         await database.noteBlogDeletionFailure(session.user.id, plan.blogId).catch(() => undefined);
-      console.error(`[deletion:${c.get('requestId')}] cleanup failed`);
+      console.error(
+        `[deletion:${c.get('requestId')}] cleanup failed`,
+        error instanceof Error ? error.message : 'unknown error',
+      );
       return c.redirect(`${plan ? '/editor' : '/onboarding'}?deleteError=cleanup`, 303);
     }
   }
@@ -1299,7 +1302,15 @@ export function createApp(options: CreateAppOptions) {
   app.all('/studio/*', async (c) => {
     const url = new URL(c.req.url);
     const path = url.pathname.slice('/studio'.length) || '/';
-    const request = new Request(new URL(`${path}${url.search}`, url), c.req.raw);
+    // The Node adapter's lightweight request cannot be another request's init: copy its parts.
+    const raw = c.req.raw;
+    const request = new Request(new URL(`${path}${url.search}`, url), {
+      method: raw.method,
+      headers: raw.headers,
+      body: raw.method === 'GET' || raw.method === 'HEAD' ? undefined : raw.body,
+      signal: raw.signal,
+      duplex: 'half',
+    } as RequestInit);
     if (!path.startsWith('/assets/')) {
       const session = await readSession(c, auth, config);
       if (!session && path === '/' && c.req.method === 'GET')

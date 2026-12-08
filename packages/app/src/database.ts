@@ -1635,6 +1635,10 @@ export class AppDatabase {
         );
       if (active) throw new Error('Blog already has an active operation');
       await tx.delete(schema.publishedReleases).where(eq(schema.publishedReleases.blogId, blog.id));
+      // V3 content snapshots hold their artifacts, and the draft pointer holds a snapshot: release
+      // both so the artifacts can go. Design revisions and sessions go with the blog row.
+      await tx.delete(schema.blogV3State).where(eq(schema.blogV3State.blogId, blog.id));
+      await tx.delete(schema.contentSnapshots).where(eq(schema.contentSnapshots.blogId, blog.id));
       await tx
         .update(schema.artifacts)
         .set({ state: 'cleanup_pending' })

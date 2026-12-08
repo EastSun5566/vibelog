@@ -340,8 +340,11 @@ export function guidePage(
             Select <strong>Make it yours</strong>, sign in and confirm your HackMD account with a
             temporary API token.
           </li>
-          <li>Choose articles, set the blog details, and review the private preview.</li>
-          <li>Generate a design with AI or fine-tune it, then publish when the draft is ready.</li>
+          <li>Choose articles and set the blog details.</li>
+          <li>
+            Design it in the Studio: edit the templates and styles, or ask the AI for a new look,
+            and preview every page. Publish when the draft is ready.
+          </li>
         </ol>
         <p>VibeLog imports only public, published HackMD notes.</p>
         {agentPrompt ? (
@@ -1232,6 +1235,7 @@ export function dashboardPage(input: DashboardPageInput) {
       </div>
     </>,
     input.session,
+    true,
   );
 }
 

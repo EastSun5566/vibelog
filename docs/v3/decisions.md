@@ -660,3 +660,86 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   - Inspecting after every `apply_changes`: it multiplies browser time on intermediate states.
   - Leaving inspection only to the agent: a model can skip the check it most needs.
   - Sending screenshots to every model: providers without image input reject them.
+
+## ADR-026: Anonymous `/@name` previews use the default design, with no design agent
+
+- **Decision**: an anonymous preview imports the HackMD profile's public notes into a content
+  snapshot and builds it with `buildSite` and the bundled default design. It is stored in the
+  same draft artifact and served as before, with the engine's CSP. The V2 anonymous AI design
+  and its budget (`VIBELOG_PREVIEW_AI_DAILY_LIMIT`) are retired. Previews the V2 builder made
+  are rebuilt on the next visit. Claiming a blog no longer copies a preview's design; the new
+  blog starts from the default design.
+- **Why**: a V3 generation is an agent run with tool calls, validation and possibly browser
+  inspection on a writer's preview session (ADR-022). Running one for every anonymous visitor
+  needs its own budgets, abuse limits and session model, none of which exist yet. The default
+  design shows the imported writing, which is what a preview is for; designing starts after the
+  claim, in the Studio.
+- **Rejected**:
+  - Keeping the V2 builder for previews: it keeps Astro and IR V2 in the request path, and
+    the preview would not look like what the writer gets after claiming.
+  - A single-shot generation per preview (ADR-025's `single-shot`): still a model call per
+    anonymous visit, with a cost that no limit covers today.
+- **Cost**: a product loss. Visitors no longer see an AI-made look before signing up.
+
+## ADR-027: Agent API v2 changes V3 design files; v1 is retired
+
+- **Decision**:
+  - `/api/agent/v2` keeps v1's pairing, grants, request keys, rate limits and operation model.
+    The design endpoints work on V3 files:
+    - `GET /design/guide` returns the design language (the engine's agent docs);
+    - `GET /design` returns the draft revision id and its files;
+    - `POST /design/validate` renders `{ baseRevisionId, changes }` against the blog's content
+      without saving;
+    - `POST /design` saves the changes as a new draft revision with source `agent`. It needs
+      a request key and compares the base revision with the draft pointer (409
+      `state_changed` when another save went first). It has no daily quota.
+  - Publish is the V3 publish operation, and needs a grant with publishing permission.
+  - The other mutations (sync, identity, selection, connect) keep `stateVersion`. That hash
+    covers the blog row, not the V3 draft pointer: design saves are guarded by
+    `baseRevisionId` instead.
+  - On `/api/agent/v1`, pairing, the token poll and the session still answer, so a 0.x CLI can
+    sign in and out. Every other route answers 410 `api_version_retired`.
+  - CLI 1.0.0 targets v2 (`guide`, `design`, `validate` and `design --file` with
+    `{ baseRevisionId, changes }`; the `contract` command is removed). A pinned 0.x
+    `VIBELOG_AGENT_CLI_VERSION` is ignored with a warning, so the agent prompt stays off until a
+    1.x CLI is published.
+- **Why**: IR V2 no longer exists in the app, so v1's design contract cannot be served. A new
+  path makes the break explicit: an old CLI gets a clear error instead of a design request with
+  a different meaning. Comparing revisions is narrower than `stateVersion`, so a sync does not
+  invalidate an agent's design edit.
+- **Rejected**:
+  - Changing v1 in place: old CLIs would send IR objects to an endpoint that expects files.
+  - Translating IR V2 into V3 files: no V2 drafts are migrated (spec), and the translation
+    would be a second design language to maintain.
+  - Quota on design saves: a save renders and validates but runs no build or model; the
+    request rate limits cover it.
+
+## ADR-028: The app runs V3 only; V2 artifacts keep serving
+
+- **Decision**:
+  - Full cutover, with no runtime flag. Sync imports content snapshots, the dashboard and the
+    Studio edit V3 design revisions, and publishing builds V3 releases. The app no longer
+    imports the V2 builder or IR V2 design code on these paths.
+  - Live V2 releases keep serving, and can still be restored: a restore only moves the active
+    flag in `published_releases`.
+  - A blog with no V3 state gets it on first use: a content snapshot from its existing source
+    artifact (no HackMD fetch) and a `system` revision of the default design.
+  - The Studio is mounted at `/studio/` on the app origin, behind the writer's session. The
+    preview app runs on `PREVIEW_ORIGIN` with capability URLs.
+  - Generations are operations of type `design_generation`. The web process starts them and
+    takes the preview hold; a worker runs them. Events go to a Postgres log that the web
+    process polls for SSE.
+  - Inspection is opt-in in production (`VIBELOG_INSPECTION=chromium`): the image has no
+    Chromium and egress rules for it come in Phase 8.
+  - Storage: content snapshots in `content` artifacts, release files in `release` artifacts.
+    New additive tables hold Studio sessions, generations and their events. V2 tables and
+    columns stay (no destructive migration).
+- **Why**: two design paths in one app would double every test and leave writers with designs
+  that can only be edited on one of them. Only the active-release flag decides what is live, so
+  the old artifacts need no conversion.
+- **Rejected**:
+  - A per-blog flag between V2 and V3: every route and operation would need both paths, and a
+    blog switched back would lose its V3 edits.
+  - Migrating V2 drafts into V3 files: the spec rules it out, and V2 designs are IR presets
+    with no file form.
+  - Deleting V2 tables now: it cannot be undone, and a rollback to the V2 app needs them.
