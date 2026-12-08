@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import * as pagefind from 'pagefind';
 import type { ContentSnapshot } from '../content/types.js';
 
@@ -50,6 +53,7 @@ export function writeSearchIndex(
       const written = await index.writeFiles({ outputPath });
       if (written.errors.length)
         throw new Error(`Pagefind could not write: ${written.errors.join('; ')}`);
+      await waitForSearchFiles(outputPath);
       return { pages: content.posts.length };
     } finally {
       await index.deleteIndex();
@@ -58,6 +62,52 @@ export function writeSearchIndex(
   const result = queue.then(run, run);
   queue = result.catch(() => undefined);
   return result;
+}
+
+/** The files Pagefind wrote: their paths and sizes, or null while one is still empty. */
+async function listing(outputPath: string): Promise<string | null> {
+  const entries = await readdir(outputPath, { recursive: true, withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const { size } = await stat(path);
+    if (size === 0) return null;
+    files.push(`${path}\0${String(size)}`);
+  }
+  return files.sort().join('\n');
+}
+
+async function entryComplete(outputPath: string): Promise<boolean> {
+  try {
+    const entry = JSON.parse(await readFile(join(outputPath, 'pagefind-entry.json'), 'utf8')) as {
+      languages?: Record<string, { hash?: string }>;
+    };
+    const languages = Object.values(entry.languages ?? {});
+    if (!languages.length) return false;
+    for (const { hash } of languages)
+      if (!hash || !(await stat(join(outputPath, `pagefind.${hash}.pf_meta`))).size) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pagefind can answer `writeFiles` before the last files are on disk (seen under load: an empty
+ * `pagefind-entry.json`). The release is hashed and then uploaded, so a file that changes in
+ * between fails the publish. Wait until the entry is complete and no file changes for a moment.
+ */
+export async function waitForSearchFiles(outputPath: string, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let previous: string | null = null;
+  for (;;) {
+    const current = (await entryComplete(outputPath)) ? await listing(outputPath) : null;
+    if (current !== null && current === previous) return;
+    if (Date.now() > deadline) throw new Error('Pagefind did not finish writing the search index');
+    previous = current;
+    await sleep(25);
+  }
 }
 
 /** Stops Pagefind's background service so the process can exit. */
