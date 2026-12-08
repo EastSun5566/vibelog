@@ -59,6 +59,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @vibelog/core build
+      - run: pnpm --filter @vibelog/engine build
+      - run: pnpm --filter @vibelog/studio build
       - run: pnpm --filter @vibelog/app build
       - name: Authenticate with Pulumi Cloud using GitHub OIDC
         uses: pulumi/auth-actions@141415910c3beb54e03b48e9057c204c97b956f2 # v2

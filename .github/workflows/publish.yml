@@ -53,6 +53,8 @@ jobs:
       - uses: ./.github/actions/actions-cache-runtime
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @vibelog/core build
+      - run: pnpm --filter @vibelog/engine build
+      - run: pnpm --filter @vibelog/studio build
       - run: pnpm --filter @vibelog/app build
       - run: pnpm --filter @vibelog/edge build
       - run: pnpm --filter @vibelog/infra build
