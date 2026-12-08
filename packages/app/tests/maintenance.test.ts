@@ -7,7 +7,7 @@ describe('maintenance gate', () => {
     ['normal', 'worker', '/tasks/operations', false],
     ['draining', 'web', '/', true],
     ['draining', 'worker', '/tasks/operations', false],
-    ['locked', 'web', '/editor', true],
+    ['locked', 'web', '/dashboard', true],
     ['locked', 'worker', '/tasks/maintenance', true],
     ['locked', 'web', '/health', false],
     ['locked', 'worker', '/health', false],

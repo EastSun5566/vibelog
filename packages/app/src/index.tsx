@@ -416,8 +416,8 @@ export function createApp(options: CreateAppOptions) {
     value === '/account/agents' ||
     /^\/agent\/authorize\?code=[A-F0-9]{10}$/u.test(value ?? '') ||
     /^\/@[A-Za-z0-9_.~%-]{1,300}\/edit$/u.test(value ?? '')
-      ? (value ?? '/editor')
-      : '/editor';
+      ? (value ?? '/dashboard')
+      : '/dashboard';
   app.get('/auth/login', async (c) =>
     (await readSession(c, auth, config))
       ? c.redirect(returnTo(c.req.query('returnTo')))
@@ -473,7 +473,7 @@ export function createApp(options: CreateAppOptions) {
     if (!response.ok)
       throw new AppError('magic_link_failed', 'Could not send a sign-in link.', 502);
     return c.redirect(
-      callbackURL === '/editor'
+      callbackURL === '/dashboard'
         ? '/auth/login?sent=1'
         : `/auth/login?sent=1&returnTo=${encodeURIComponent(callbackURL)}`,
       303,
@@ -526,7 +526,7 @@ export function createApp(options: CreateAppOptions) {
     await next();
   };
   for (const path of [
-    '/editor',
+    '/dashboard',
     '/onboarding',
     '/operations/*',
     '/actions/*',
@@ -545,15 +545,17 @@ export function createApp(options: CreateAppOptions) {
     copyCookies(c, response);
     const destination = returnTo(formValue(body, 'returnTo'));
     return c.redirect(
-      destination === '/editor'
+      destination === '/dashboard'
         ? '/auth/login'
         : `/auth/login?returnTo=${encodeURIComponent(destination)}`,
       303,
     );
   });
+  // The dashboard used to live at /editor: old bookmarks and sign-in links still arrive there.
+  app.get('/editor', (c) => c.redirect(`/dashboard${new URL(c.req.url).search}`, 301));
   app.get('/', async (c) =>
     (await readSession(c, auth, config))
-      ? c.redirect('/editor')
+      ? c.redirect('/dashboard')
       : c.html(landingPage(config.appHostname, analyticsDocument(c))),
   );
   const enqueuePreview = async (preview: ProfilePreviewRecord) => {
@@ -678,7 +680,7 @@ export function createApp(options: CreateAppOptions) {
     if (!session) return c.redirect(`/auth/login?returnTo=${encodeURIComponent(c.req.path)}`);
     c.header('Cache-Control', 'private, no-store');
     const { state, blog } = await claimState(session.user.id, name);
-    if (state === 'editor') return c.redirect('/editor');
+    if (state === 'editor') return c.redirect('/dashboard');
     const preview = await previews.get(previewNameKey(name));
     return c.html(
       claimPage(session, {
@@ -698,7 +700,7 @@ export function createApp(options: CreateAppOptions) {
     const body = await mutationBody(c);
     c.header('Cache-Control', 'private, no-store');
     const { state, blog } = await claimState(session.user.id, name);
-    if (state === 'editor') return c.redirect('/editor', 303);
+    if (state === 'editor') return c.redirect('/dashboard', 303);
     const preview = await previews.get(previewNameKey(name));
     const confirming = state === 'confirm';
     const input = z
@@ -770,7 +772,7 @@ export function createApp(options: CreateAppOptions) {
           return c.html(claimPage(session, { ...view, state: 'claimed' }), 409);
         throw error;
       }
-      return c.redirect('/editor', 303);
+      return c.redirect('/dashboard', 303);
     }
     try {
       const { operation } = await database.createBlog(
@@ -916,7 +918,7 @@ export function createApp(options: CreateAppOptions) {
   }
   app.get('/onboarding', async (c) => {
     const blog = await database.getBlogForUser(c.get('session').user.id);
-    if (blog?.state === 'deleting' || blog?.sourceArtifactId) return c.redirect('/editor');
+    if (blog?.state === 'deleting' || blog?.sourceArtifactId) return c.redirect('/dashboard');
     // New blogs start by proving the HackMD account at /@name/edit.
     const claim = hackmdNameSchema.safeParse(c.req.query('hackmd')?.trim().replace(/^@/u, ''));
     if (!blog && claim.success) return c.redirect(`/@${encodeURIComponent(claim.data)}/edit`);
@@ -936,7 +938,7 @@ export function createApp(options: CreateAppOptions) {
       throw new AppError('deletion_in_progress', 'Finish deleting the existing blog first.', 409);
     return blog;
   }
-  function redirectOrJson(c: AppContext, operationId: string, successUrl = '/editor') {
+  function redirectOrJson(c: AppContext, operationId: string, successUrl = '/dashboard') {
     const operationUrl = `/operations/${operationId}`;
     return c.req.header('accept')?.includes('application/json')
       ? c.json({ operationUrl, pollUrl: `/api/operations/${operationId}`, successUrl }, 202)
@@ -951,7 +953,7 @@ export function createApp(options: CreateAppOptions) {
   async function dispatchAndRedirect(
     c: AppContext,
     operation: OperationRecord,
-    successUrl = '/editor',
+    successUrl = '/dashboard',
   ) {
     await options.dispatcher.dispatch().catch((error: unknown) => {
       console.error(
@@ -1201,7 +1203,7 @@ export function createApp(options: CreateAppOptions) {
         : blog
           ? `${blog.username}.${config.appHostname}`
           : '';
-    const recoveryPath = blog ? '/editor' : '/onboarding';
+    const recoveryPath = blog ? '/dashboard' : '/onboarding';
     if (!confirmation.success || confirmation.data.toLowerCase() !== expected.toLowerCase())
       return c.redirect(`${recoveryPath}?deleteError=confirmation`, 303);
     if (kind === 'blog' && !blog) return c.redirect('/onboarding', 303);
@@ -1245,12 +1247,12 @@ export function createApp(options: CreateAppOptions) {
         `[deletion:${c.get('requestId')}] cleanup failed`,
         error instanceof Error ? error.message : 'unknown error',
       );
-      return c.redirect(`${plan ? '/editor' : '/onboarding'}?deleteError=cleanup`, 303);
+      return c.redirect(`${plan ? '/dashboard' : '/onboarding'}?deleteError=cleanup`, 303);
     }
   }
   app.post('/actions/blog/delete', (c) => runDeletion(c, 'blog'));
   app.post('/actions/account/delete', (c) => runDeletion(c, 'account'));
-  app.get('/editor', async (c) => {
+  app.get('/dashboard', async (c) => {
     const blog = await database.getBlogForUser(c.get('session').user.id);
     if (!blog) return c.redirect('/onboarding');
     if (blog.state === 'deleting')
@@ -1303,7 +1305,7 @@ export function createApp(options: CreateAppOptions) {
       }),
       store: v3.generationStore,
     },
-    homeUrl: '/editor',
+    homeUrl: '/dashboard',
     authenticate: (request) => Promise.resolve(studioUsers.get(request) ?? null),
   });
   app.use(
@@ -1337,7 +1339,7 @@ export function createApp(options: CreateAppOptions) {
         if (path === '/' || (path === '/api/sessions' && c.req.method === 'POST'))
           await v3.prepare(blog);
         studioUsers.set(request, { userId: session.user.id, blogIds: [blog.id] });
-      } else if (session && path === '/' && c.req.method === 'GET') return c.redirect('/editor');
+      } else if (session && path === '/' && c.req.method === 'GET') return c.redirect('/dashboard');
     }
     const response = await studio.fetch(request);
     // Session refreshes read above travel with the Studio's answer.
@@ -1357,7 +1359,7 @@ export function createApp(options: CreateAppOptions) {
       operationPage(
         c.get('session'),
         operation,
-        blog?.sourceArtifactId ? '/editor' : '/onboarding',
+        blog?.sourceArtifactId ? '/dashboard' : '/onboarding',
         editorUrlWithPreviewPath(previewPath),
       ),
     );

@@ -22,6 +22,6 @@ export function safePreviewPath(value: unknown, previewOrigin: string): string {
 
 export function editorUrlWithPreviewPath(path: string): string {
   return path === '/'
-    ? '/editor'
-    : `/editor?${new URLSearchParams({ previewPath: path }).toString()}`;
+    ? '/dashboard'
+    : `/dashboard?${new URLSearchParams({ previewPath: path }).toString()}`;
 }

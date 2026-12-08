@@ -131,7 +131,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
     await app.request('/api/auth/sign-in/magic-link', {
       method: 'POST',
       headers: { ...appHost, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: address, callbackURL: '/editor' }),
+      body: JSON.stringify({ email: address, callbackURL: '/dashboard' }),
     });
     const link = send.mock.calls[0]?.[0].url;
     if (!link) throw new Error('No sign-in link');
@@ -162,7 +162,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
   });
 
   it('opens the Studio from the dashboard, previews on the preview origin, publishes and restores', async () => {
-    const dashboard = await page('/editor');
+    const dashboard = await page('/dashboard');
     expect(dashboard.status).toBe(200);
     const html = await dashboard.text();
     expect(html).toContain('href="/studio/"');
@@ -179,7 +179,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
     );
     const studioHtml = await studio.text();
     expect(studioHtml).toContain(`data-blog="${blogId}"`);
-    expect(studioHtml).toContain('data-home="/editor"');
+    expect(studioHtml).toContain('data-home="/dashboard"');
     expect((await page('/studio')).headers.get('location')).toBe('/studio/');
 
     // A session, an edit and its preview on the preview origin.
@@ -289,7 +289,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
     });
     expect(restore.status).toBe(303);
     expect((await database.getActiveRelease(blogId))?.id).toBe(firstRelease?.id);
-    const restored = await (await page('/editor')).text();
+    const restored = await (await page('/dashboard')).text();
     expect(restored).toContain('Unpublished changes');
   });
 
@@ -356,5 +356,12 @@ describe.skipIf(!url)('V3 in the web app', () => {
     for (const path of ['/actions/design/apply', '/api/design/preview', '/actions/design/generate'])
       expect((await form(path, {})).status).toBe(404);
     expect((await page('/preview-access/anything')).status).toBe(404);
+  });
+
+  it('sends the old /editor address to the dashboard', async () => {
+    const moved = await page('/editor?previewPath=%2Fblog%2F');
+    expect(moved.status).toBe(301);
+    expect(moved.headers.get('Location')).toBe('/dashboard?previewPath=%2Fblog%2F');
+    expect((await page('/dashboard')).status).toBe(200);
   });
 });

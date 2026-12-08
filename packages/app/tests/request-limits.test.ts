@@ -44,7 +44,7 @@ describe('hosted edge enforcement', () => {
     const query = vi.spyOn(database.pool, 'query');
     try {
       for (const [host, path] of [
-        ['localhost:3000', '/editor'],
+        ['localhost:3000', '/dashboard'],
         ['localhost:3000', '/api/agent/v2/context'],
         ['preview.localhost:3000', '/'],
         ['writer.localhost:3000', '/blog/post/'],

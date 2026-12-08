@@ -51,13 +51,13 @@ describe.skipIf(!url)('browser authentication', () => {
     target.request(path, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: address, callbackURL: '/editor' }),
+      body: JSON.stringify({ email: address, callbackURL: '/dashboard' }),
     });
   const native = (address: string) =>
     app.request('/auth/magic-link', {
       method: 'POST',
       headers,
-      body: new URLSearchParams({ email: address, returnTo: '/editor' }),
+      body: new URLSearchParams({ email: address, returnTo: '/dashboard' }),
     });
   const verificationCount = async (address: string) =>
     (
@@ -120,7 +120,7 @@ describe.skipIf(!url)('browser authentication', () => {
     expect(stored?.identifier).not.toBe(token);
     const verified = await app.request(link, { headers });
     expect(verified.status).toBe(302);
-    expect(verified.headers.get('Location')).toBe(`${config.appOrigin}/editor`);
+    expect(verified.headers.get('Location')).toBe(`${config.appOrigin}/dashboard`);
     expect(verified.headers.getSetCookie().join(';')).toContain('vibelog.session_token=');
     expect(verified.headers.get('Cache-Control')).toBe('private, no-store');
     const replay = await app.request(link, { headers });
@@ -270,7 +270,7 @@ describe.skipIf(!url)('browser authentication', () => {
 
   it.each([
     '/auth/login',
-    '/editor',
+    '/dashboard',
     '/onboarding',
     '/api/session',
     '/api/operations/unknown',
@@ -331,7 +331,7 @@ describe.skipIf(!url)('browser authentication', () => {
           const start = await configured.app.request('/api/auth/sign-in/social', {
             method: 'POST',
             headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ provider: providerId, callbackURL: '/editor' }),
+            body: JSON.stringify({ provider: providerId, callbackURL: '/dashboard' }),
           });
           expect(start.status).toBe(200);
           const result = (await start.json()) as { url: string };
@@ -350,7 +350,7 @@ describe.skipIf(!url)('browser authentication', () => {
             .from(account)
             .where(eq(account.userId, owner.id));
           if (localVerified && providerVerified) {
-            expect(callback.headers.get('Location')).toBe('/editor');
+            expect(callback.headers.get('Location')).toBe('/dashboard');
             expect(linked).toMatchObject([{ providerId, accountId }]);
             expect(callback.headers.getSetCookie().join(';')).toContain('vibelog.session_token=');
           } else {

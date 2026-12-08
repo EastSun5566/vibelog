@@ -1987,7 +1987,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     expect(context.headers.get('cache-control')).toBe('no-store');
     expect(await context.json()).toMatchObject({
       blog: null,
-      editorUrl: 'https://vibelog.org/editor',
+      editorUrl: 'https://vibelog.org/dashboard',
     });
     await repository.revoke(id, (await repository.grant(approved.token)).id);
     expect((await router.request('/context', { headers })).status).toBe(401);

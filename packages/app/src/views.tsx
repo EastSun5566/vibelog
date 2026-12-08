@@ -55,7 +55,7 @@ export function document(
         </a>
         <div class="app-shell">
           <header class="app-header">
-            <a class="app-brand" href={session ? '/editor' : '/'}>
+            <a class="app-brand" href={session ? '/dashboard' : '/'}>
               <img src="/assets/logo.svg" width="28" height="28" alt="" aria-hidden="true" />
               <span>VibeLog</span>
             </a>
@@ -326,7 +326,7 @@ export function guidePage(
     <article class="guide">
       <header>
         <h1>From HackMD to your own blog</h1>
-        <a class="btn" href={session ? '/editor' : '/auth/login'}>
+        <a class="btn" href={session ? '/dashboard' : '/auth/login'}>
           {session ? 'Open your editor' : 'Start publishing'}
         </a>
       </header>
@@ -584,7 +584,7 @@ export function onboardingPage(
             method="post"
             action="/actions/blog/connect"
             data-operation
-            data-success-url="/editor"
+            data-success-url="/dashboard"
             aria-busy={busy ? 'true' : undefined}
           >
             <input type="hidden" name="csrfToken" value={session.csrfToken} />
@@ -1280,7 +1280,7 @@ export function operationPage(
   session: AppSession,
   operation: OperationRecord,
   backUrl: string,
-  successUrl = '/editor',
+  successUrl = '/dashboard',
 ) {
   const pending = operation.status === 'queued' || operation.status === 'running';
   const label = operationLabel(operation);
@@ -1415,7 +1415,7 @@ export function claimPage(session: AppSession, view: ClaimView) {
                   Your blog can no longer publish from it. Delete that blog in the editor to start
                   over with your own HackMD account.
                 </p>
-                <a class="btn" href="/editor">
+                <a class="btn" href="/dashboard">
                   Open your blog
                 </a>
               </>
@@ -1424,7 +1424,7 @@ export function claimPage(session: AppSession, view: ClaimView) {
         ) : view.state === 'other-blog' ? (
           <>
             <p>Each account has one blog. Open yours, or delete it there to start over.</p>
-            <a class="btn" href="/editor">
+            <a class="btn" href="/dashboard">
               Open your blog
             </a>
           </>

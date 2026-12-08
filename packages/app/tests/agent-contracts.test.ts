@@ -318,7 +318,7 @@ describe('agent design contract', () => {
     ]) {
       expect(html).toContain(text);
     }
-    expect(await htmlOf(guidePage('vibelog.org', session))).toContain('href="/editor"');
+    expect(await htmlOf(guidePage('vibelog.org', session))).toContain('href="/dashboard"');
   });
   it('keeps the onboarding entry disabled unless an explicit stable CLI version is configured', async () => {
     const env = {

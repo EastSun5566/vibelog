@@ -115,7 +115,7 @@ describe.skipIf(!testUrl)('SQL-created runtime role (isolated PostgreSQL databas
       new Request(`${config.appOrigin}/api/auth/sign-in/magic-link`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: `${suffix}@example.com`, callbackURL: '/editor' }),
+        body: JSON.stringify({ email: `${suffix}@example.com`, callbackURL: '/dashboard' }),
       }),
     );
     expect(response.status).toBe(200);
