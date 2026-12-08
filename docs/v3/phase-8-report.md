@@ -61,6 +61,8 @@ Run here with `CHROMIUM_PATH=/opt/pw-browsers/chromium` and a local PostgreSQL 1
 - Playwright, Docker-free, against `packages/app/dist` (`e2e/README.md`): `v3-exit.spec.ts` and
   `smoke.spec.ts`, 6 of 6 passed after the dependency upgrades.
 - The core pack smoke (`.github/scripts/core-pack-smoke.mjs`) passed locally.
+- CI on `33c1700` (the code of this report's commit): `check`, `e2e` (Docker Compose), `container`
+  (image build and smoke), `pulumi` (preview of the stack) and `verify` all passed.
 - Mutation checks, with each fix removed: the cross-tenant test fails without the Studio's blog
   guard; the engine's ended-elsewhere test times out without the generation stop; the core tests
   hang without the core limits (the parse blocks the event loop for minutes, so the test timeout
@@ -75,7 +77,7 @@ Run here with `CHROMIUM_PATH=/opt/pw-browsers/chromium` and a local PostgreSQL 1
   render sandbox (Node's permission model in a child process) or the Studio and preview origins
   are complete.
 - **Not run here**: the Docker Compose e2e, the S3 adapter tests and the container smoke (no
-  Docker). CI runs them on every push to this branch.
+  Docker). CI ran them on this branch and they passed.
 - **No real model was called**; generations use scripted models, as in every phase.
 - **CLI 1.0.0 is not published.** Production pins 0.6.0, whose API v1 routes V3 retires; the
   runbook puts publishing and pinning before the cutover.
