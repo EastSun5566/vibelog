@@ -1331,7 +1331,7 @@ export function createApp(options: CreateAppOptions) {
     if (!path.startsWith('/assets/')) {
       const session = await readSession(c, auth, config);
       if (!session && path === '/' && c.req.method === 'GET')
-        return c.redirect('/auth/login?returnTo=%2Feditor');
+        return c.redirect('/auth/login?returnTo=%2Fdashboard');
       const blog = session ? await database.getBlogForUser(session.user.id) : null;
       const ready = blog?.state !== 'deleting' && Boolean(blog?.sourceArtifactId);
       if (session && blog && ready) {
