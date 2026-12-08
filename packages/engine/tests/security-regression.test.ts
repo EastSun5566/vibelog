@@ -474,6 +474,14 @@ describe('resource exhaustion in imported notes', () => {
     lists: Array.from({ length: 2000 }, (_, index) => `${' '.repeat(index * 2)}- x`).join('\n'),
     emphasis: `${'*'.repeat(20_000)}x${'*'.repeat(20_000)}`,
     links: `${'['.repeat(20_000)}x${'](/)'.repeat(20_000)}`,
+    'lists on one line': `${'- '.repeat(8000)}x`,
+    'quotes and lists on one line': `${'> - '.repeat(6000)}x`,
+    'lists indented inside a quote': Array.from(
+      { length: 2000 },
+      (_, index) => `> ${' '.repeat(index * 2)}- x`,
+    ).join('\n'),
+    'alternating emphasis': `${'*_'.repeat(8000)}x${'_*'.repeat(8000)}`,
+    'links with text between': `${'[a '.repeat(8000)}x${'](/)'.repeat(8000)}`,
   };
 
   it.each(Object.entries(nested))(
@@ -500,12 +508,22 @@ describe('resource exhaustion in imported notes', () => {
       `${' '.repeat(200)}- deep: yaml in a fence is code`,
       '```',
       '**bold** and _emphasis_',
+      '- - -',
+      '- - nested on one line',
+      Array.from(
+        { length: 500 },
+        (_, index) => `- [link ${String(index)}](/p/${String(index)}/)`,
+      ).join('\n'),
+      '```',
+      '*'.repeat(600),
+      '```',
     ].join('\n\n');
     const snapshot = await hostileSnapshot({ markdown });
     const html = snapshot.posts[0]?.html ?? '';
     expect(html).not.toContain('vibe-unformatted');
     expect(html).toContain('<blockquote>');
     expect(html).toContain('<strong>bold</strong>');
+    expect(html).toContain('<hr>');
   });
 });
 

@@ -157,6 +157,7 @@ export interface GenerationStore {
   /** Stores a new generation unless the blog has a queued or running one; false then. */
   create(generation: Generation): Promise<boolean>;
   get(id: string): Promise<Generation | null>;
+  /** Replaces the record; a queued or running copy is ignored once the generation has ended. */
   update(generation: Generation): Promise<void>;
   remove(id: string): Promise<void>;
   /** Generations that are queued or running, in any process. */
@@ -967,7 +968,9 @@ export function createMemoryGenerationStore(options: { maxEvents?: number } = {}
     },
     get: (id) => Promise.resolve(structuredClone(generations.get(id) ?? null)),
     update(generation) {
-      if (generations.has(generation.id))
+      const stored = generations.get(generation.id);
+      // A stale copy of a running generation never takes an ended one back to running.
+      if (stored && (isTerminal(generation.status) || !isTerminal(stored.status)))
         generations.set(generation.id, structuredClone(generation));
       return Promise.resolve();
     },

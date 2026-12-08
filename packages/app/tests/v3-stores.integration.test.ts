@@ -318,6 +318,9 @@ describe.skipIf(!url)('V3 Postgres adapters', () => {
       const finishedAt = new Date(Date.now() - 60_000).toISOString();
       await store.update({ ...first, status: 'cancelled', finishedAt });
       expect((await store.get(first.id))?.status).toBe('cancelled');
+      // A stale running copy from another worker does not take it back to running.
+      await reader.update({ ...first, status: 'running' });
+      expect((await store.get(first.id))?.status).toBe('cancelled');
       // An ended generation takes its terminal event and nothing after it.
       await expect(
         store.append(first.id, { type: 'session.cancelled', recoverable: false }),

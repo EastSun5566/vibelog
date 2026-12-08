@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, min, sql } from 'driz
 import {
   DesignStoreError,
   GenerationEndedError,
+  isTerminal,
   isTerminalEvent,
   MAX_REVISION_PAGE,
   workspaceHash,
@@ -307,10 +308,18 @@ export function createPostgresGenerationStore(
       return found ? (found.generation as unknown as Generation) : null;
     },
     async update(generation) {
+      // A stale copy of a running generation never takes an ended one back to running.
       await database.db
         .update(schema.designGenerations)
         .set(row(generation))
-        .where(eq(schema.designGenerations.id, generation.id));
+        .where(
+          isTerminal(generation.status)
+            ? eq(schema.designGenerations.id, generation.id)
+            : and(
+                eq(schema.designGenerations.id, generation.id),
+                inArray(schema.designGenerations.status, ['queued', 'running']),
+              ),
+        );
     },
     async remove(id) {
       await database.db.delete(schema.designGenerations).where(eq(schema.designGenerations.id, id));

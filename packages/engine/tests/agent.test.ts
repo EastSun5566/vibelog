@@ -762,4 +762,13 @@ describe('generation event store', () => {
     await store.wait('g', 5, { timeoutMs: 30 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(25);
   });
+
+  it('keeps an ended generation ended against a stale running copy', async () => {
+    const store = createMemoryGenerationStore();
+    const generation = { id: 'g', blogId: 'b', status: 'running' } as Generation;
+    await store.create(generation);
+    await store.update({ ...generation, status: 'failed' });
+    await store.update(generation);
+    expect((await store.get('g'))?.status).toBe('failed');
+  });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isDangerousMarkdownUrl, sanitizeMarkdown } from '../src/markdown.js';
+import { markdownTooComplex } from '../src/markdown/limits.js';
 
 describe('sanitizeMarkdown', () => {
   it('escapes raw HTML and neutralizes dangerous links without breaking blockquotes', () => {
@@ -67,5 +68,33 @@ describe('sanitizeMarkdown on a pathologically nested note', () => {
     expect(output).not.toMatch(/<img/u);
     expect(output).not.toMatch(/\]\(\s*javascript:/iu);
     expect(output.split('](about:blank#blocked-alert(1))')).toHaveLength(2_001);
+  });
+});
+
+describe('markdownTooComplex', () => {
+  it.each([
+    ['lists opened on one line', `${'- '.repeat(100)}x`],
+    ['quotes and lists opened on one line', `${'> - '.repeat(40)}x`],
+    [
+      'lists indented inside a quote',
+      Array.from({ length: 100 }, (_, depth) => `> ${'  '.repeat(depth)}- x`).join('\n'),
+    ],
+    ['alternating emphasis', `${'*_'.repeat(3000)}x${'_*'.repeat(3000)}`],
+    ['links with text between', `${'[a '.repeat(3000)}x${'](u)'.repeat(3000)}`],
+  ])('refuses %s', (_, markdown) => {
+    expect(markdownTooComplex(markdown)).not.toBeNull();
+  });
+
+  it.each([
+    ['a thematic break', '- - -\n\n* * *'],
+    ['two lists on one line', '- - x'],
+    [
+      'a long list of links',
+      Array.from({ length: 3000 }, (_, i) => `- [${String(i)}](/${String(i)})`).join('\n'),
+    ],
+    ['a long run of delimiters in fenced code', `\`\`\`\n${'*'.repeat(5000)}\n\`\`\``],
+    ['many short paragraphs', Array.from({ length: 3000 }, () => '**a** _b_').join('\n\n')],
+  ])('accepts %s', (_, markdown) => {
+    expect(markdownTooComplex(markdown)).toBeNull();
   });
 });
