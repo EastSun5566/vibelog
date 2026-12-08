@@ -690,6 +690,35 @@ describe('generations across processes', () => {
     expect((await webPreview.get(session.id, USER)).generationId).toBeNull();
   });
 
+  it("stops a run that another worker ended, and lets that worker's outcome stand", async () => {
+    const { web, worker, webPreview, previewIn, store, model } = processes([accentStep, hang]);
+    const { session } = await webPreview.open({ userId: USER, blogId: BLOG });
+    const started = await web.start({ previewSessionId: session.id, userId: USER, prompt: 'Red' });
+    // The first worker is slow, not dead: its lease runs out and a second worker takes the task.
+    const slow = worker.execute(started.id);
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      if ((await events(store, started.id)).some((event) => event.type === 'preview.updated'))
+        break;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    const second = createGenerationService({
+      preview: previewIn(),
+      store,
+      model: () => model,
+      cancelPollMs: 20,
+    });
+    const interrupted = await second.execute(started.id);
+    expect(interrupted).toMatchObject({ status: 'failed', error: { code: 'interrupted' } });
+    const logged = (await events(store, started.id)).length;
+    // The first worker stops without waiting for its model, and writes nothing more.
+    expect(await slow).toMatchObject({ status: 'failed', error: { code: 'interrupted' } });
+    const after = await events(store, started.id);
+    expect(after).toHaveLength(logged);
+    expect(after.at(-1)).toMatchObject({ type: 'session.failed', code: 'interrupted' });
+    expect(await store.get(started.id)).toMatchObject({ finishedAt: interrupted.finishedAt });
+    expect((await webPreview.get(session.id, USER)).generationId).toBeNull();
+  });
+
   it('retries a session change that another process stored first', async () => {
     const { webPreview, previewIn } = processes([]);
     const otherPreview = previewIn();

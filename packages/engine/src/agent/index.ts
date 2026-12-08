@@ -2,6 +2,7 @@ export { componentGuide, designLanguageGuide } from './docs.js';
 export {
   createGenerationService,
   createMemoryGenerationStore,
+  GenerationEndedError,
   GenerationError,
   isTerminal,
   isTerminalEvent,

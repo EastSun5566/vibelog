@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, min, sql } from 'drizzle-orm';
 import {
   DesignStoreError,
+  GenerationEndedError,
+  isTerminalEvent,
   MAX_REVISION_PAGE,
   workspaceHash,
   type DesignRevision,
@@ -323,12 +325,26 @@ export function createPostgresGenerationStore(
     async append(id, body) {
       return database.db.transaction(async (tx) => {
         // The update takes the row lock, so concurrent appends number their events in order.
+        // After the generation ended, only its terminal event is taken.
         const [numbered] = await tx
           .update(schema.designGenerations)
           .set({ lastSeq: sql`${schema.designGenerations.lastSeq} + 1` })
-          .where(eq(schema.designGenerations.id, id))
+          .where(
+            isTerminalEvent(body as GenerationEvent)
+              ? eq(schema.designGenerations.id, id)
+              : and(
+                  eq(schema.designGenerations.id, id),
+                  inArray(schema.designGenerations.status, ['queued', 'running']),
+                ),
+          )
           .returning({ seq: schema.designGenerations.lastSeq });
-        if (!numbered) throw new Error(`No generation ${id}`);
+        if (!numbered) {
+          const [exists] = await tx
+            .select({ id: schema.designGenerations.id })
+            .from(schema.designGenerations)
+            .where(eq(schema.designGenerations.id, id));
+          throw exists ? new GenerationEndedError(id) : new Error(`No generation ${id}`);
+        }
         const event = { ...body, seq: numbered.seq } as GenerationEvent;
         await tx.insert(schema.designGenerationEvents).values({
           generationId: id,

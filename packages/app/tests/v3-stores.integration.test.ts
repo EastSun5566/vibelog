@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  GenerationEndedError,
   closeSearch,
   createContentSnapshot,
   createPreviewSearchCache,
@@ -317,6 +318,16 @@ describe.skipIf(!url)('V3 Postgres adapters', () => {
       const finishedAt = new Date(Date.now() - 60_000).toISOString();
       await store.update({ ...first, status: 'cancelled', finishedAt });
       expect((await store.get(first.id))?.status).toBe('cancelled');
+      // An ended generation takes its terminal event and nothing after it.
+      await expect(
+        store.append(first.id, { type: 'session.cancelled', recoverable: false }),
+      ).resolves.toMatchObject({ seq: 41 });
+      await expect(
+        reader.append(first.id, { type: 'assistant.delta', text: 'late' }),
+      ).rejects.toBeInstanceOf(GenerationEndedError);
+      expect((await reader.events(first.id, 40, 10)).events.map((event) => event.type)).toEqual([
+        'session.cancelled',
+      ]);
       expect(await store.create(generation())).toBe(true);
       expect(await store.prune(new Date().toISOString())).toBeGreaterThanOrEqual(1);
       expect(await store.get(first.id)).toBeNull();

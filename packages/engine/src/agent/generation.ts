@@ -161,7 +161,11 @@ export interface GenerationStore {
   remove(id: string): Promise<void>;
   /** Generations that are queued or running, in any process. */
   unfinished(): Promise<Generation[]>;
-  /** Appends an event with the next sequence number. */
+  /**
+   * Appends an event with the next sequence number. Once the generation has ended, only its
+   * terminal event is accepted; anything else is refused with `GenerationEndedError`, so a run
+   * that another process ended cannot add to its log.
+   */
   append(id: string, event: GenerationEventBody): Promise<GenerationEvent>;
   /**
    * Events after `afterSeq`, oldest first. `firstSeq` is the oldest event still kept: when it is
@@ -193,6 +197,14 @@ export class GenerationError extends Error {
   ) {
     super(message);
     this.name = 'GenerationError';
+  }
+}
+
+/** The generation has ended: its event log takes nothing after the terminal event. */
+export class GenerationEndedError extends Error {
+  constructor(id: string) {
+    super(`Generation ${id} has ended`);
+    this.name = 'GenerationEndedError';
   }
 }
 
@@ -381,17 +393,29 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
   ): Promise<Generation> => {
     const deadline = AbortSignal.timeout(budgets.deadlineMs);
     const signal = AbortSignal.any([controller.signal, deadline]);
-    // A cancel requested in another process (the web) reaches this one through the store.
+    const { id, previewSessionId } = generation;
+    /**
+     * Set when another process ended this run: a worker that took the operation over after this
+     * one's lease ran out marked it interrupted. The record and its terminal event are theirs, so
+     * this run stops and writes nothing more.
+     */
+    let endedElsewhere = false;
+    /** Cancelled by the writer, or ended by another process; both reach this one through the store. */
+    const shouldStop = async () => {
+      if (await store.cancelRequested(id)) return true;
+      const stored = await store.get(id);
+      if (stored && !isTerminal(stored.status)) return false;
+      endedElsewhere = true;
+      return true;
+    };
     const poll = setInterval(() => {
-      void store.cancelRequested(generation.id).then(
-        (requested) => {
-          if (requested)
-            controller.abort(new DOMException('Cancelled by the writer', 'AbortError'));
+      void shouldStop().then(
+        (stop) => {
+          if (stop) controller.abort(new DOMException('Cancelled by the writer', 'AbortError'));
         },
         () => undefined,
       );
     }, cancelPollMs);
-    const { id, previewSessionId } = generation;
     let current = start.state;
     const started = Date.parse(generation.createdAt);
     const since = () => now().getTime() - started;
@@ -473,7 +497,17 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
         metrics.firstActivityMs = since();
       if (metrics.firstPreviewMs === null && event.type === 'preview.updated')
         metrics.firstPreviewMs = since();
-      appending = appending.then(() => store.append(id, event).then(() => undefined));
+      if (endedElsewhere) return appending;
+      appending = appending.then(() =>
+        store.append(id, event).then(
+          () => undefined,
+          (cause: unknown) => {
+            if (!(cause instanceof GenerationEndedError)) throw cause;
+            endedElsewhere = true;
+            controller.abort(new DOMException('Ended by another process', 'AbortError'));
+          },
+        ),
+      );
       return appending;
     };
     const flushText = () => {
@@ -484,8 +518,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
       text = '';
       return emit({ type: 'assistant.delta', text: chunk });
     };
-    const stopRequested = async () =>
-      controller.signal.aborted || (await store.cancelRequested(id));
+    const stopRequested = async () => controller.signal.aborted || (await shouldStop());
 
     const messages: Message[] = [
       {
@@ -953,6 +986,9 @@ export function createMemoryGenerationStore(options: { maxEvents?: number } = {}
     append(id, body) {
       const log = logs.get(id);
       if (!log) return Promise.reject(new Error(`No generation ${id}`));
+      const generation = generations.get(id);
+      if (generation && isTerminal(generation.status) && !isTerminalEvent(body as GenerationEvent))
+        return Promise.reject(new GenerationEndedError(id));
       log.last += 1;
       const event = { ...body, seq: log.last } as GenerationEvent;
       log.events.push(event);
