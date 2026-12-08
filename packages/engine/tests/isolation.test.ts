@@ -40,7 +40,9 @@ async function failure(promise: Promise<unknown>): Promise<Diagnostic[]> {
 
 describe('render process pool', () => {
   it('kills a stuck render process and keeps serving', async () => {
-    const pool = new RenderProcessPool({ size: 1, timeoutMs: 500 });
+    // The production timeout: the job after the kill also runs under it, in a process that has
+    // just started, which took more than 500 ms on a busy CI runner.
+    const pool = new RenderProcessPool({ size: 1, timeoutMs: 2_000 });
     try {
       const stuck = await pool.run({ kind: 'spin', ms: 60_000 });
       expect(stuck).toMatchObject({ ok: false, diagnostics: [{ code: 'render.timeout' }] });
@@ -49,7 +51,8 @@ describe('render process pool', () => {
         hash: workspaceHash(design),
         files: design.files,
       });
-      expect(next.ok).toBe(true);
+      // The whole result, so a failure shows its diagnostics.
+      expect(next).toMatchObject({ ok: true });
     } finally {
       await pool.close();
     }
