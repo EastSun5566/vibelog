@@ -156,6 +156,9 @@ function assemble(
       path: design.manifest.layout,
     }),
   );
+  // The walks below recurse; stop before them when the markup nests too deeply.
+  if (diagnostics.some((item) => item.code === 'html.too-deep'))
+    throw new DiagnosticError(diagnostics);
   const outlets = count(layout, OUTLET);
   if (outlets !== 1)
     diagnostics.push(

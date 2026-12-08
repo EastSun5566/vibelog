@@ -158,6 +158,15 @@ function openingTag(element: Element): string {
  * The tree is checked as parsed, so what is checked is exactly what is later serialized.
  */
 export function checkDesignMarkup(root: ParentNode, policy: DesignMarkupPolicy): Diagnostic[] {
+  // Checked first and without recursion: the walks below and the serializer recurse.
+  if (nestingDepth(root) > MAX_DESIGN_NESTING)
+    return [
+      error(
+        'html.too-deep',
+        `Elements nest more than ${String(MAX_DESIGN_NESTING)} levels deep`,
+        policy.path,
+      ),
+    ];
   const diagnostics: Diagnostic[] = [];
   let current: Element | undefined;
   // Rendered output has no source positions; the offending tag shows what to look for.
@@ -222,14 +231,29 @@ export function checkDesignMarkup(root: ParentNode, policy: DesignMarkupPolicy):
   return diagnostics;
 }
 
-/** Parses design output as an HTML fragment, dropping comments. */
+/** Element nesting a design may produce; real layouts stay far below it. */
+export const MAX_DESIGN_NESTING = 256;
+
+/** The deepest element nesting under `root`, counted without recursion. */
+export function nestingDepth(root: ParentNode): number {
+  let deepest = 0;
+  const stack: [ParentNode, number][] = [[root, 0]];
+  for (let item = stack.pop(); item; item = stack.pop()) {
+    const [node, depth] = item;
+    if (depth > deepest) deepest = depth;
+    for (const child of node.childNodes) if (isElement(child)) stack.push([child, depth + 1]);
+  }
+  return deepest;
+}
+
+/** Parses design output as an HTML fragment, dropping comments (without recursion). */
 export function parseDesignFragment(html: string): DocumentFragment {
   const fragment = parseFragment(html);
-  const strip = (node: ParentNode) => {
+  const stack: ParentNode[] = [fragment];
+  for (let node = stack.pop(); node; node = stack.pop()) {
     node.childNodes = node.childNodes.filter((child) => child.nodeName !== '#comment');
-    for (const child of node.childNodes) if (isElement(child)) strip(child);
-  };
-  strip(fragment);
+    for (const child of node.childNodes) if (isElement(child)) stack.push(child);
+  }
   return fragment;
 }
 

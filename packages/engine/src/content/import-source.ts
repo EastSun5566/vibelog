@@ -11,6 +11,7 @@ import {
   type MarkdownPipeline,
   type RenderedMarkdown,
 } from './markdown.js';
+import { markdownTooComplex, unformattedArticle } from './limits.js';
 import { htmlToText, readingTimeMinutes } from './text.js';
 import type { ContentSnapshot, Post, Tag } from './types.js';
 
@@ -112,6 +113,21 @@ export interface CreateSnapshotOptions {
 }
 
 /**
+ * Formats one note. A note nested beyond `MARKDOWN_LIMITS`, or one that still exhausts the
+ * stack, is kept as escaped text rather than failing the whole import.
+ */
+async function formatPost(pipeline: MarkdownPipeline, markdown: string): Promise<RenderedMarkdown> {
+  const unformatted = { html: unformattedArticle(markdown), headings: [], syntaxStyles: {} };
+  if (markdownTooComplex(markdown)) return unformatted;
+  try {
+    return await pipeline.render(markdown);
+  } catch (cause) {
+    if (cause instanceof RangeError) return unformatted;
+    throw cause;
+  }
+}
+
+/**
  * Runs the Markdown pipeline once per post and freezes the result. With a cache, unchanged posts
  * are reused; the snapshot is the same either way.
  */
@@ -129,7 +145,7 @@ export async function createContentSnapshot(
       return cached;
     }
     pipeline ??= await createMarkdownPipeline();
-    const rendered = await pipeline.render(markdown);
+    const rendered = await formatPost(pipeline, markdown);
     stats.processed += 1;
     await options.cache?.set(key, rendered);
     return rendered;
