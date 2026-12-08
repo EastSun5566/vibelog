@@ -15,7 +15,7 @@ async function poll(
   dom: EditorDom,
   url: string,
   statusNode: HTMLElement | null,
-  successUrl = '/editor',
+  successUrl = '/dashboard',
   trigger?: HTMLElement | null,
 ): Promise<'succeeded' | 'failed'> {
   while (true) {
@@ -89,7 +89,7 @@ export function initializeOperations(root: ClientRoot, dom: EditorDom): void {
             dom,
             payload.pollUrl,
             statusNode,
-            payload.successUrl ?? form.dataset.successUrl ?? '/editor',
+            payload.successUrl ?? form.dataset.successUrl ?? '/dashboard',
             button,
           );
         })
@@ -176,7 +176,7 @@ export function initializePendingOperations(root: ClientRoot, dom: EditorDom): v
       dom,
       statusNode.dataset.pollUrl,
       statusNode,
-      statusNode.dataset.successUrl ?? '/editor',
+      statusNode.dataset.successUrl ?? '/dashboard',
     )
       .then((status) => {
         if (status === 'failed') unlockForm(statusNode);

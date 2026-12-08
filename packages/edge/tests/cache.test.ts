@@ -254,7 +254,7 @@ describe('anonymous agent client identity', () => {
   it('keys anonymous /@name previews by visitor but nothing else on the app host', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
     const clientIp = '192.0.2.10';
-    for (const path of ['/@alice', '/editor'])
+    for (const path of ['/@alice', '/dashboard'])
       await handleRequest(
         new Request(`https://example.com${path}`, { headers: { 'cf-connecting-ip': clientIp } }),
         env,

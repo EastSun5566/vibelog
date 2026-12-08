@@ -66,10 +66,10 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
     const node = document.querySelector<HTMLElement>('[data-page-status]');
     if (node) node.textContent = message;
   };
-  const editorTargetUrl = (value = '/editor') => {
+  const editorTargetUrl = (value = '/dashboard') => {
     const url = new URL(value, location.origin);
-    if (url.origin !== location.origin || url.pathname !== '/editor')
-      return new URL('/editor', location.origin);
+    if (url.origin !== location.origin || url.pathname !== '/dashboard')
+      return new URL('/dashboard', location.origin);
     return url;
   };
   const captureEditorState = (trigger?: HTMLElement | null): EditorState => ({
@@ -110,7 +110,7 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
     announce('Editor updated.');
   };
   const refreshEditor = async (
-    successUrl = '/editor',
+    successUrl = '/dashboard',
     trigger?: HTMLElement | null,
     existingResponse?: Response,
   ) => {
@@ -122,7 +122,7 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
           headers: { accept: 'text/html' },
           credentials: 'same-origin',
         }));
-      if (!response.ok || new URL(response.url).pathname !== '/editor')
+      if (!response.ok || new URL(response.url).pathname !== '/dashboard')
         throw new Error('Could not refresh the editor');
       replaceEditor(await response.text(), state);
     } catch {

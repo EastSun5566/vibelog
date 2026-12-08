@@ -107,7 +107,7 @@ async function claimBlog(page: Page, hackmd: string, handle: string, language = 
   await page.getByLabel('Blog address').fill(handle);
   await page.getByLabel('Blog language').fill(language);
   await page.getByRole('button', { name: 'Verify and open the editor' }).click();
-  await expect(page).toHaveURL(/\/editor(?:\?|$)/u, { timeout: 120_000 });
+  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
 }
 
 /**
@@ -316,7 +316,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.getByRole('button', { name: 'Verify and open the editor' }).click();
 
   // The dashboard: design, content and publishing, with the first sync running or done.
-  await expect(page).toHaveURL(/\/editor(?:\?|$)/u, { timeout: 120_000 });
+  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('heading', { name: "Alice Writer's blog" })).toBeVisible();
   for (const [id, name] of [
     ['design-title', 'Design'],
@@ -359,7 +359,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page.getByLabel('Page')).toHaveValue('/blog/hello-vibelog/');
   await expect(preview.getByRole('heading', { name: 'Hello VibeLog', level: 1 })).toBeVisible();
   await page.getByRole('link', { name: '← Dashboard' }).click();
-  await expect(page).toHaveURL(/\/editor(?:\?|$)/u);
+  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u);
 
   // Publish, then read the live blog on its own host.
   await publishFromDashboard(page, 'Publish first release');
@@ -439,7 +439,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page).toHaveURL(/\/blog\/hello-vibelog\/$/u);
   await page.setViewportSize({ width: 1280, height: 720 });
 
-  await page.goto(`${appUrl.origin}/editor`);
+  await page.goto(`${appUrl.origin}/dashboard`);
   await page.getByRole('button', { name: 'Sign out' }).click();
   const secondMagicLink = await requestMagicLink(
     page,
@@ -470,7 +470,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
     timeout: 30_000,
   });
 
-  await page.goto(`${appUrl.origin}/editor`);
+  await page.goto(`${appUrl.origin}/dashboard`);
   await openDisclosure(page, 'danger-zone');
   const deleteBlogConfirmation = page.getByLabel(/Type alice-zh\..+ to confirm/u);
   await deleteBlogConfirmation.fill('wrong.example.com');
@@ -814,7 +814,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
       action,
     })),
   });
-  expect(context.editorUrl).toBe(`${origin}/editor`);
+  expect(context.editorUrl).toBe(`${origin}/dashboard`);
   expect(JSON.stringify(context)).not.toContain('This article came through');
 
   // The design is a set of files, changed against the revision the agent read.
@@ -1015,7 +1015,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   await page.getByRole('button', { name: 'Revoke access' }).click();
   await expect(page.getByRole('button', { name: 'Revoke access' })).toHaveCount(0);
   expect((await request.get(`${api}/context`, { headers })).status()).toBe(401);
-  await page.goto('/editor');
+  await page.goto('/dashboard');
   await openDisclosure(page, 'danger-zone');
   await page.getByLabel(`Type ${email} to confirm`).fill(email);
   await page.getByRole('button', { name: 'Delete account' }).click();
@@ -1160,7 +1160,7 @@ test('browser-approved agent publishes its first release through the CLI', async
       published.output,
     ]),
   ).not.toContain(authorized.state.credentials?.token);
-  await page.goto('/editor');
+  await page.goto('/dashboard');
   await openDisclosure(page, 'danger-zone');
   await page.getByLabel(`Type ${email} to confirm`).fill(email);
   await page.getByRole('button', { name: 'Delete account' }).click();

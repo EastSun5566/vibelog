@@ -85,6 +85,11 @@ async function openStudio(browser: Browser, host: StudioHost) {
   });
   await page.goto(host.studioUrl);
   await page.waitForFunction(() => window.__vibe.pages.length > 0);
+  // With generations configured, the Studio opens on the AI tab.
+  assert(
+    (await page.getByRole('tab', { name: 'AI' }).getAttribute('aria-selected')) === 'true',
+    'the Studio did not open on the AI tab',
+  );
   const preview = (): Frame => {
     const frame = page.frames().find((item) => item.url().startsWith(`${host.previewOrigin}/s/`));
     if (!frame) throw new Error('no preview frame');
@@ -116,6 +121,8 @@ async function openStudio(browser: Browser, host: StudioHost) {
   const statusText = () => page.locator('.studio-status').innerText();
   /** Appends text to the open file, as one input (one editor transaction). */
   const append = async (text: string) => {
+    // With AI on, the Studio opens on the AI tab.
+    await page.getByRole('tab', { name: 'Source' }).click();
     await page.locator('.studio-editor .cm-content').click();
     await page.keyboard.press('Control+End');
     await page.keyboard.insertText(text);

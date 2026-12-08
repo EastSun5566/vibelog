@@ -762,7 +762,7 @@ export function agentRoutes(
               sourceReady: false,
               draftReady: false,
               nextActions: agentNextActions(null, null),
-              editorUrl: new URL('/editor', origin).href,
+              editorUrl: new URL('/dashboard', origin).href,
             };
           const draft = await db.getV3Draft(blog.id);
           const release = await db.getActiveRelease(blog.id);
@@ -809,7 +809,7 @@ export function agentRoutes(
             draftReady: Boolean(draft?.contentSnapshotId && draft.designRevisionId),
             operationId,
             nextActions: agentNextActions(blog, operationId),
-            editorUrl: new URL('/editor', origin).href,
+            editorUrl: new URL('/dashboard', origin).href,
           };
         }),
         200,
@@ -895,7 +895,7 @@ export function agentRoutes(
           status: operation.status,
           message: operationMessage(operation),
           progress: operationProgress(operation),
-          editorUrl: new URL('/editor', origin).href,
+          editorUrl: new URL('/dashboard', origin).href,
         },
         200,
       );

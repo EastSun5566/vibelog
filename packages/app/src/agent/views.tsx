@@ -145,7 +145,7 @@ export function grantsPage(
           <p class="muted">No active authorizations.</p>
         )}
         {prompt ? agentPromptEntry(prompt, 'page') : null}
-        <a href="/editor">Return to editor</a>
+        <a href="/dashboard">Return to dashboard</a>
       </section>
     </section>,
     session,

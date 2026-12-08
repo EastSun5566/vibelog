@@ -41,7 +41,8 @@ export function Studio({
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [buffers, setBuffers] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState('styles/theme.css');
-  const [panel, setPanel] = useState<Panel>('source');
+  // Most writers start from a prompt; the source files are one tab away.
+  const [panel, setPanel] = useState<Panel>(ai ? 'ai' : 'source');
   const [viewport, setViewport] = useState<Viewport>('desktop');
   const [route, setRoute] = useState('/');
   const [routeInput, setRouteInput] = useState('/');

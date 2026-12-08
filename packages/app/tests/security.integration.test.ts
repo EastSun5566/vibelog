@@ -95,7 +95,7 @@ describe.skipIf(!url)('tenant isolation and authorization', () => {
     await app.request('/api/auth/sign-in/magic-link', {
       method: 'POST',
       headers: { ...appHost, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, callbackURL: '/editor' }),
+      body: JSON.stringify({ email, callbackURL: '/dashboard' }),
     });
     const link = send.mock.calls[0]?.[0].url;
     if (!link) throw new Error('No sign-in link');
@@ -358,7 +358,7 @@ describe.skipIf(!url)('tenant isolation and authorization', () => {
   });
 
   it('keeps one writer’s dashboard, exports and blog data out of another’s requests', async () => {
-    const dashboard = await (await as(mallory, '/editor')).text();
+    const dashboard = await (await as(mallory, '/dashboard')).text();
     expect(dashboard).toContain(mallory.username);
     expect(dashboard).not.toContain(alice.username);
     expect(dashboard).not.toContain(alice.blogId);

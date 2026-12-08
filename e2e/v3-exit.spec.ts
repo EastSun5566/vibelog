@@ -59,6 +59,7 @@ async function designBackground(page: Page, color: string): Promise<void> {
   await expect(page.locator('.studio-status')).toHaveText('Saved', { timeout: 60_000 });
   await expect.poll(() => previewBackground(page), { timeout: 30_000 }).toBeTruthy();
 
+  await page.getByRole('tab', { name: 'Source' }).click();
   await page.getByRole('button', { name: 'styles/theme.css', exact: true }).click();
   await page.locator('.studio-editor .cm-content').click();
   await page.keyboard.press('Control+End');
@@ -70,7 +71,7 @@ async function designBackground(page: Page, color: string): Promise<void> {
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('.studio-status')).toHaveText('Saved', { timeout: 30_000 });
   await page.getByRole('link', { name: '← Dashboard' }).click();
-  await expect(page).toHaveURL(/\/editor(?:\?|$)/u);
+  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u);
   await expect(page.getByText('Your design', { exact: true })).toBeVisible();
 }
 
@@ -109,7 +110,7 @@ test('imports, designs, previews, publishes and restores a blog', async ({ page,
   await page.getByLabel('Blog address').fill(handle);
   await page.getByLabel('Blog language').fill('en');
   await page.getByRole('button', { name: 'Verify and open the editor' }).click();
-  await expect(page).toHaveURL(/\/editor(?:\?|$)/u, { timeout: 120_000 });
+  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('button', { name: 'Publish first release' })).toBeEnabled({
     timeout: 120_000,
   });
@@ -152,7 +153,7 @@ test('imports, designs, previews, publishes and restores a blog', async ({ page,
   await expect(releases).toHaveCount(2);
   await expect(releases.first().getByText('Live now', { exact: true })).toBeVisible();
   await releases.last().getByRole('button', { name: 'Restore live' }).click();
-  await expect(page).toHaveURL(/\/editor(?:\?|$)/u);
+  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u);
   await openHistory();
   await expect(releases.last().getByText('Live now', { exact: true })).toBeVisible();
   await expect(releases.first().getByRole('button', { name: 'Restore live' })).toBeVisible();

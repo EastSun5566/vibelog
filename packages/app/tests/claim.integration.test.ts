@@ -80,7 +80,7 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     await app.request('/api/auth/sign-in/magic-link', {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: address, callbackURL: '/editor' }),
+      body: JSON.stringify({ email: address, callbackURL: '/dashboard' }),
     });
     const link = send.mock.calls.find(([input]) => input.to === address)?.[0].url;
     if (!link) throw new Error('Missing sign-in link');
@@ -195,7 +195,7 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
       (
         await app.request(`/@${name}/edit`, { headers: { ...headers, Cookie: writer.cookie } })
       ).headers.get('location'),
-    ).toBe('/editor');
+    ).toBe('/dashboard');
 
     const rival = await signIn();
     const taken = await claim(name, rival, {
@@ -284,7 +284,7 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     expect(confirmPage).not.toContain('name="username"');
     const confirmed = await claim(name, writer, { hackmdToken: `token-for-${name}` });
     expect(confirmed.status).toBe(303);
-    expect(confirmed.headers.get('location')).toBe('/editor');
+    expect(confirmed.headers.get('location')).toBe('/dashboard');
     const [verified] = await database.db.select().from(blogs).where(eq(blogs.id, blog.id));
     expect(verified?.hackmdVerifiedAt).toBeInstanceOf(Date);
     expect(verified?.username).toBe(previewNameKey(name));
@@ -338,6 +338,6 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     ).text();
     expect(page).toContain('is already claimed');
     expect(page).toContain('Delete that blog in the editor');
-    expect(page).toContain('href="/editor"');
+    expect(page).toContain('href="/dashboard"');
   });
 });

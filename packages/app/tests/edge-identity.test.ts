@@ -195,7 +195,7 @@ describe('required method-bound edge identity', () => {
 describe('hosted origin boundary', () => {
   it.each([
     '/',
-    '/editor',
+    '/dashboard',
     '/auth/login',
     '/api/auth/get-session',
     '/api/agent/v1/context',
@@ -249,15 +249,15 @@ describe('hosted origin boundary', () => {
     expect((await router.request('/health', { headers: signed() })).status).toBe(401);
     expect(
       (
-        await router.request('/editor?tab=design', {
-          headers: signed(undefined, '/editor?tab=design'),
+        await router.request('/dashboard?tab=design', {
+          headers: signed(undefined, '/dashboard?tab=design'),
         })
       ).status,
     ).toBe(200);
     expect(
       (
-        await router.request('/editor?tab=other', {
-          headers: signed(undefined, '/editor?tab=design'),
+        await router.request('/dashboard?tab=other', {
+          headers: signed(undefined, '/dashboard?tab=design'),
         })
       ).status,
     ).toBe(401);
@@ -286,7 +286,7 @@ describe('hosted origin boundary', () => {
 
 describe('direct self-hosting', () => {
   it('accepts unsigned requests without trusting caller-supplied proxy identity', async () => {
-    const response = await origin(undefined).request('/editor', {
+    const response = await origin(undefined).request('/dashboard', {
       headers: { 'x-vibelog-client-key': clientKey, 'cf-connecting-ip': '192.0.2.10' },
     });
     expect(response.status).toBe(200);
@@ -295,7 +295,7 @@ describe('direct self-hosting', () => {
 
   it('does not accept a claimed signed hostname without a configured secret', async () => {
     expect(
-      (await origin(undefined).request('/editor', { headers: signed(undefined, '/editor') }))
+      (await origin(undefined).request('/dashboard', { headers: signed(undefined, '/dashboard') }))
         .status,
     ).toBe(401);
   });
