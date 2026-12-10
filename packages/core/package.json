@@ -1,87 +1,97 @@
 {
   "name": "@vibelog/core",
-  "version": "0.13.0",
+  "version": "1.0.0",
   "publishConfig": {
     "access": "public",
-    "tag": "beta",
+    "tag": "latest",
     "registry": "https://registry.npmjs.org"
   },
-  "description": "Bring your own content with some vibes ✨ - Core library",
+  "description": "VibeLog core: HackMD import, content snapshots, Liquid design workspaces, a sandboxed renderer, a static publisher and the design agent",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/EastSun5566/vibelog.git",
     "directory": "packages/core"
   },
+  "type": "module",
+  "files": [
+    "dist",
+    "defaults"
+  ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./migration-v1": {
-      "types": "./dist/migration-v1.d.ts",
-      "import": "./dist/migration-v1.js"
+    "./inspection": {
+      "types": "./dist/inspection/index.d.ts",
+      "import": "./dist/inspection/index.js"
     },
-    "./markdown-pipeline": {
-      "types": "./dist/markdown/pipeline.d.ts",
-      "import": "./dist/markdown/pipeline.js"
-    },
-    "./frontmatter": {
-      "types": "./dist/core/frontmatter.d.ts",
-      "import": "./dist/core/frontmatter.js"
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
     }
   },
-  "files": [
-    "dist",
-    "template"
-  ],
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.0.0"
   },
   "scripts": {
-    "dev": "node --watch --watch-path=src --watch-path=template --watch-path=package.json --watch-path=scripts scripts/build.mjs",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/build-math.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "build": "node scripts/build.mjs",
-    "benchmark:design-build": "pnpm build && node scripts/benchmark-design-build.mjs",
-    "benchmark:ai-design": "pnpm build && node scripts/benchmark-ai-design.mjs"
+    "test": "vitest run",
+    "site": "tsx scripts/build-fixture-site.ts",
+    "benchmark": "tsx scripts/benchmark.ts",
+    "inspection-benchmark": "tsx scripts/inspection-benchmark.ts",
+    "strategy-benchmark": "tsx scripts/strategy-benchmark.ts",
+    "smoke": "tsx scripts/browser-smoke.ts"
   },
   "keywords": [
     "blog-builder",
-    "content",
+    "hackmd",
     "markdown",
-    "vibe",
+    "static-site",
+    "liquid",
     "ai",
-    "styling"
+    "design"
   ],
   "author": "Michael Wang <michael19920327@gmail.com>",
   "license": "MIT",
   "dependencies": {
-    "@astrojs/markdown-remark": "7.3.10",
-    "@astrojs/mdx": "^8.1.6",
-    "@astrojs/rss": "^4.0.19",
-    "@astrojs/sitemap": "^3.7.4",
     "@earendil-works/pi-ai": "1.1.0",
-    "astro": "7.4.13",
-    "fs-extra": "^11.3.0",
-    "gray-matter": "^4.0.3",
-    "kleur": "^4.1.5",
+    "axe-core": "4.14.1",
+    "css-tree": "3.2.1",
+    "github-slugger": "2.0.0",
+    "gray-matter": "4.0.3",
+    "hast-util-to-text": "4.0.5",
+    "liquidjs": "10.31.0",
     "mdast-util-from-markdown": "2.0.2",
     "pagefind": "1.5.2",
+    "parse5": "8.1.1",
+    "playwright-core": "1.61.0",
+    "rehype-raw": "7.0.0",
+    "rehype-stringify": "10.0.1",
     "remark-definition-list": "2.0.0",
     "remark-directive": "4.0.0",
     "remark-gemoji": "8.0.0",
     "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "remark-rehype": "11.1.2",
+    "remark-smartypants": "3.0.3",
+    "shiki": "4.6.0",
+    "unified": "11.0.5",
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@types/fs-extra": "^11.0.4",
+    "@playwright/test": "1.61.0",
+    "@types/css-tree": "3.2.0",
+    "@types/hast": "3.0.5",
     "@types/mdast": "4.0.4",
     "@types/node": "^24.0.0",
     "esbuild": "0.28.1",
     "rehype-katex": "7.0.1",
     "remark-math": "6.0.0",
+    "tsx": "^4.19.4",
     "typescript": "7.0.2"
   }
 }

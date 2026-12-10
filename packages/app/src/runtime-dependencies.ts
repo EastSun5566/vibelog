@@ -13,7 +13,7 @@ import {
 import { DurablePreviewWorker, ProfilePreviewExecutor } from './profile-preview-jobs.js';
 import { ProfilePreviewStore } from './profile-preview.js';
 import { createV3Runtime } from './v3/runtime.js';
-import { createPlaywrightInspector } from '@vibelog/engine/inspection';
+import { createPlaywrightInspector } from '@vibelog/core/inspection';
 
 function createCoreRuntimeDependencies(
   config: OperationRuntimeConfig,

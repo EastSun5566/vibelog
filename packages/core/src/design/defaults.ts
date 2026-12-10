@@ -1,45 +1,25 @@
-import type { BlogDesignSpecV1 } from './types.js';
+import { readFile, readdir } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { DesignWorkspace } from './workspace.js';
 
-export const DEFAULT_DESIGN: BlogDesignSpecV1 = {
-  version: 1,
-  theme: {
-    motif: 'minimal',
-    appearance: 'light',
-    colors: {
-      background: '#ffffff',
-      surface: '#f7f7f5',
-      text: '#1f2328',
-      muted: '#59636e',
-      accent: '#075985',
-      border: '#d0d7de',
-    },
-    typography: { bodyFont: 'system-sans', headingFont: 'system-sans', scale: 'comfortable' },
-    layout: { contentWidth: 'medium', density: 'comfortable', radius: 'soft' },
-  },
-  chrome: { header: { variant: 'compact' }, footer: { variant: 'minimal' } },
-  pages: {
-    home: {
-      sections: [
-        { type: 'intro', variant: 'minimal', showAuthor: true },
-        { type: 'recent-posts', variant: 'list', limit: 5, columns: 1 },
-      ],
-    },
-    index: {
-      layout: 'list',
-      itemVariant: 'divided',
-      columns: 1,
-      showDescription: true,
-      showTags: true,
-    },
-    article: {
-      layout: 'reading',
-      header: 'simple',
-      toc: 'auto-inline',
-      metadata: 'compact',
-      navigation: 'links',
-      codeBlock: 'plain',
-    },
-  },
-  styles: { rules: [] },
-  description: 'A clear, quiet design that keeps the writing first.',
-};
+const DEFAULTS = fileURLToPath(new URL('../../defaults/', import.meta.url));
+
+async function listFiles(root: string, directory = root): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...(await listFiles(root, path)));
+    else if (entry.isFile()) files.push(relative(root, path).split(sep).join('/'));
+  }
+  return files.sort();
+}
+
+/** Reads a design that ships with the engine, e.g. `default`. */
+export async function loadBundledDesign(name = 'default'): Promise<DesignWorkspace> {
+  if (!/^[a-z0-9-]+$/u.test(name)) throw new Error('Invalid design name');
+  const root = join(DEFAULTS, name);
+  const files: Record<string, string> = {};
+  for (const path of await listFiles(root)) files[path] = await readFile(join(root, path), 'utf8');
+  return { files };
+}

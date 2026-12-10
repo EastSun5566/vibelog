@@ -3,11 +3,14 @@
 Taken before the V3 rewrite (Phase 0). It lists what V3 must keep, what it can reuse and what
 it replaces. Paths are relative to the repository root.
 
+Since `@vibelog/core` 1.0 the engine is `packages/core` and the Astro core is deleted. The
+"Modules V3 reuses" table gives where each module lives now; the rest describes V2 as it was.
+
 ## Public URL contract (must not change)
 
 Every published blog serves these paths today (V2, Astro). V3's route manifest
-(`packages/engine/src/routes/manifest.ts`) and publisher keep them byte-compatible where tests
-can check it (`packages/engine/tests/publish.test.ts`).
+(`packages/core/src/routes/manifest.ts`) and publisher keep them byte-compatible where tests
+can check it (`packages/core/tests/publish.test.ts`).
 
 | Path | Content | Notes |
 | --- | --- | --- |
@@ -36,13 +39,13 @@ can check it (`packages/engine/tests/publish.test.ts`).
 
 | Module | Where | Use in V3 |
 | --- | --- | --- |
-| HackMD source and claim | `packages/core/src/adapters/content/hackmd.ts` | unchanged content import |
-| `sanitizeMarkdown` | `packages/core/src/markdown.ts` | unchanged |
-| Markdown plugins and Shiki config | `packages/core/src/markdown/pipeline.ts` (moved out of `render-worker.ts` in Phase 0) | shared by V2 and V3 so both render the same HTML |
-| HackMD compatibility, math plugins | `packages/core/src/core/math-plugins.ts`, remark plugins | through the shared pipeline |
-| Source artifact (`source.json` + `content/**/*.md`) | `writeSourceSnapshot` in core | V3's input format (`readSourceArtifact`) |
-| Frontmatter parser | `@vibelog/core/frontmatter` | reading the source artifact |
-| AI providers (pi-ai, streaming tool calls) | `packages/core/src/adapters/ai/index.ts` | base for the Phase 5 agent loop |
+| HackMD source and claim | `packages/core/src/source/hackmd.ts` | unchanged content import |
+| `sanitizeMarkdown` | `packages/core/src/content/sanitize.ts` | unchanged |
+| Markdown plugins and Shiki config | `packages/core/src/content/plugins.ts` | shared by V2 and V3 while both ran, so both rendered the same HTML |
+| HackMD compatibility, math plugins | `packages/core/src/content/hackmd-syntax.ts`, `content/math-plugins.ts` | through the shared pipeline |
+| Source artifact (`source.json` + `content/**/*.md`) | `createSourceSnapshot` in `packages/core/src/source/snapshot.ts` | V3's input format (`readSourceArtifact`) |
+| Frontmatter parser | `packages/core/src/source/frontmatter.ts` | reading the source artifact |
+| AI providers (pi-ai, streaming tool calls) | `packages/core/src/agent/providers.ts` | base for the Phase 5 agent loop |
 | Artifact store, operations/outbox queue, auth | `packages/app` | unchanged |
 
 ## Math and diagrams today
@@ -58,12 +61,12 @@ can check it (`packages/engine/tests/publish.test.ts`).
 
 | V2 | V3 |
 | --- | --- |
-| Presentation IR V2 (`DEFAULT_DESIGN_V2`) and the Astro template in `packages/core/template` | design workspace: Liquid templates, HTML, CSS (`packages/engine/src/design`) |
+| Presentation IR V2 (`DEFAULT_DESIGN_V2`) and the Astro template of the old core | design workspace: Liquid templates, HTML, CSS (`packages/core/src/design`) |
 | Astro build per draft and publish | one renderer for preview and publishing (`createRenderer().renderPage`) and a static publisher (`buildSite`) |
 | Pagefind indexing rendered HTML (`data-pagefind-body`) | Pagefind custom records from the content snapshot |
 | `externalizeShikiStyles` (regex over HTML) | hashed syntax classes added on the HTML tree (`rehypeSyntaxClasses`) |
 
-## Dependencies added in `packages/engine`
+## Dependencies added in `packages/core`
 
 All MIT:
 - `liquidjs` 10.31.0, `parse5` 8.1.1, `css-tree` 3.2.1, `zod` 4.6.6, `pagefind` 1.5.2 (same

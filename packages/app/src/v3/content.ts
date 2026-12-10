@@ -5,7 +5,7 @@ import {
   type ContentProvider,
   type ContentSnapshot,
   type ObjectStore,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import type { AppDatabase } from '../database.js';
 import type { ArtifactStore } from '../ports/artifact-store.js';
 import * as schema from '../schema.js';

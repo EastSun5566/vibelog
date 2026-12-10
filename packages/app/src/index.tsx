@@ -21,13 +21,13 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { CONTENT_SECURITY_POLICY } from '@vibelog/engine';
+import { CONTENT_SECURITY_POLICY } from '@vibelog/core';
 import {
   createPreviewApp,
   createStudioApp,
   STUDIO_CLIENT_DIR,
   type StudioUser,
-} from '@vibelog/studio';
+} from './studio/index.js';
 import { createArtifactZip } from './artifact-export.js';
 import { findArtifactObject } from './artifact-serving.js';
 import { createAuth, emailRateLimitKey, readSession, type AppVariables } from './auth.js';
@@ -781,7 +781,7 @@ export function createApp(options: CreateAppOptions) {
         owner,
         input.data.language ?? 'en',
         // Proven by the token above: the blog starts verified.
-        {},
+        true,
       );
       return await dispatchAndRedirect(c, operation);
     } catch (error) {

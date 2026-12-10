@@ -13,8 +13,6 @@ FROM base AS dependencies
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.cjs ./
 COPY packages/core/package.json ./packages/core/package.json
-COPY packages/engine/package.json ./packages/engine/package.json
-COPY packages/studio/package.json ./packages/studio/package.json
 COPY packages/app/package.json ./packages/app/package.json
 
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
@@ -25,10 +23,7 @@ FROM dependencies AS build
 COPY . .
 
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-  pnpm --filter @vibelog/core build \
-  && pnpm --filter @vibelog/engine build \
-  && pnpm --filter @vibelog/studio build \
-  && pnpm --filter @vibelog/app build \
+  pnpm --filter @vibelog/app... build \
   && pnpm --filter @vibelog/app deploy --prod /runtime
 
 FROM node:26.12.1-bookworm-slim AS runtime

@@ -77,11 +77,10 @@ Run `pnpm check` before submitting changes. To run the browser tests, install Ch
 ## Packages
 
 - [`@vibelog/cli`](packages/cli/README.md) connects coding agents to a VibeLog blog.
-- [`@vibelog/core`](packages/core/README.md) imports HackMD notes and builds static blogs.
-  The current public API is available under the npm `beta` tag.
-- [`app`](packages/app) serves the dashboard and the Studio, and runs background jobs.
-- `engine` (private) renders, validates and publishes V3 designs; `studio` (private) is the
-  design editor and the preview app.
+- [`@vibelog/core`](packages/core/README.md) imports HackMD notes, renders Liquid designs in
+  sandboxed processes, publishes static sites and runs the design agent.
+- [`app`](packages/app) serves the dashboard, the Studio (design editor) and the preview app, and
+  runs background jobs.
 - [`edge`](packages/edge) routes requests to the right site.
 - [`infra`](packages/infra) defines the hosted stack.
 

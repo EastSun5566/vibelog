@@ -26,6 +26,24 @@ const copyFonts = async () => {
   ]);
 };
 
+// The Studio client (React and CodeMirror); `createStudioApp` serves it from dist/studio-client.
+const buildStudio = async () => {
+  await mkdir('dist/studio-client', { recursive: true });
+  await Promise.all([
+    build({
+      ...shared,
+      entryPoints: ['src/studio-client/main.tsx'],
+      outfile: 'dist/studio-client/studio.js',
+      // Its own tsconfig: the app's sets jsxImportSource to hono/jsx, which esbuild would pick up.
+      tsconfig: 'tsconfig.studio-client.json',
+      jsx: 'automatic',
+      define: { 'process.env.NODE_ENV': '"production"' },
+      legalComments: 'linked',
+    }),
+    copyFile('src/studio-client/studio.css', 'dist/studio-client/studio.css'),
+  ]);
+};
+
 await Promise.all([
   build({ ...shared, entryPoints: ['src/browser/main.ts'], outfile: 'dist/assets/client.js' }),
   build({
@@ -34,4 +52,5 @@ await Promise.all([
     outfile: 'dist/assets/analytics.js',
   }),
   copyFonts(),
+  buildStudio(),
 ]);

@@ -3,16 +3,16 @@
 Every number here comes from a script run on the machine named in its section; rerun the script to
 compare, do not edit them by hand. Sections:
 
-- Engine: content, build and render (`packages/engine/scripts/benchmark.ts`)
-- Studio: edit to visible preview, in a browser (`packages/studio/scripts/studio-smoke.ts`)
-- Browser inspection (`packages/engine/scripts/inspection-benchmark.ts`)
+- Engine: content, build and render (`packages/core/scripts/benchmark.ts`)
+- Studio: edit to visible preview, in a browser (`packages/app/scripts/studio-smoke.ts`)
+- Browser inspection (`packages/core/scripts/inspection-benchmark.ts`)
 - Application: sync, Studio and publish through the worker and Postgres
   (`packages/app/scripts/benchmark.ts`)
 
 <!-- benchmark:engine -->
 ## Engine: content, build and render
 
-Measured by `pnpm --filter @vibelog/engine benchmark` (`packages/engine/scripts/benchmark.ts`).
+Measured by `pnpm --filter @vibelog/core benchmark` (`packages/core/scripts/benchmark.ts`).
 Numbers are from one run on the machine below; rerun the script to compare, do not edit them by hand.
 
 - Date: 2026-12-08
@@ -53,16 +53,6 @@ overhead (IPC and copying the workspace and context). *Cached* is a page cache h
 | 100 | 215 | 1.61 / 2.49 | 1.58 / 2.16 | 1.03 / 1.62 | 0.015 / 0.020 |
 | 1000 | 219 | 1.53 / 2.19 | 1.69 / 2.09 | 1.17 / 1.46 | 0.014 / 0.017 |
 
-### Against the current V2 (Astro) build
-
-Same synthetic posts. V2 converts Markdown inside its Astro build, so its time compares with V3's content snapshot plus full build; after a design-only change V3 reuses the snapshot and only the full build runs again. V2 renders in a forked process, so its memory is not comparable and is not reported.
-
-| Posts | V2 Astro build (ms) | V3 snapshot + build (ms) | V3 build, snapshot reused (ms) |
-| ---: | ---: | ---: | ---: |
-| 10 | 2138 | 965 | 728 |
-| 100 | 2992 | 1545 | 901 |
-| 1000 | 11017 | 7800 | 4007 |
-
 ### Notes
 
 - *Content snapshot*: Markdown to HTML (Shiki, KaTeX, HackMD syntax), text, headings and tags for every post. Done once per content import, not per render.
@@ -75,7 +65,7 @@ Same synthetic posts. V2 converts Markdown inside its Astro build, so its time c
 
 ## Studio: edit to visible preview
 
-Measured by `pnpm --filter @vibelog/studio smoke` (`packages/studio/scripts/studio-smoke.ts`).
+Measured by `pnpm --filter @vibelog/app studio:smoke` (`packages/app/scripts/studio-smoke.ts`).
 The Studio and the preview run locally on two origins, the editor in headless Chromium.
 
 - Each sample appends one CSS rule to `styles/theme.css` in the editor. The script then waits
@@ -105,8 +95,8 @@ large, so the numbers above do not show that.
 
 ## Browser inspection
 
-Measured by `pnpm --filter @vibelog/engine inspection-benchmark`
-(`packages/engine/scripts/inspection-benchmark.ts`).
+Measured by `pnpm --filter @vibelog/core inspection-benchmark`
+(`packages/core/scripts/inspection-benchmark.ts`).
 
 - Real Chromium (Chrome for Testing 158.0.8127.88, headless) through Playwright 1.61.0, on the
   machine above. The fixture blog (6 posts) and the bundled design. Pages are served in-process

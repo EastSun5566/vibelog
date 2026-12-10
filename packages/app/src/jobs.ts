@@ -1,14 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  HackMdSource,
-  createDevBuilder,
-  isHackMdSourceError,
-  writeSourceSnapshot,
-} from '@vibelog/core';
+import { HackMdSource, createSourceSnapshot, isHackMdSourceError } from '@vibelog/core';
 import type { ContentSource } from '@vibelog/core';
-import { PublishError } from '@vibelog/engine';
+import { PublishError } from '@vibelog/core';
 import { parseSyncOperationPayload } from './blog-sync.js';
 import type { OperationRuntimeConfig } from './config.js';
 import type { AppDatabase, BlogRecord, OperationRecord } from './database.js';
@@ -216,32 +211,19 @@ export class AppOperationExecutor implements OperationExecutor {
               description: blog.description ?? author.bio,
               language: blog.language,
             };
-      await writeFile(join(work, 'vibelog.config.json'), JSON.stringify({ site }), {
-        mode: 0o600,
-      });
-      const snapshotSource: ContentSource = {
-        name: source.name,
-        getPosts: () => Promise.resolve({ posts }),
-        getAuthor: () => Promise.resolve(author),
-      };
-      const builder = createDevBuilder({ root: work, contentSource: snapshotSource });
-      await measure(operation.id, 'prepare-source', () =>
-        builder.prepare({ installDependencies: false }),
-      );
       const excludedSlugs =
         payload.excludedSlugs ??
         blog.contentManifest?.filter((post) => !post.included).map((post) => post.slug) ??
         [];
-      const summary = await measure(operation.id, 'source-snapshot', () =>
-        builder.fetchContent({ excludedSlugs }),
+      const sourceDirectory = join(work, 'source');
+      const { summary } = await measure(operation.id, 'source-snapshot', () =>
+        createSourceSnapshot(sourceDirectory, { posts, author, site, excludedSlugs }),
       );
       await this.database.updateOperationProgress(
         operation,
         { kind: 'determinate', value: 1, max: 3 },
         'Preparing your posts',
       );
-      const sourceDirectory = join(work, 'source');
-      await writeSourceSnapshot(builder.vibelogDir, sourceDirectory, summary);
       if (source instanceof HackMdSource)
         await writeNoteCache(sourceDirectory, blog.hackmdUsername, source.noteCache());
       await measure(operation.id, 'upload-source', () =>

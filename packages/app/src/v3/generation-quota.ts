@@ -1,4 +1,4 @@
-import { GenerationError, type GenerationService } from '@vibelog/engine';
+import { GenerationError, type GenerationService } from '@vibelog/core';
 import type { AppDatabase } from '../database.js';
 
 /**

@@ -23,7 +23,6 @@ export interface GcpContainerRuntimeArgs {
   objectStoreBucket: pulumi.Input<string>;
   aiProvider: pulumi.Input<string>;
   aiModel: pulumi.Input<string>;
-  aiFallbackModels: pulumi.Input<pulumi.Input<string>[]>;
   aiApiKeyEnv: pulumi.Input<string>;
   googleAnalyticsMeasurementId?: pulumi.Input<string>;
   agentCliVersion?: pulumi.Input<string>;
@@ -200,7 +199,6 @@ export class GcpContainerRuntime extends pulumi.ComponentResource {
       { name: 'OBJECT_STORE_FORCE_PATH_STYLE', value: 'false' },
       { name: 'VIBELOG_AI_PROVIDER', value: args.aiProvider },
       { name: 'VIBELOG_AI_MODEL', value: args.aiModel },
-      { name: 'VIBELOG_AI_FALLBACK_MODELS', value: pulumi.jsonStringify(args.aiFallbackModels) },
     ];
     const webEnv = [
       { name: 'PREVIEW_ORIGIN', value: args.previewOrigin },

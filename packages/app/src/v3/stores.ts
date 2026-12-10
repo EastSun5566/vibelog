@@ -17,7 +17,7 @@ import {
   type PreviewSession,
   type PreviewSessionStore,
   type WorkspaceState,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import type { AppDatabase } from '../database.js';
 import * as schema from '../schema.js';
 

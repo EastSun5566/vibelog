@@ -7,7 +7,7 @@ import { eq, sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContentSourceName, type ContentSource } from '@vibelog/core';
-import { editorialRedesignSteps, scriptedAgentModel } from '@vibelog/engine/testing';
+import { editorialRedesignSteps, scriptedAgentModel } from '@vibelog/core/testing';
 import { FilesystemArtifactStore } from '../src/adapters/filesystem-artifact-store.js';
 import { loadWorkerConfig } from '../src/config.js';
 import { AppDatabase, type OperationRecord } from '../src/database.js';

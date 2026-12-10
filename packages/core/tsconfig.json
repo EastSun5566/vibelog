@@ -5,13 +5,11 @@
     "moduleResolution": "NodeNext",
     "rootDir": ".",
     "strict": true,
+    "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["node"]
   },
-  "include": [
-    "src",
-    "tests"
-  ],
+  "include": ["src", "tests", "scripts"],
   "exclude": ["dist", "coverage"]
 }

@@ -1,91 +1,70 @@
+export * from './content/index.js';
+export type { DesignManifest, DesignWorkspace, WorkspaceCheck } from './design/workspace.js';
 export {
-  DevBuilder,
-  createDevBuilder,
-  buildBlog,
-  buildFromVibelog,
-  writeSourceSnapshot,
-  TEMPLATE_VERSION,
-  SEARCH_SCHEMA_VERSION,
-  searchIndexIdentity,
-  structuralBuildIdentity,
-  contentBuildIdentity,
-} from './core/builder.js';
-export type {
-  DevBuilderOptions,
-  BuildOptions,
-  BuildContentSummary,
-  BuildPostSummary,
-  BuildPostTag,
-  CompileBlogOptions,
-} from './core/builder.js';
-
-export { loadConfig } from './core/config.js';
-export type { VibelogConfig } from './types.js';
-
-export { Logger, logger, createLogger } from './core/logger.js';
-
-export { generateSlug, slugify } from './core/utils.js';
-
-export { HackMdSource, HackMdSourceError, isHackMdSourceError } from './adapters/content/index.js';
-export type { HackMdNoteCache, HackMdSourceErrorCode } from './adapters/content/index.js';
-
+  WORKSPACE_LIMITS,
+  checkWorkspace,
+  checkWorkspacePath,
+  manifestSchema,
+  workspaceHash,
+} from './design/workspace.js';
+export { loadBundledDesign } from './design/defaults.js';
 export {
-  AiProviderRequestError,
-  AiProviderTimeoutError,
-  FallbackAiProvider,
-  PiAiProvider,
-  aiRequest,
-  createAiProvider,
-  createAiProviderChain,
-  getAiProviderNames,
-  resolveAiModel,
-} from './adapters/ai/index.js';
-export type { AiProviderFailureKind, AiProviderRequestErrorOptions } from './adapters/ai/index.js';
-
+  applyWorkspaceChanges,
+  listWorkspaceFiles,
+  MAX_CHANGES,
+  readWorkspaceFile,
+} from './design/changes.js';
 export type {
-  Post,
-  PostsResponse,
-  Author,
-  AuthorResponse,
-  ContentSource,
-  AiGenerationContext,
-  ThemeColors,
-  AiProvider,
-} from './types.js';
-
-export { DEFAULT_DESIGN_V2 } from './design/defaults-v2.js';
-export { designContractV2 } from './design/contract-v2.js';
-export { contrastRatio } from './design/color.js';
-export { createContentProfile, createPostSamples } from './design/profile.js';
+  ApplyChangesInput,
+  ChangeResult,
+  WorkspaceChange,
+  WorkspaceFile,
+} from './design/changes.js';
 export {
-  contentProfileSchema,
-  sourceSnapshotV1Schema,
-  validateSourceSnapshot,
-} from './design/validate.js';
+  createMemoryDesignStore,
+  DesignStoreError,
+  MAX_REVISION_PAGE,
+  saveDesignRevision,
+} from './design/revisions.js';
 export type {
-  ContentProfile,
-  DesignProposalInput,
-  PostSample,
-  SourceSnapshotV1,
-} from './design/types.js';
+  DesignRevision,
+  DesignRevisionSource,
+  DesignStore,
+  NewDesignRevision,
+} from './design/revisions.js';
 export {
-  blogDesignSpecV2Schema,
-  homePageSpecV2Schema,
-  presentationSpecSchema,
-  validateBlogDesignSpecV2,
-} from './design/schema-v2.js';
-export type { BlogDesignSpecV2, DesignNodeId, PresentationSpec } from './design/schema-v2.js';
-export { analyzeDesignImpact } from './design/impact-v2.js';
-export type { DesignImpact } from './design/impact-v2.js';
-export { resolveHomeComposition } from './design/resolve-v2.js';
+  applyTransaction,
+  checkDesign,
+  initialWorkspaceState,
+  representativeRoutes,
+} from './workspace/transaction.js';
 export type {
-  ResolvablePost,
-  ResolvedHomeComposition,
-  ResolvedHomeSection,
-} from './design/resolve-v2.js';
-export { compileDesignCss } from './design/compile-css-v2.js';
-export { normalizeDesignV2 } from './design/normalize-v2.js';
-export { applyDesignPatchV2 } from './design/patch-v2.js';
-export { sanitizeMarkdown } from './markdown.js';
-
-export { ContentSourceName } from './consts.js';
+  TransactionInput,
+  TransactionResult,
+  WorkspaceState,
+} from './workspace/transaction.js';
+export { ENGINE_VERSION } from './version.js';
+export type { CompileResult, DesignSummary } from './renderer/compile-design.js';
+export { createRenderer, RENDERER_VERSION } from './renderer/renderer.js';
+export type { Renderer, RendererOptions, RendererStats } from './renderer/renderer.js';
+export type { AssetReference, RenderPageInput, RenderPageResult } from './renderer/render-page.js';
+export { CONTENT_SECURITY_POLICY, type RenderMode } from './renderer/head.js';
+export { createRouteManifest, findRoute, routeOutputPath, PAGE_SIZE } from './routes/manifest.js';
+export type { RouteKind, RouteManifest, SiteRoute } from './routes/manifest.js';
+export { componentCatalog } from './components/index.js';
+export { DiagnosticError } from './shared/diagnostics.js';
+export type { Diagnostic, DiagnosticSeverity } from './shared/diagnostics.js';
+export * from './publisher/index.js';
+export * from './preview/index.js';
+export * from './agent/index.js';
+export * from './source/index.js';
+export { DEFAULT_VIEWPORTS } from './inspection/types.js';
+export type {
+  InspectedPage,
+  InspectionResult,
+  InspectPreviewInput,
+  Inspector,
+  PageMetrics,
+  Screenshot,
+  Viewport,
+} from './inspection/types.js';
