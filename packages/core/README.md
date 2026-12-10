@@ -14,7 +14,7 @@ npm install @vibelog/core
 ```
 
 1.0 replaces the 0.x API (Astro builder and Presentation IR v2) entirely; nothing from 0.x is
-kept. Stay on `@vibelog/core@0.13.0` if you depend on it.
+kept. Stay on `@vibelog/core@0.11.2` (the last 0.x, on the `beta` tag) if you depend on it.
 
 ## Build a static blog
 
