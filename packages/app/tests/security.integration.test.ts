@@ -111,9 +111,10 @@ describe.skipIf(!url)('tenant isolation and authorization', () => {
       await app.request('/api/session', { headers: { ...appHost, Cookie: cookie } })
     ).json()) as { user: { id: string }; csrfToken: string };
     const username = `${name}-${session.user.id.slice(0, 8).toLowerCase()}`;
-    const created = await database.createBlog(session.user.id, username, name);
+    // One verified blog per HackMD account: a name of its own keeps parallel test files apart.
+    const created = await database.createBlog(session.user.id, username, username);
     await executor.execute(created.operation.id);
-    await database.verifyBlogHackmd(session.user.id, created.blog.id, name);
+    await database.verifyBlogHackmd(session.user.id, created.blog.id, username);
     return {
       email,
       cookie,
