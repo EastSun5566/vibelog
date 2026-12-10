@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { sourceProfileSchema, type SourceProfile } from '@vibelog/engine';
+import { sourceProfileSchema, type SourceProfile } from '@vibelog/core';
 import { z } from 'zod';
 import { parseSyncOperationPayload } from './blog-sync.js';
 import type { OperationMessage } from './ports/operation-queue.js';

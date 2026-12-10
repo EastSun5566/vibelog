@@ -223,7 +223,7 @@ if (sizeFlag !== -1) {
   const pagefind = dependencies.pagefind ?? 'unknown';
   const report = `## Engine: content, build and render
 
-Measured by \`pnpm --filter @vibelog/engine benchmark\` (\`packages/engine/scripts/benchmark.ts\`).
+Measured by \`pnpm --filter @vibelog/core benchmark\` (\`packages/core/scripts/benchmark.ts\`).
 Numbers are from one run on the machine below; rerun the script to compare, do not edit them by hand.
 
 - Date: ${new Date().toISOString().slice(0, 10)}

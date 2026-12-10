@@ -23,7 +23,7 @@ import {
   type ProcessedPostCache,
   type PublishResult,
   type Renderer,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import type { OperationRuntimeConfig } from '../config.js';
 import type { AppDatabase, BlogRecord } from '../database.js';
 import type { ArtifactStore } from '../ports/artifact-store.js';

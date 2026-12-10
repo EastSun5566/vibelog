@@ -19,7 +19,7 @@ import {
   type DesignWorkspace,
   type Diagnostic,
   type WorkspaceChange,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import type { AppVariables } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import { blogIdentitySchema, blogLanguageSchema } from '../blog-sync.js';

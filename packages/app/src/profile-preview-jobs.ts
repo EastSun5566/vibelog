@@ -2,15 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HackMdSource, createSourceSnapshot } from '@vibelog/engine';
-import type { ContentSource } from '@vibelog/engine';
+import { HackMdSource, createSourceSnapshot } from '@vibelog/core';
+import type { ContentSource } from '@vibelog/core';
 import {
   buildSite,
   createContentSnapshot,
   loadBundledDesign,
   readSourceArtifact,
   type Renderer,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import type { OperationRuntimeConfig } from './config.js';
 import { readNoteCache, writeNoteCache } from './hackmd-note-cache.js';
 import { measure, operationPublicError } from './jobs.js';

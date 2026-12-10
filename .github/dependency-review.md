@@ -6,12 +6,12 @@ Reviewed on 2026-10-09. This covers the three listed Dependabot alerts, not an e
 
 [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7) affects versions `>=0.11.0 <0.18.2`. A narrow pnpm override updates both `rehype-katex → katex` and `remark-math → micromark-extension-math → katex` to 0.18.2.
 
-HackMD math reaches `packages/core/src/core/render-worker.ts` through the content adapter, Markdown source and Astro. The renderer uses MathML and an explicit `trust: false`, including the invalid-math fallback. It runs in a separate process. The advisory needs pre-existing prototype pollution or attacker control of the renderer options prototype; no such path was established in this review. This is a vulnerable dependency update, not a claim of confirmed production XSS.
+HackMD math reaches the renderer through the content adapter and Markdown source (at review time `packages/core/src/core/render-worker.ts` and Astro; since core 1.0, `createContentSnapshot` in `packages/core/src/content`). The renderer uses MathML and an explicit `trust: false`, including the invalid-math fallback. It runs in a separate process. The advisory needs pre-existing prototype pollution or attacker control of the renderer options prototype; no such path was established in this review. This is a vulnerable dependency update, not a claim of confirmed production XSS.
 
 An isolated regression test covers inherited trust and normal rendering. Template version 18 invalidates old build keys, and presentation-only copies require a matching current source/design/renderer identity. Old releases and unchanged-design operations do not rebuild themselves: existing blogs need Sync, preview review and explicit Publish to refresh their rendered output.
 
 Standalone package preparation bundles only the math plugins and patched KaTeX
-into an internal Node 24 ESM module. The package no longer relies on a consumer's
+into an internal Node ESM module. The package no longer relies on a consumer's
 pnpm overrides: its build inspects esbuild inputs, requires KaTeX 0.18.2, rejects
 external npm imports and ships dependency versions and license notices. The
 isolated math regression is run against the actual bundle, including a clean
@@ -28,7 +28,7 @@ publication or a claim that all remaining advisories are resolved.
 
 [GHSA-hp3w-g68c-fv3c](https://github.com/advisories/GHSA-hp3w-g68c-fv3c) has no listed patched version as of this review. The runtime dependency chain is `gray-matter → js-yaml 3.15.2 → argparse 1.0.10 → sprintf-js 1.0.3`.
 
-`packages/core/src/core/frontmatter.ts` calls gray-matter's YAML library engine (`safeLoad`/`safeDump`). js-yaml's library entry loads `lib/js-yaml.js`; argparse is imported by `bin/js-yaml.js`, not that library path. No VibeLog caller invokes this CLI or passes imported content as a sprintf format string. The current application path therefore does not establish the advisory's attacker-controlled-format precondition. The vulnerable package still exists in the runtime graph; retain the alert and reassess if CLI use or upstream dependencies change.
+`packages/core/src/source/frontmatter.ts` (at review time `src/core/frontmatter.ts`) calls gray-matter's YAML library engine (`safeLoad`/`safeDump`). js-yaml's library entry loads `lib/js-yaml.js`; argparse is imported by `bin/js-yaml.js`, not that library path. No VibeLog caller invokes this CLI or passes imported content as a sprintf format string. The current application path therefore does not establish the advisory's attacker-controlled-format precondition. The vulnerable package still exists in the runtime graph; retain the alert and reassess if CLI use or upstream dependencies change.
 
 ## #258 — braces
 

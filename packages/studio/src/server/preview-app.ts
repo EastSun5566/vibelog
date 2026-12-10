@@ -1,4 +1,4 @@
-import { CONTENT_SECURITY_POLICY, type PreviewService } from '@vibelog/engine';
+import { CONTENT_SECURITY_POLICY, type PreviewService } from '@vibelog/core';
 import { Hono } from 'hono';
 import { escapeHtml } from './html.js';
 

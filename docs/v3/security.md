@@ -6,7 +6,7 @@ review**, and nothing here claims the render or inspection sandbox is complete.
 
 Two suites run the mandatory categories in one place:
 
-- `packages/engine/tests/security-regression.test.ts`: design files and imported content
+- `packages/core/tests/security-regression.test.ts`: design files and imported content
   through the process-isolated renderer, with the output parsed as a browser parses it.
 - `packages/app/tests/security.integration.test.ts`: two writers on one app and database
   (cross-tenant access, unauthorized generation and publish, outbound requests).
@@ -48,7 +48,7 @@ Narrower cases sit next to their modules (`templates`, `css`, `render`, `isolati
   1,000-post test in `packages/app/tests/large-blog.integration.test.ts`). Core's HackMD adapter
   sanitizes each note and the sync derives each post's description, and both parsed the whole
   note: 400 nested list levels took 1.1 s there, 2,000 levels more than five minutes. The limits
-  moved into core (`@vibelog/core/markdown-pipeline`), and the engine uses them from there.
+  live in `packages/core/src/content/limits.ts`, shared by the importer and the content snapshot.
   A note past them gets its title as description. Without a parse, the sanitizer cannot tell code
   from text, so it escapes every `<` and blocks every dangerous link in the note, code included.
 - **The first limits missed nesting written on one line** (found in the PR review). The depth
@@ -63,7 +63,7 @@ Narrower cases sit next to their modules (`templates`, `css`, `render`, `isolati
 
 ## Controls per spec section
 
-- **Template security**: `packages/engine/src/templates/liquid.ts` (strict variables and
+- **Template security**: `packages/core/src/templates/liquid.ts` (strict variables and
   filters, own properties, tag and filter allowlist, no `raw`/`include`/`layout`, static
   `render` paths, cycle and depth checks, loop and output limits); design work runs in render
   processes (`renderer/process-pool.ts`) under Node's permission model, with no file access

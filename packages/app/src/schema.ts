@@ -16,7 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { SourceProfile } from '@vibelog/engine';
+import type { SourceProfile } from '@vibelog/core';
 
 /** A design as V2 stored it. Nothing reads it any more; it is kept until the V2 data is dropped. */
 type LegacyDesign = Record<string, unknown>;

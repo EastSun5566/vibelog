@@ -1,4 +1,4 @@
-import type { ReleaseRecord, ReleaseRegistry, ReleaseStore } from '@vibelog/engine';
+import type { ReleaseRecord, ReleaseRegistry, ReleaseStore } from '@vibelog/core';
 import type { AppDatabase, PublishedReleaseRecord, ReleaseSnapshot } from '../database.js';
 import type { ArtifactStore } from '../ports/artifact-store.js';
 

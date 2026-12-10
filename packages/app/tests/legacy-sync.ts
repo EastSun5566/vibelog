@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import type { SourceProfile } from '@vibelog/engine';
+import type { SourceProfile } from '@vibelog/core';
 import type { AppDatabase, SyncedPostSummary } from '../src/database.js';
 import { artifacts, blogs } from '../src/schema.js';
 

@@ -47,7 +47,6 @@ jobs:
           const version = process.argv[2];
           const manifests = [
             'package.json',
-            'packages/core/package.json',
             'packages/app/package.json',
             'packages/edge/package.json',
             'packages/infra/package.json',

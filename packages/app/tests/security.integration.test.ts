@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { inArray, like } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ContentSourceName } from '@vibelog/engine';
+import { ContentSourceName } from '@vibelog/core';
 import { FilesystemArtifactStore } from '../src/adapters/filesystem-artifact-store.js';
 import { loadAppConfig } from '../src/config.js';
 import { AppDatabase } from '../src/database.js';

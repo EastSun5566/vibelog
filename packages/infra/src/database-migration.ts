@@ -14,7 +14,6 @@ export class DatabaseMigration extends pulumi.ComponentResource {
     super('vibelog:infra:DatabaseMigration', name, {}, opts);
     const migrate = [
       'pnpm --filter @vibelog/core build',
-      'pnpm --filter @vibelog/engine build',
       'pnpm --filter @vibelog/studio build',
       'pnpm --filter @vibelog/app build',
       'pnpm --filter @vibelog/app db:migrate',

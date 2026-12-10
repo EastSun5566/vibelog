@@ -21,7 +21,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { CONTENT_SECURITY_POLICY } from '@vibelog/engine';
+import { CONTENT_SECURITY_POLICY } from '@vibelog/core';
 import {
   createPreviewApp,
   createStudioApp,

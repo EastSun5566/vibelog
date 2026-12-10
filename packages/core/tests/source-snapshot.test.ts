@@ -1,13 +1,10 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  ContentSourceName,
-  createDevBuilder,
-  createSourceSnapshot,
-  writeSourceSnapshot,
-} from '../src/index.js';
+import { readSourceArtifact } from '../src/content/import-source.js';
+import { createSourceProfile } from '../src/source/profile.js';
+import { createSourceSnapshot } from '../src/source/snapshot.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -47,55 +44,128 @@ async function files(dir: string): Promise<Record<string, string>> {
   return result;
 }
 
+async function workDir(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'vibelog-source-'));
+  roots.push(root);
+  return root;
+}
+
 describe('createSourceSnapshot', () => {
-  it('writes the same snapshot as the dev builder, without its template', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'vibelog-source-'));
-    roots.push(root);
-    const direct = await createSourceSnapshot(join(root, 'direct'), {
+  it('writes the selected posts, the author and source.json', async () => {
+    const root = await workDir();
+    const { snapshot, summary } = await createSourceSnapshot(root, {
       posts,
       author,
       site,
       excludedSlugs: ['hidden'],
     });
-
-    await writeFile(join(root, 'vibelog.config.json'), JSON.stringify({ site }));
-    const builder = createDevBuilder({
-      root,
-      contentSource: {
-        name: ContentSourceName.HACKMD,
-        getPosts: () => Promise.resolve({ posts }),
-        getAuthor: () => Promise.resolve(author),
-      },
+    const profile = {
+      postCount: 2,
+      tagCount: 2,
+      averageLength: 'short',
+      codeUsage: 'some',
+      imageUsage: 'none',
+      mathUsage: 'none',
+    };
+    expect(snapshot).toEqual({
+      version: 1,
+      site: { title: site.title, description: author.bio, language: 'en' },
+      author,
+      contentProfile: profile,
     });
-    await builder.prepare({ installDependencies: false });
-    const summary = await builder.fetchContent({ excludedSlugs: ['hidden'] });
-    await writeSourceSnapshot(builder.vibelogDir, join(root, 'built'), summary);
-
-    expect(direct.summary).toEqual(summary);
-    expect(await files(join(root, 'direct'))).toEqual(await files(join(root, 'built')));
-    expect(Object.keys(await files(join(root, 'direct'))).sort()).toEqual([
-      'content/author.md',
-      'content/blog/first.md',
-      'content/blog/second-post.md',
-      'source.json',
+    expect(await files(root)).toEqual({
+      'source.json': `${JSON.stringify(snapshot, null, 2)}\n`,
+      'content/author.md': '---\nname: Writer\n---\nNotes about design.\n',
+      'content/blog/first.md': [
+        '---',
+        'title: First',
+        'description: Body with code.',
+        "date: '2026-01-03T00:00:00.000Z'",
+        'slug: first',
+        "updatedDate: '2026-01-04T00:00:00.000Z'",
+        'tags:',
+        '  - name: Design',
+        '    slug: design',
+        '---',
+        '## First',
+        '',
+        'Body with `code`.',
+        '',
+      ].join('\n'),
+      'content/blog/second-post.md': [
+        '---',
+        'title: Untitled',
+        'description: Second body.',
+        "date: '2026-01-02T00:00:00.000Z'",
+        'slug: second-post',
+        'tags:',
+        '  - name: Notes',
+        '    slug: notes',
+        '---',
+        'Second body.',
+        '',
+      ].join('\n'),
+    });
+    expect(summary.contentProfile).toEqual(profile);
+    expect(summary.posts.map(({ slug, included, tags }) => ({ slug, included, tags }))).toEqual([
+      { slug: 'first', included: true, tags: [{ name: 'Design', slug: 'design' }] },
+      { slug: 'second-post', included: true, tags: [{ name: 'Notes', slug: 'notes' }] },
+      { slug: 'hidden', included: false, tags: [] },
     ]);
-    expect(direct.snapshot.site).toEqual({
-      title: site.title,
-      description: author.bio,
-      language: 'en',
-    });
+  });
+
+  it('writes what the import reads', async () => {
+    const root = await workDir();
+    await createSourceSnapshot(root, { posts, author, site, excludedSlugs: ['hidden'] });
+    const raw = await readSourceArtifact(root);
+    expect(raw.posts.map((post) => [post.slug, post.title, post.updatedAt])).toEqual([
+      ['first', 'First', '2026-01-04T00:00:00.000Z'],
+      ['second-post', 'Untitled', null],
+    ]);
+    expect(raw.author).toEqual(author);
+  });
+
+  it('replaces whatever the directory held', async () => {
+    const root = await workDir();
+    await createSourceSnapshot(root, { posts, author, site });
+    await createSourceSnapshot(root, { posts, author, site, excludedSlugs: ['hidden', 'first'] });
+    expect(Object.keys(await files(join(root, 'content', 'blog')))).toEqual(['second-post.md']);
   });
 
   it('refuses an import with no selected article', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'vibelog-source-'));
-    roots.push(root);
+    const root = await workDir();
     await expect(
-      createSourceSnapshot(join(root, 'out'), {
+      createSourceSnapshot(root, {
         posts,
         author,
         site,
         excludedSlugs: ['first', 'second-post', 'hidden'],
       }),
     ).rejects.toThrow('No articles selected');
+  });
+});
+
+describe('createSourceProfile', () => {
+  it('uses deterministic length and feature thresholds without an LLM', () => {
+    expect(
+      createSourceProfile([
+        {
+          content: `${'a'.repeat(1_500)}\n\n\`\`\`ts\nconst value = 1;\n\`\`\`\n\n![image](https://example.com/a.png)\n\n$$x^2$$`,
+          tags: ['AI', 'Code'],
+        },
+        {
+          content: `${'b'.repeat(1_500)}\n\n\`inline\`\n\n![image](https://example.com/b.png)`,
+          tags: ['ai'],
+        },
+        { content: 'plain', tags: ['Writing'] },
+      ]),
+    ).toEqual({
+      postCount: 3,
+      tagCount: 3,
+      averageLength: 'medium',
+      codeUsage: 'frequent',
+      imageUsage: 'frequent',
+      mathUsage: 'some',
+    });
   });
 });

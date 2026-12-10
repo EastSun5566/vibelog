@@ -28,7 +28,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@vibelog/engine": "workspace:*",
+    "@vibelog/core": "workspace:*",
     "hono": "^4.13.16",
     "zod": "4.6.6"
   },

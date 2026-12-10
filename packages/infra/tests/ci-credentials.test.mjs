@@ -23,7 +23,7 @@ describe('pull-request credential boundary', () => {
 });
 
 describe('shared npm publishing boundary', () => {
-  it.each([['core', 'beta'], ['cli', 'latest']])('accepts only the matching %s tag and publishing configuration', (slug, distTag) => {
+  it.each([['core', 'latest'], ['cli', 'latest']])('accepts only the matching %s tag and publishing configuration', (slug, distTag) => {
     const pkg = { name: `@vibelog/${slug}`, version: '1.2.3', publishConfig: { access: 'public', tag: distTag, registry: 'https://registry.npmjs.org' } };
     expect(checkNpmRelease(slug, `${slug}-v${pkg.version}`, pkg)).toEqual({ name: pkg.name, version: pkg.version, distTag });
     for (const tag of [`v${pkg.version}`, 'core-v99.0.0', `${slug}-v${pkg.version}-beta.1`, `${slug}-v01.2.3`, '']) {
@@ -61,7 +61,7 @@ describe('shared npm publishing boundary', () => {
 describe('published tarball verification', () => {
   const archive = Buffer.from('tested tarball');
   const dist = { integrity: `sha512-${createHash('sha512').update(archive).digest('base64')}`, attestations: { provenance: {} } };
-  it.each([['core', 'beta'], ['cli', 'latest']])('verifies %s and preserves all other dist-tags', (slug, distTag) => {
+  it.each([['core', 'latest'], ['cli', 'latest']])('verifies %s and preserves all other dist-tags', (slug, distTag) => {
     const release = { name: `@vibelog/${slug}`, version: '1.2.3', distTag };
     const before = { latest: '1.0.0', beta: '1.1.0', legacy: '0.1.0' };
     const tags = { ...before, [distTag]: release.version };
@@ -83,25 +83,25 @@ describe('published tarball verification', () => {
 
 describe('published npm registry readiness', () => {
   const version = '1.2.3';
-  const ready = { 'dist-tags': { beta: version }, versions: { [version]: { dist: { integrity: 'sha512-tested', attestations: { provenance: {} } } } } };
+  const ready = { 'dist-tags': { latest: version }, versions: { [version]: { dist: { integrity: 'sha512-tested', attestations: { provenance: {} } } } } };
   const response = (data) => new Response(JSON.stringify(data));
   afterEach(() => { vi.unstubAllGlobals(); });
 
   it('accepts a release that is immediately available', async () => {
     const fetch = vi.fn().mockResolvedValue(response(ready));
     vi.stubGlobal('fetch', fetch);
-    await waitForNpmRelease('@vibelog/core', version, 'beta');
+    await waitForNpmRelease('@vibelog/core', version, 'latest');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('waits through temporary 404s and incomplete metadata without publishing again', async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(new Response('', { status: 404 }))
-      .mockResolvedValueOnce(response({ ...ready, 'dist-tags': { beta: '1.2.2' } }))
+      .mockResolvedValueOnce(response({ ...ready, 'dist-tags': { latest: '1.2.2' } }))
       .mockResolvedValueOnce(response({ ...ready, versions: { [version]: { dist: { integrity: 'sha512-tested' } } } }))
       .mockResolvedValueOnce(response(ready));
     vi.stubGlobal('fetch', fetch);
-    await waitForNpmRelease('@vibelog/core', version, 'beta', { intervalMs: 1 });
+    await waitForNpmRelease('@vibelog/core', version, 'latest', { intervalMs: 1 });
     expect(fetch).toHaveBeenCalledTimes(4);
     expect(fetch).toHaveBeenCalledWith('https://registry.npmjs.org/@vibelog%2fcore', expect.objectContaining({ headers: { 'cache-control': 'no-cache' } }));
   });
@@ -115,20 +115,20 @@ describe('published npm registry readiness', () => {
 
   it('stops when the release never becomes available', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(response({ versions: {} }))));
-    await expect(waitForNpmRelease('@vibelog/core', version, 'beta', { timeoutMs: 20, intervalMs: 1 })).rejects.toThrow('Timed out waiting');
+    await expect(waitForNpmRelease('@vibelog/core', version, 'latest', { timeoutMs: 20, intervalMs: 1 })).rejects.toThrow('Timed out waiting');
   });
 
   it.each([401, 500])('does not hide HTTP %s errors', async (status) => {
     const fetch = vi.fn().mockResolvedValue(new Response('', { status }));
     vi.stubGlobal('fetch', fetch);
-    await expect(waitForNpmRelease('@vibelog/core', version, 'beta')).rejects.toThrow(`HTTP ${String(status)}`);
+    await expect(waitForNpmRelease('@vibelog/core', version, 'latest')).rejects.toThrow(`HTTP ${String(status)}`);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('does not hide network errors', async () => {
     const fetch = vi.fn().mockRejectedValue(new TypeError('Network unavailable'));
     vi.stubGlobal('fetch', fetch);
-    await expect(waitForNpmRelease('@vibelog/core', version, 'beta')).rejects.toThrow('Network unavailable');
+    await expect(waitForNpmRelease('@vibelog/core', version, 'latest')).rejects.toThrow('Network unavailable');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -7,11 +7,11 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const result = await build({
   absWorkingDir: root,
-  entryPoints: ['src/core/math-plugins.ts'],
-  outfile: 'dist/core/math-plugins.js',
+  entryPoints: ['src/content/math-plugins.ts'],
+  outfile: 'dist/content/math-plugins.js',
   bundle: true,
   platform: 'node',
-  target: 'node24',
+  target: 'node26',
   format: 'esm',
   metafile: true,
   legalComments: 'inline',
@@ -58,6 +58,6 @@ for (const input of Object.keys(result.metafile.inputs)) {
 const packages = [...dependencies.values()].sort((a, b) => a.name.localeCompare(b.name));
 const katex = packages.filter((pkg) => pkg.name === 'katex');
 if (katex.length !== 1 || katex[0].version !== '0.18.2') throw new Error('Math bundle must embed only KaTeX 0.18.2');
-await writeFile(join(root, 'dist/core/math-plugins.json'), `${JSON.stringify(packages.map(({ name, version, license }) => ({ name, version, license })), null, 2)}\n`);
+await writeFile(join(root, 'dist/content/math-plugins.json'), `${JSON.stringify(packages.map(({ name, version, license }) => ({ name, version, license })), null, 2)}\n`);
 await writeFile(join(root, 'dist/THIRD_PARTY_NOTICES.txt'), `Bundled math dependencies\n\n${packages.map((pkg) => `${pkg.name}@${pkg.version}\n${pkg.text}`).join('\n\n---\n\n')}\n`);
 console.log(`Bundled math plugins with KaTeX 0.18.2 (${String(packages.length)} licensed dependencies).`);

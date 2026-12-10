@@ -3,16 +3,16 @@
 Every number here comes from a script run on the machine named in its section; rerun the script to
 compare, do not edit them by hand. Sections:
 
-- Engine: content, build and render (`packages/engine/scripts/benchmark.ts`)
+- Engine: content, build and render (`packages/core/scripts/benchmark.ts`)
 - Studio: edit to visible preview, in a browser (`packages/studio/scripts/studio-smoke.ts`)
-- Browser inspection (`packages/engine/scripts/inspection-benchmark.ts`)
+- Browser inspection (`packages/core/scripts/inspection-benchmark.ts`)
 - Application: sync, Studio and publish through the worker and Postgres
   (`packages/app/scripts/benchmark.ts`)
 
 <!-- benchmark:engine -->
 ## Engine: content, build and render
 
-Measured by `pnpm --filter @vibelog/engine benchmark` (`packages/engine/scripts/benchmark.ts`).
+Measured by `pnpm --filter @vibelog/core benchmark` (`packages/core/scripts/benchmark.ts`).
 Numbers are from one run on the machine below; rerun the script to compare, do not edit them by hand.
 
 - Date: 2026-12-08
@@ -95,8 +95,8 @@ large, so the numbers above do not show that.
 
 ## Browser inspection
 
-Measured by `pnpm --filter @vibelog/engine inspection-benchmark`
-(`packages/engine/scripts/inspection-benchmark.ts`).
+Measured by `pnpm --filter @vibelog/core inspection-benchmark`
+(`packages/core/scripts/inspection-benchmark.ts`).
 
 - Real Chromium (Chrome for Testing 158.0.8127.88, headless) through Playwright 1.61.0, on the
   machine above. The fixture blog (6 posts) and the bundled design. Pages are served in-process

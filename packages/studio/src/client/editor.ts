@@ -20,7 +20,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-import type { Diagnostic } from '@vibelog/engine';
+import type { Diagnostic } from '@vibelog/core';
 
 function language(path: string): LanguageSupport | null {
   if (path.endsWith('.liquid')) return liquid();

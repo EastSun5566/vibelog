@@ -1,4 +1,4 @@
-import type { Diagnostic, Generation, GenerationEvent, PreviewSessionView } from '@vibelog/engine';
+import type { Diagnostic, Generation, GenerationEvent, PreviewSessionView } from '@vibelog/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api.js';
 

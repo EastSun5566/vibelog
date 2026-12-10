@@ -3,8 +3,7 @@
   "ignore": [
     "**/dist/**",
     "**/coverage/**",
-    "**/.vibelog/**",
-    "packages/core/template/**"
+    "**/.vibelog/**"
   ],
   "workspaces": {
     ".": {
@@ -48,13 +47,8 @@
       "ignoreBinaries": ["pulumi"]
     },
     "packages/core": {
-      "entry": ["src/index.ts", "tests/**/*.test.ts", "scripts/build.mjs", "scripts/build-math.mjs", "scripts/build-fingerprints.mjs", "scripts/math-bundle-smoke.mjs"],
-      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/build.mjs", "scripts/build-math.mjs", "scripts/build-fingerprints.mjs", "scripts/math-bundle-smoke.mjs"],
-      "ignoreDependencies": ["@astrojs/rss"]
-    },
-    "packages/engine": {
-      "entry": ["src/index.ts", "src/testing/index.ts", "src/renderer/render-process.ts", "tests/**/*.test.ts", "scripts/*.ts"],
-      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/*.ts"],
+      "entry": ["src/index.ts", "src/testing/index.ts", "src/inspection/index.ts", "src/renderer/render-process.ts", "tests/**/*.test.ts", "scripts/*.ts", "scripts/build-math.mjs", "scripts/math-bundle-smoke.mjs"],
+      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/*.ts", "scripts/*.mjs"],
       "ignoreDependencies": ["axe-core"]
     },
     "packages/studio": {

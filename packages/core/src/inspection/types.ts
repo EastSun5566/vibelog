@@ -63,7 +63,7 @@ export interface InspectionResult {
 /**
  * Renders a preview in a real browser and reports what static validation cannot see: layout,
  * accessibility, broken images, console errors. A port: the engine stays browser-free, and
- * `@vibelog/engine/inspection` has the Playwright implementation.
+ * `@vibelog/core/inspection` has the Playwright implementation.
  */
 export interface Inspector {
   inspect(

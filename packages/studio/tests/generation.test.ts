@@ -21,12 +21,8 @@ import {
   type Generation,
   type GenerationEvent,
   type PreviewSessionView,
-} from '@vibelog/engine';
-import {
-  currentSequence,
-  editorialRedesignSteps,
-  scriptedAgentModel,
-} from '@vibelog/engine/testing';
+} from '@vibelog/core';
+import { currentSequence, editorialRedesignSteps, scriptedAgentModel } from '@vibelog/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStudioApp, type StudioUser } from '../src/server/index.js';
 
@@ -39,7 +35,7 @@ afterAll(() => renderer.close());
 let content: ContentSnapshot;
 beforeAll(async () => {
   const raw = await readSourceArtifact(
-    join(import.meta.dirname, '..', '..', 'engine', 'fixtures', 'source'),
+    join(import.meta.dirname, '..', '..', 'core', 'fixtures', 'source'),
   );
   content = await createContentSnapshot(raw, { createdAt: '2026-01-01T00:00:00.000Z' });
 }, 60_000);

@@ -22,7 +22,7 @@ import {
   type Generation,
   type PreviewSession,
   type Renderer,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import { FilesystemArtifactStore } from '../src/adapters/filesystem-artifact-store.js';
 import { AppDatabase } from '../src/database.js';
 import { artifacts as artifactTable, blogs, user } from '../src/schema.js';
@@ -38,7 +38,7 @@ import {
 } from '../src/v3/stores.js';
 
 const url = process.env.TEST_DATABASE_URL;
-const FIXTURE = fileURLToPath(new URL('../../engine/fixtures/source', import.meta.url));
+const FIXTURE = fileURLToPath(new URL('../../core/fixtures/source', import.meta.url));
 const THEME = 'styles/theme.css';
 
 describe.skipIf(!url)('V3 Postgres adapters', () => {

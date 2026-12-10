@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
-import { sourceProfileSchema, type SourceProfile } from '@vibelog/engine';
+import { sourceProfileSchema, type SourceProfile } from '@vibelog/core';
 import { z } from 'zod';
 import type { AppDatabase } from './database.js';
 import * as schema from './schema.js';

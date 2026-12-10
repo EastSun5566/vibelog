@@ -10,7 +10,7 @@ import {
   readSourceArtifact,
   type PreviewSessionView,
   type PreviewService,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFrameMessage, routeOf } from '../src/client/protocol.js';
 import { createPreviewApp, createStudioApp, type StudioUser } from '../src/server/index.js';
@@ -27,7 +27,7 @@ let user: StudioUser | null = { userId: 'writer', blogIds: ['blog'] };
 
 beforeAll(async () => {
   const raw = await readSourceArtifact(
-    join(import.meta.dirname, '..', '..', 'engine', 'fixtures', 'source'),
+    join(import.meta.dirname, '..', '..', 'core', 'fixtures', 'source'),
   );
   const content = await createContentSnapshot(raw, { createdAt: '2026-01-01T00:00:00.000Z' });
   service = createPreviewService({

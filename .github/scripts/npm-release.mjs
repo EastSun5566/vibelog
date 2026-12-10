@@ -5,7 +5,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const channels = { core: 'beta', cli: 'latest' };
+const channels = { core: 'latest', cli: 'latest' };
 
 export function checkNpmRelease(slug, tag, pkg) {
   assert(Object.hasOwn(channels, slug), 'Only core and CLI can be published');

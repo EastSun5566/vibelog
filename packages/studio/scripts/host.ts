@@ -31,13 +31,13 @@ import {
   type Inspector,
   type PreviewService,
   type Renderer,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import {
   editorialRedesignSteps,
   scriptedAgentModel,
   syntheticContent,
-} from '@vibelog/engine/testing';
-import { createPlaywrightInspector } from '@vibelog/engine/inspection';
+} from '@vibelog/core/testing';
+import { createPlaywrightInspector } from '@vibelog/core/inspection';
 import { createPreviewApp, createStudioApp } from '../src/server/index.js';
 
 export const BLOG_ID = 'dev-blog';
@@ -100,7 +100,7 @@ function listen(
 /** Two origins: different hostnames as well as ports, so they share no cookies either. */
 export async function startStudioHost(options: StudioHostOptions = {}): Promise<StudioHost> {
   const fixture = await readSourceArtifact(
-    join(import.meta.dirname, '..', '..', 'engine', 'fixtures', 'source'),
+    join(import.meta.dirname, '..', '..', 'core', 'fixtures', 'source'),
   );
   const raw = options.posts ? syntheticContent(fixture, options.posts) : fixture;
   const content = await createContentSnapshot(raw, { createdAt: new Date().toISOString() });

@@ -10,7 +10,7 @@ import {
   type GenerationService,
   type GenerationStore,
   type PreviewService,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';

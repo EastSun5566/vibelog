@@ -1,4 +1,4 @@
-import type { PreviewFrameMessage } from '@vibelog/engine';
+import type { PreviewFrameMessage } from '@vibelog/core';
 
 /**
  * Reads a message from the preview frame, or returns null. Only the frame itself is trusted as a

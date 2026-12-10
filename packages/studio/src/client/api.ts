@@ -5,7 +5,7 @@ import type {
   Generation,
   PreviewSessionView,
   WorkspaceChange,
-} from '@vibelog/engine';
+} from '@vibelog/core';
 
 export class ApiError extends Error {
   constructor(

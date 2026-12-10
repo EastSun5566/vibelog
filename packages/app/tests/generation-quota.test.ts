@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GenerationError, type Generation, type GenerationService } from '@vibelog/engine';
+import { GenerationError, type Generation, type GenerationService } from '@vibelog/core';
 import { withDailyGenerationLimits } from '../src/v3/generation-quota.js';
 
 const input = { previewSessionId: 'session', userId: 'writer', prompt: 'Make it calm' };

@@ -1,5 +1,5 @@
-import { ContentSourceName, HackMdSourceError } from '@vibelog/engine';
-import { PublishError } from '@vibelog/engine';
+import { ContentSourceName, HackMdSourceError } from '@vibelog/core';
+import { PublishError } from '@vibelog/core';
 import { describe, expect, it, vi } from 'vitest';
 import { loadWorkerConfig } from '../src/config.js';
 import type { AppDatabase, BlogRecord, OperationRecord } from '../src/database.js';

@@ -62,21 +62,29 @@ for (const service of ['web', 'worker']) {
     throw new Error(`${service} container runs as root`);
   }
 }
+// The runtime image builds a one-post site offline with the sandboxed renderer and Pagefind it ships.
 docker(['run', '--rm', '--network', 'none', '--entrypoint', 'node', image, '--input-type=module', '--eval', `
   import assert from 'node:assert/strict';
-  import { readFileSync, readdirSync } from 'node:fs';
-  import { dirname, join } from 'node:path';
-  import { fileURLToPath, pathToFileURL } from 'node:url';
-  import { DEFAULT_DESIGN_V2, structuralBuildIdentity, searchIndexIdentity } from '@vibelog/core';
+  import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+  import { tmpdir } from 'node:os';
+  import { join } from 'node:path';
+  import { buildSite, closeSearch, createContentSnapshot, createSourceSnapshot, loadBundledDesign, readSourceArtifact } from '@vibelog/core';
   const packages = readdirSync(join(process.cwd(), 'node_modules/.pnpm'));
   assert(!packages.some((name) => name.startsWith('braces@')), 'Build-only braces shipped in runtime');
-  const directory = dirname(fileURLToPath(import.meta.resolve('@vibelog/core')));
-  const manifest = JSON.parse(readFileSync(join(directory, 'core/build-fingerprints.json'), 'utf8'));
-  const actual = await import(pathToFileURL(join(directory, 'core/build-fingerprints.js')).href);
-  assert.match(manifest.template, /^[a-f0-9]{64}$/);
-  assert.match(actual.rendererFingerprint, /^[a-f0-9]{64}$/);
-  assert.match(structuralBuildIdentity('smoke', DEFAULT_DESIGN_V2, 'https://writer.example.com'), /^[a-f0-9]{64}$/);
-  assert.match(searchIndexIdentity('smoke', 'https://writer.example.com'), /^[a-f0-9]{64}$/);
+  const directory = mkdtempSync(join(tmpdir(), 'vibelog-smoke-'));
+  await createSourceSnapshot(join(directory, 'source'), {
+    posts: [{ id: 'smoke', title: 'Smoke', slug: 'smoke', date: '2026-01-01T00:00:00Z', tags: [], content: 'Math $E=mc^2$.' }],
+    author: { name: 'Smoke', bio: 'Smoke test.' },
+    site: { title: 'Smoke', language: 'en' },
+  });
+  try {
+    const content = await createContentSnapshot(await readSourceArtifact(join(directory, 'source')));
+    const output = join(directory, 'site');
+    await buildSite({ content, design: await loadBundledDesign(), siteUrl: 'https://writer.example.com', outputDir: output });
+    for (const file of ['index.html', 'blog/smoke/index.html', 'pagefind/pagefind.js']) assert(existsSync(join(output, file)), file);
+  } finally {
+    await closeSearch();
+  }
 `]);
 docker(['run', '--rm', '--network', 'none', '--entrypoint', 'node', image, '--input-type=module', '--eval', readFileSync(new URL('../../packages/core/scripts/math-bundle-smoke.mjs', import.meta.url), 'utf8')]);
 const volumes = docker(['image', 'inspect', image, '--format', '{{json .Config.Volumes}}']);

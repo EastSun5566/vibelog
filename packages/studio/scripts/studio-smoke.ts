@@ -12,12 +12,12 @@ import { extname, join, normalize, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fauxAssistantMessage, type FauxResponseStep } from '@earendil-works/pi-ai';
 import { chromium, type Browser, type Frame, type Page } from '@playwright/test';
-import { buildSite, closeSearch, loadBundledDesign, type AgentModel } from '@vibelog/engine';
+import { buildSite, closeSearch, loadBundledDesign, type AgentModel } from '@vibelog/core';
 import {
   editorialRedesignSteps,
   responsiveRepairSteps,
   scriptedAgentModel,
-} from '@vibelog/engine/testing';
+} from '@vibelog/core/testing';
 import { SITE_URL, startStudioHost, type StudioHost } from './host.js';
 
 const { values } = parseArgs({

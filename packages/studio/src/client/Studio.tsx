@@ -1,6 +1,6 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import type { DesignRevision, Diagnostic, FileDiff, PreviewSessionView } from '@vibelog/engine';
+import type { DesignRevision, Diagnostic, FileDiff, PreviewSessionView } from '@vibelog/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiPanel } from './AiPanel.js';
 import { api, ApiError } from './api.js';

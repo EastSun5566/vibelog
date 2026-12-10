@@ -56,15 +56,14 @@ jobs:
         run: |
           node .github/scripts/cli-pack-smoke.mjs "$RUNNER_TEMP/package-smoke"/vibelog-cli-*.tgz
           node .github/scripts/core-pack-smoke.mjs "$RUNNER_TEMP/package-smoke"/vibelog-core-*.tgz
-      - name: Use Node 24 for public package compatibility
+      - name: Use Node 24 for CLI compatibility
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Verify the same public packages on Node 24
-        run: |
-          node .github/scripts/cli-pack-smoke.mjs "$RUNNER_TEMP/package-smoke"/vibelog-cli-*.tgz
-          node .github/scripts/core-pack-smoke.mjs "$RUNNER_TEMP/package-smoke"/vibelog-core-*.tgz
+      # Core requires Node 26 (its engines field); the CLI still supports Node 24.
+      - name: Verify the same CLI package on Node 24
+        run: node .github/scripts/cli-pack-smoke.mjs "$RUNNER_TEMP/package-smoke"/vibelog-cli-*.tgz
       - name: Stop integration services
         if: always()
         run: docker compose down --volumes

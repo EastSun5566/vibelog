@@ -20,7 +20,7 @@ Queue modes are intentionally small:
 - `postgres`: durable Compose and self-hosted worker.
 - `cloud-tasks`: managed delivery to the private production worker.
 
-Sites are built by the V3 engine (`@vibelog/engine`): design templates render in a pool of sandboxed processes, and a release is validated as a whole before it is uploaded and activated. Sync still fetches posts with the HackMD source of `@vibelog/core`, then imports them as a content snapshot; no Astro build runs. Direct calls can overlap for different blogs. The `postgres` worker runs one operation at a time, so a long design generation delays syncs and publishes queued behind it; run more workers if that matters. Production admits one request per worker instance to bound memory; the existing instance and Cloud Tasks limits still apply.
+Sites are built by the V3 engine (`@vibelog/core`): design templates render in a pool of sandboxed processes, and a release is validated as a whole before it is uploaded and activated. Sync still fetches posts with the HackMD source of `@vibelog/core`, then imports them as a content snapshot; no Astro build runs. Direct calls can overlap for different blogs. The `postgres` worker runs one operation at a time, so a long design generation delays syncs and publishes queued behind it; run more workers if that matters. Production admits one request per worker instance to bound memory; the existing instance and Cloud Tasks limits still apply.
 
 Browser inspection for the design agent is off by default. `VIBELOG_INSPECTION=chromium` (with `CHROMIUM_PATH`) turns it on in the process that runs generations; the production image has no browser.
 

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 export async function waitForNpmRelease(name, version, distTag, { timeoutMs = 600_000, intervalMs = 15_000 } = {}) {
   assert(['@vibelog/core', '@vibelog/cli'].includes(name));
-  assert.equal(distTag, name === '@vibelog/core' ? 'beta' : 'latest');
+  assert.equal(distTag, 'latest');
   assert.match(version, /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
