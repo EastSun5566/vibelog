@@ -52,9 +52,8 @@ jobs:
       # Lets the Pulumi image build reuse layers from the GitHub Actions cache.
       - uses: ./.github/actions/actions-cache-runtime
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @vibelog/core build
-      - run: pnpm --filter @vibelog/studio build
-      - run: pnpm --filter @vibelog/app build
+      # The app and the workspace packages it depends on (core), in dependency order.
+      - run: pnpm --filter @vibelog/app... build
       - run: pnpm --filter @vibelog/edge build
       - run: pnpm --filter @vibelog/infra build
       - name: Authenticate with Pulumi Cloud using GitHub OIDC

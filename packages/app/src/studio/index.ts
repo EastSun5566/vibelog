@@ -6,6 +6,8 @@ export type { StudioAppOptions, StudioUser } from './studio-app.js';
 import { fileURLToPath } from 'node:url';
 /**
  * The built client (`studio.js`, `studio.css`) for `createStudioApp`'s `clientDir`. It resolves
- * from the built package (`dist/server`) and from the sources (`src/server`) alike.
+ * from the built app (`dist/studio`) and from the sources (`src/studio`) alike.
  */
-export const STUDIO_CLIENT_DIR = fileURLToPath(new URL('../../dist/client/', import.meta.url));
+export const STUDIO_CLIENT_DIR = fileURLToPath(
+  new URL('../../dist/studio-client/', import.meta.url),
+);

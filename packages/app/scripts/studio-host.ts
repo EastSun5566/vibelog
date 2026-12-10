@@ -38,7 +38,7 @@ import {
   syntheticContent,
 } from '@vibelog/core/testing';
 import { createPlaywrightInspector } from '@vibelog/core/inspection';
-import { createPreviewApp, createStudioApp } from '../src/server/index.js';
+import { createPreviewApp, createStudioApp } from '../src/studio/index.js';
 
 export const BLOG_ID = 'dev-blog';
 export const SITE_URL = 'https://writer.example.com';
@@ -159,7 +159,7 @@ export async function startStudioHost(options: StudioHostOptions = {}): Promise<
       studioOrigin,
       previewOrigin,
       authenticate: () => Promise.resolve({ userId: 'dev', blogIds: [BLOG_ID] }),
-      clientDir: join(import.meta.dirname, '..', 'dist', 'client'),
+      clientDir: join(import.meta.dirname, '..', 'dist', 'studio-client'),
       generations: { service: generations, store: generationStore },
     }),
   };

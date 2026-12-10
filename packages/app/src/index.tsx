@@ -27,7 +27,7 @@ import {
   createStudioApp,
   STUDIO_CLIENT_DIR,
   type StudioUser,
-} from '@vibelog/studio';
+} from './studio/index.js';
 import { createArtifactZip } from './artifact-export.js';
 import { findArtifactObject } from './artifact-serving.js';
 import { createAuth, emailRateLimitKey, readSession, type AppVariables } from './auth.js';

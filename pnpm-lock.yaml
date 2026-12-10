@@ -231,9 +231,6 @@ importers:
       '@vibelog/core':
         specifier: workspace:*
         version: link:../core
-      '@vibelog/studio':
-        specifier: workspace:*
-        version: link:../studio
       better-auth:
         specifier: 1.7.29
         version: 1.7.29(@opentelemetry/api@1.9.0)(drizzle-orm@0.45.2(@cloudflare/workers-types@5.20260829.1)(@opentelemetry/api@1.9.0)(@types/pg@8.15.5)(kysely@0.29.3)(pg@8.23.0))
@@ -256,9 +253,42 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
     devDependencies:
+      '@codemirror/commands':
+        specifier: 6.11.2
+        version: 6.11.2
+      '@codemirror/lang-css':
+        specifier: 6.3.1
+        version: 6.3.1
+      '@codemirror/lang-html':
+        specifier: 6.4.12
+        version: 6.4.12
+      '@codemirror/lang-json':
+        specifier: 6.0.2
+        version: 6.0.2
+      '@codemirror/lang-liquid':
+        specifier: 6.3.4
+        version: 6.3.4
+      '@codemirror/language':
+        specifier: 6.13.1
+        version: 6.13.1
+      '@codemirror/lint':
+        specifier: 6.9.8
+        version: 6.9.8
+      '@codemirror/state':
+        specifier: 6.7.6
+        version: 6.7.6
+      '@codemirror/view':
+        specifier: 6.44.2
+        version: 6.44.2
+      '@earendil-works/pi-ai':
+        specifier: 1.1.0
+        version: 1.1.0(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(undici@6.29.1)(ws@8.23.1)(zod@4.6.6)
       '@fontsource-variable/newsreader':
         specifier: 5.3.0
         version: 5.3.0
+      '@playwright/test':
+        specifier: 1.61.0
+        version: 1.61.0
       '@tailwindcss/cli':
         specifier: 4.3.3
         version: 4.3.3
@@ -268,6 +298,12 @@ importers:
       '@types/pg':
         specifier: 8.15.5
         version: 8.15.5
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
       '@types/zip-stream':
         specifier: 7.0.0
         version: 7.0.0
@@ -280,6 +316,12 @@ importers:
       esbuild:
         specifier: 0.28.1
         version: 0.28.1
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3
@@ -454,79 +496,6 @@ importers:
       vitest:
         specifier: 4.1.12
         version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(@vitest/coverage-v8@4.1.12)(vite@8.3.8(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.0))
-
-  packages/studio:
-    dependencies:
-      '@vibelog/core':
-        specifier: workspace:*
-        version: link:../core
-      hono:
-        specifier: ^4.13.16
-        version: 4.13.23
-      zod:
-        specifier: 4.6.6
-        version: 4.6.6
-    devDependencies:
-      '@codemirror/commands':
-        specifier: 6.11.2
-        version: 6.11.2
-      '@codemirror/lang-css':
-        specifier: 6.3.1
-        version: 6.3.1
-      '@codemirror/lang-html':
-        specifier: 6.4.12
-        version: 6.4.12
-      '@codemirror/lang-json':
-        specifier: 6.0.2
-        version: 6.0.2
-      '@codemirror/lang-liquid':
-        specifier: 6.3.4
-        version: 6.3.4
-      '@codemirror/language':
-        specifier: 6.13.1
-        version: 6.13.1
-      '@codemirror/lint':
-        specifier: 6.9.8
-        version: 6.9.8
-      '@codemirror/state':
-        specifier: 6.7.6
-        version: 6.7.6
-      '@codemirror/view':
-        specifier: 6.44.2
-        version: 6.44.2
-      '@earendil-works/pi-ai':
-        specifier: 1.1.0
-        version: 1.1.0(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(undici@6.29.1)(ws@8.23.1)(zod@4.6.6)
-      '@hono/node-server':
-        specifier: ^1.19.18
-        version: 1.19.19(hono@4.13.23)
-      '@playwright/test':
-        specifier: 1.61.0
-        version: 1.61.0
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.13.3
-      '@types/react':
-        specifier: 19.3.3
-        version: 19.3.3
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.3)
-      esbuild:
-        specifier: 0.28.1
-        version: 0.28.1
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-      tsx:
-        specifier: ^4.19.4
-        version: 4.23.1
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
 
 packages:
 

@@ -24,7 +24,7 @@ import {
 } from '@vibelog/core';
 import { currentSequence, editorialRedesignSteps, scriptedAgentModel } from '@vibelog/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createStudioApp, type StudioUser } from '../src/server/index.js';
+import { createStudioApp, type StudioUser } from '../src/studio/index.js';
 
 const STUDIO = 'https://studio.example.com';
 const PREVIEW = 'https://preview.example.net';

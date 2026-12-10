@@ -51,12 +51,8 @@
       "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/*.ts", "scripts/*.mjs"],
       "ignoreDependencies": ["axe-core"]
     },
-    "packages/studio": {
-      "entry": ["src/server/index.ts", "src/client/main.tsx", "tests/**/*.test.ts", "scripts/*.ts"],
-      "project": ["src/**/*.{ts,tsx}", "tests/**/*.ts", "scripts/*.ts"]
-    },
     "packages/app": {
-      "entry": ["src/main.ts", "src/web-main.ts", "src/worker-main.ts", "src/migrate.ts", "src/browser/main.ts", "src/browser/analytics.ts", "src/styles/app.css", "scripts/*.ts", "tests/**/*.test.ts", "drizzle.config.ts"],
+      "entry": ["src/main.ts", "src/web-main.ts", "src/worker-main.ts", "src/migrate.ts", "src/browser/main.ts", "src/browser/analytics.ts", "src/studio-client/main.tsx", "src/studio-client/studio.css", "src/styles/app.css", "scripts/*.ts", "tests/**/*.test.ts", "drizzle.config.ts"],
       "project": ["src/**/*.{ts,tsx,css}", "scripts/*.ts", "tests/**/*.ts", "drizzle.config.ts"]
     },
     "packages/edge": {

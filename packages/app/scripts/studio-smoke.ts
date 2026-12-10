@@ -1,8 +1,8 @@
 // The Studio in Chromium, end to end: live edits, diagnostics, navigation, viewports, history,
 // the preview sandbox, preview/production parity, AI generations (with a scripted model) and
 // edit-to-preview latency.
-// Usage: tsx scripts/studio-smoke.ts [--samples <n>] [--json <file>]
-// The client must be built first (`pnpm --filter @vibelog/studio client:build`).
+// Usage: pnpm --filter @vibelog/app studio:smoke [--samples <n>] [--json <file>]
+// The script builds the clients first.
 import { createReadStream } from 'node:fs';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -18,7 +18,7 @@ import {
   responsiveRepairSteps,
   scriptedAgentModel,
 } from '@vibelog/core/testing';
-import { SITE_URL, startStudioHost, type StudioHost } from './host.js';
+import { SITE_URL, startStudioHost, type StudioHost } from './studio-host.js';
 
 const { values } = parseArgs({
   options: { samples: { type: 'string', default: '30' }, json: { type: 'string' } },

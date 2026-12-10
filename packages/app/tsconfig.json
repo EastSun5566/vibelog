@@ -17,5 +17,5 @@
     "tests",
     "scripts"
   ],
-  "exclude": ["dist", "coverage", "src/browser"]
+  "exclude": ["dist", "coverage", "src/browser", "src/studio-client"]
 }

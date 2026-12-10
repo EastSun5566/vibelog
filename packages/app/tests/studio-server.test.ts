@@ -12,8 +12,8 @@ import {
   type PreviewService,
 } from '@vibelog/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readFrameMessage, routeOf } from '../src/client/protocol.js';
-import { createPreviewApp, createStudioApp, type StudioUser } from '../src/server/index.js';
+import { readFrameMessage, routeOf } from '../src/studio-client/protocol.js';
+import { createPreviewApp, createStudioApp, type StudioUser } from '../src/studio/index.js';
 
 const STUDIO = 'https://studio.example.com';
 const PREVIEW = 'https://preview.example.net';

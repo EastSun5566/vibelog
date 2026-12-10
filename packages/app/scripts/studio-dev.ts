@@ -1,5 +1,5 @@
-// Runs a local Studio. Usage: pnpm --filter @vibelog/studio dev [synthetic-post-count]
-import { startStudioHost } from './host.js';
+// Runs a local Studio. Usage: pnpm --filter @vibelog/app studio:dev [synthetic-post-count]
+import { startStudioHost } from './studio-host.js';
 
 const posts = process.argv[2] ? Number(process.argv[2]) : undefined;
 // The scripted model streams at a readable pace so the progressive preview can be watched.

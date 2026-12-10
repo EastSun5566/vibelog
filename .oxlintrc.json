@@ -219,6 +219,27 @@
         "prefer-rest-params": "error",
         "prefer-spread": "error"
       }
+    },
+    {
+      "files": [
+        "packages/app/src/studio/**",
+        "packages/app/src/studio-client/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "../*"
+                ],
+                "message": "The Studio keeps to src/studio and src/studio-client: the server apps take what they need through their options, and the client is a separate bundle."
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

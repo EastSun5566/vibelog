@@ -2,7 +2,7 @@
   "name": "@vibelog/app",
   "version": "0.13.0",
   "private": true,
-  "description": "Hosted HackMD-to-Astro design editor",
+  "description": "Hosted VibeLog: the dashboard, the Studio and preview apps, and the background worker",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/EastSun5566/vibelog.git",
@@ -18,7 +18,7 @@
   "scripts": {
     "dev": "pnpm css:build && pnpm client:build && tsx --env-file=../../.env src/main.ts",
     "build": "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/drizzle dist/drizzle && pnpm css:build --minify && pnpm client:build --minify && cp ../../logo.svg dist/assets/logo.svg",
-    "client:build": "tsc -p tsconfig.client.json && node scripts/build-browser.ts",
+    "client:build": "tsc -p tsconfig.client.json && tsc -p tsconfig.studio-client.json && node scripts/build-browser.ts",
     "css:build": "tailwindcss -i src/styles/app.css -o dist/assets/app.css",
     "db:generate": "drizzle-kit generate --config drizzle.config.ts",
     "db:check": "drizzle-kit check --config drizzle.config.ts",
@@ -26,8 +26,10 @@
     "start:worker": "node dist/worker-main.js",
     "db:migrate": "node dist/migrate.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
-    "benchmark": "tsx scripts/benchmark.ts"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && tsc -p tsconfig.studio-client.json",
+    "benchmark": "tsx scripts/benchmark.ts",
+    "studio:dev": "pnpm client:build && tsx scripts/studio-dev.ts",
+    "studio:smoke": "pnpm client:build && tsx scripts/studio-smoke.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1121.0",
@@ -35,7 +37,6 @@
     "@hono/node-server": "^1.19.18",
     "@hono/zod-openapi": "1.6.3",
     "@vibelog/core": "workspace:*",
-    "@vibelog/studio": "workspace:*",
     "better-auth": "1.7.29",
     "drizzle-orm": "0.45.2",
     "hono": "^4.13.16",
@@ -45,14 +46,29 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-liquid": "6.3.4",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@earendil-works/pi-ai": "1.1.0",
     "@fontsource-variable/newsreader": "5.3.0",
+    "@playwright/test": "1.61.0",
     "@tailwindcss/cli": "4.3.3",
     "@types/node": "^24.0.0",
     "@types/pg": "8.15.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@types/zip-stream": "7.0.0",
     "basecoat-css": "1.0.2",
     "drizzle-kit": "0.31.10",
     "esbuild": "0.28.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tailwindcss": "4.3.3",
     "tsx": "^4.19.4",
     "typescript": "7.0.2"

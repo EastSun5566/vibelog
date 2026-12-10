@@ -4,7 +4,7 @@ Every number here comes from a script run on the machine named in its section; r
 compare, do not edit them by hand. Sections:
 
 - Engine: content, build and render (`packages/core/scripts/benchmark.ts`)
-- Studio: edit to visible preview, in a browser (`packages/studio/scripts/studio-smoke.ts`)
+- Studio: edit to visible preview, in a browser (`packages/app/scripts/studio-smoke.ts`)
 - Browser inspection (`packages/core/scripts/inspection-benchmark.ts`)
 - Application: sync, Studio and publish through the worker and Postgres
   (`packages/app/scripts/benchmark.ts`)
@@ -65,7 +65,7 @@ overhead (IPC and copying the workspace and context). *Cached* is a page cache h
 
 ## Studio: edit to visible preview
 
-Measured by `pnpm --filter @vibelog/studio smoke` (`packages/studio/scripts/studio-smoke.ts`).
+Measured by `pnpm --filter @vibelog/app studio:smoke` (`packages/app/scripts/studio-smoke.ts`).
 The Studio and the preview run locally on two origins, the editor in headless Chromium.
 
 - Each sample appends one CSS rule to `styles/theme.css` in the editor. The script then waits
