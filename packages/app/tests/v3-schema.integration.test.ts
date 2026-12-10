@@ -12,7 +12,6 @@ import {
   designRevisionsV3,
   designWorkspaces,
   publishedReleases,
-  themeRevisions,
   user,
 } from '../src/schema.js';
 import { legacyDesign } from './legacy-sync.js';
@@ -173,16 +172,9 @@ describe.skipIf(!url)('V3 schema', () => {
     ).toBe('accepted');
   });
 
-  it('records V3 releases completely and leaves V2 releases as they are', async () => {
+  it('records V3 releases completely and leaves releases from before V3 as they are', async () => {
     const snapshot = await addSnapshot(blogA);
     const revision = await addRevision(blogA);
-    const themeId = randomUUID();
-    await db.insert(themeRevisions).values({
-      id: themeId,
-      blogId: blogA,
-      config: legacyDesign,
-      description: 'test',
-    });
     const release = (values: Partial<typeof publishedReleases.$inferInsert>) =>
       db.insert(publishedReleases).values({
         id: randomUUID(),
@@ -196,18 +188,12 @@ describe.skipIf(!url)('V3 schema', () => {
       designRevisionV3Id: revision,
       manifestHash: hash('manifest'),
     };
-    expect(await violation(release({ themeRevisionId: themeId }))).toBe('accepted');
-    // A V2 release needs its theme and nothing of V3.
-    expect(await violation(release({}))).toBe(CHECK);
-    expect(await violation(release({ themeRevisionId: themeId, manifestHash: hash('x') }))).toBe(
-      CHECK,
-    );
-    // A V3 release needs all of V3 and no theme.
-    expect(await violation(release({ engineVersion: '3.0', themeRevisionId: themeId }))).toBe(
-      CHECK,
-    );
+    // A release from before V3 names nothing of V3.
+    expect(await violation(release({}))).toBe('accepted');
+    expect(await violation(release({ manifestHash: hash('x') }))).toBe(CHECK);
+    // A V3 release needs all of V3.
+    expect(await violation(release({ engineVersion: '3.0' }))).toBe(CHECK);
     expect(await violation(release(v3))).toBe('accepted');
-    expect(await violation(release({ ...v3, themeRevisionId: themeId }))).toBe(CHECK);
     expect(await violation(release({ ...v3, manifestHash: null }))).toBe(CHECK);
     expect(await violation(release({ ...v3, manifestHash: 'not-a-hash' }))).toBe(CHECK);
     const foreign = await addSnapshot(blogB);
@@ -242,7 +228,6 @@ describe.skipIf(!url)('V3 schema', () => {
       const release = await readyRelease(blogA);
       expect(release).toMatchObject({
         active: false,
-        themeRevisionId: null,
         engineVersion: '3.0',
         manifestHash: expect.stringMatching(/^[0-9a-f]{64}$/u) as unknown,
       });

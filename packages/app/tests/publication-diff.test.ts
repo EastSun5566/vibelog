@@ -28,8 +28,6 @@ const blog = (posts: SyncedPostSummary[], overrides: Partial<BlogRecord> = {}): 
   updatedAt: '2026-01-01T00:00:00.000Z',
   ...overrides,
   sourceArtifactId: overrides.sourceArtifactId ?? '55555555-5555-4555-8555-555555555555',
-  draftArtifactId: overrides.draftArtifactId ?? '66666666-6666-4666-8666-666666666666',
-  draftDesignRevisionId: overrides.draftDesignRevisionId ?? '33333333-3333-4333-8333-333333333333',
   contentProfile: overrides.contentProfile ?? {
     postCount: posts.length,
     tagCount: 0,
@@ -40,7 +38,7 @@ const blog = (posts: SyncedPostSummary[], overrides: Partial<BlogRecord> = {}): 
   },
   language: overrides.language ?? 'en',
 });
-/** The design both sides were built from; a release before V3 names a V2 theme revision. */
+/** The V3 design both sides were built from. */
 const designId = '33333333-3333-4333-8333-333333333333';
 const release = (
   source: BlogRecord,
@@ -48,17 +46,16 @@ const release = (
 ): PublishedReleaseRecord => ({
   id: '44444444-4444-4444-8444-444444444444',
   blogId: source.id,
-  themeRevisionId: designId,
   contentVersion: source.contentVersion,
   snapshot: createReleaseSnapshot(source),
   artifactId: '77777777-7777-4777-8777-777777777777',
   active: true,
-  engineVersion: null,
-  contentSnapshotId: null,
-  designRevisionV3Id: null,
-  manifestHash: null,
-  fileCount: null,
-  totalBytes: null,
+  engineVersion: '3.0',
+  contentSnapshotId: '88888888-8888-4888-8888-888888888888',
+  designRevisionV3Id: designId,
+  manifestHash: 'b'.repeat(64),
+  fileCount: 1,
+  totalBytes: 1,
   createdAt: '2026-01-01T00:00:00.000Z',
   ...overrides,
 });
@@ -150,6 +147,19 @@ describe('publication diff', () => {
     expect(
       calculatePublicationDiff(blog([post('one')]), designId, release(liveBlog)),
     ).toMatchObject({ mode: 'tracked', rebuilt: true });
+  });
+
+  it('counts the design as changed against a release from before V3', () => {
+    const draft = blog([post('one')]);
+    const v3 = release(draft);
+    expect(calculatePublicationDiff(draft, designId, v3)).toMatchObject({ themeChanged: false });
+    const v2 = release(draft, {
+      engineVersion: null,
+      contentSnapshotId: null,
+      designRevisionV3Id: null,
+      manifestHash: null,
+    });
+    expect(calculatePublicationDiff(draft, designId, v2)).toMatchObject({ themeChanged: true });
   });
 
   it('falls back safely for releases created before snapshot tracking', () => {

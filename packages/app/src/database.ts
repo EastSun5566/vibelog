@@ -10,13 +10,7 @@ import { previewNameKey } from './profile-preview.js';
 import * as schema from './schema.js';
 
 export type BlogState = 'syncing' | 'ready' | 'failed' | 'deleting';
-export type OperationType =
-  | 'sync'
-  | 'generate_design'
-  | 'apply_design'
-  | 'activate_design'
-  | 'publish'
-  | 'design_generation';
+export type OperationType = 'sync' | 'publish' | 'design_generation';
 export type OperationStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 export type OperationProgress =
   | { kind: 'indeterminate' }
@@ -48,8 +42,6 @@ export interface BlogRecord {
   state: BlogState;
   lastError: string | null;
   sourceArtifactId: string | null;
-  draftArtifactId: string | null;
-  draftDesignRevisionId: string | null;
   contentVersion: number;
   contentProfile: SourceProfile | null;
   contentManifest: SyncedPostSummary[] | null;
@@ -97,8 +89,6 @@ export interface ReleaseSnapshot {
 export interface PublishedReleaseRecord {
   id: string;
   blogId: string;
-  /** The V2 theme the release was built from; null for a V3 release. */
-  themeRevisionId: string | null;
   contentVersion: number;
   snapshot: ReleaseSnapshot | null;
   artifactId: string;
@@ -147,7 +137,6 @@ export interface OutboxRecord {
   message: OperationMessage;
 }
 export interface TransientCleanupResult {
-  previewSessions: number;
   operations: number;
   aiUsage: number;
   rateLimits: number;
@@ -193,14 +182,9 @@ export class BlogConnectionConflictError extends Error {
   }
 }
 export function canRecoverInitialSync(
-  blog: Pick<BlogRecord, 'state' | 'contentVersion' | 'sourceArtifactId' | 'draftArtifactId'>,
+  blog: Pick<BlogRecord, 'state' | 'contentVersion' | 'sourceArtifactId'>,
 ): boolean {
-  return (
-    blog.state !== 'deleting' &&
-    blog.contentVersion === 0 &&
-    !blog.sourceArtifactId &&
-    !blog.draftArtifactId
-  );
+  return blog.state !== 'deleting' && blog.contentVersion === 0 && !blog.sourceArtifactId;
 }
 export function blogStateVersion(blog: BlogRecord): string {
   return createHash('sha256')
@@ -208,8 +192,6 @@ export function blogStateVersion(blog: BlogRecord): string {
       JSON.stringify([
         blog.id,
         blog.sourceArtifactId,
-        blog.draftArtifactId,
-        blog.draftDesignRevisionId,
         blog.contentVersion,
         blog.state,
         blog.username,
@@ -1458,10 +1440,6 @@ export class AppDatabase {
           ),
         )
         .returning({ key: schema.agentRequests.key });
-      const previewSessions = await tx
-        .delete(schema.previewSessions)
-        .where(lte(schema.previewSessions.expiresAt, at))
-        .returning({ id: schema.previewSessions.tokenHash });
       const operations = await tx
         .delete(schema.operations)
         .where(
@@ -1480,7 +1458,6 @@ export class AppDatabase {
         .where(lt(schema.rateLimit.lastRequest, rateLimitCutoff))
         .returning({ id: schema.rateLimit.id });
       return {
-        previewSessions: previewSessions.length,
         operations: operations.length,
         aiUsage: aiUsage.length,
         rateLimits: rateLimits.length,

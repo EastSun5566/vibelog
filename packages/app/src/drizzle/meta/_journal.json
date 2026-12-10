@@ -85,6 +85,13 @@
       "when": 1796664646490,
       "tag": "0011_design_generation_operations",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796923072733,
+      "tag": "0012_retire_v2_design",
+      "breakpoints": true
     }
   ]
 }

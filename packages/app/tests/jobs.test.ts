@@ -3,7 +3,7 @@ import { PublishError } from '@vibelog/core';
 import { describe, expect, it, vi } from 'vitest';
 import { loadWorkerConfig } from '../src/config.js';
 import type { AppDatabase, BlogRecord, OperationRecord } from '../src/database.js';
-import { AppOperationExecutor, RetiredOperationError, operationPublicError } from '../src/jobs.js';
+import { AppOperationExecutor, operationPublicError } from '../src/jobs.js';
 import type { ArtifactStore } from '../src/ports/artifact-store.js';
 import type { V3Runtime } from '../src/v3/runtime.js';
 
@@ -20,8 +20,6 @@ const blog: BlogRecord = {
   state: 'ready',
   lastError: null,
   sourceArtifactId: 'source',
-  draftArtifactId: null,
-  draftDesignRevisionId: null,
   contentVersion: 1,
   contentProfile: null,
   contentManifest: [],
@@ -75,12 +73,6 @@ describe('operation public errors', () => {
       'Another release went live',
     );
     expect(operationPublicError('publish', new Error('disk on fire'))).not.toContain('disk');
-  });
-
-  it('tells the writer to retry an operation the V2 editor queued', () => {
-    expect(operationPublicError('generate_design', new RetiredOperationError())).toContain(
-      'earlier version of the editor',
-    );
   });
 });
 

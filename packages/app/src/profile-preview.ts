@@ -72,7 +72,6 @@ export interface ProfilePreviewRecord {
   sourceArtifactId: string | null;
   draftArtifactId: string | null;
   /** Built by the V2 builder: served no more, rebuilt on the next visit. */
-  legacyBuild: boolean;
   language: string | null;
   title: string | null;
   author: string | null;
@@ -111,7 +110,6 @@ function mapPreview(row: typeof schema.profilePreviews.$inferSelect): ProfilePre
     leaseExpiresAt: iso(row.leaseExpiresAt),
     sourceArtifactId: row.sourceArtifactId,
     draftArtifactId: row.draftArtifactId,
-    legacyBuild: row.design !== null,
     language: row.language,
     title: row.title,
     author: row.author,
@@ -144,11 +142,8 @@ export function previewVisitAction(
   if (!preview) return 'create';
   const now = at.getTime();
   const age = (value: string | null) => (value ? now - Date.parse(value) : Infinity);
-  // A preview the V2 builder made (it has a V2 design) is rebuilt by the V3 engine.
   if (preview.state === 'ready')
-    return preview.expiresAt && Date.parse(preview.expiresAt) > now && !preview.legacyBuild
-      ? 'serve'
-      : 'refresh';
+    return preview.expiresAt && Date.parse(preview.expiresAt) > now ? 'serve' : 'refresh';
   if (preview.state === 'failed')
     return age(preview.updatedAt) >= PREVIEW_TIMINGS.retryAfterFailureSeconds * 1000
       ? 'refresh'
@@ -329,9 +324,6 @@ export class ProfilePreviewStore {
           errorMessage: null,
           sourceArtifactId: result.sourceArtifactId,
           draftArtifactId: result.draftArtifactId,
-          // Built by the V3 engine with its default design; the V2 columns stay empty.
-          design: null,
-          designSource: null,
           language: result.language,
           title: result.title,
           author: result.author,

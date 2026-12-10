@@ -18,10 +18,7 @@ export type AgentNextAction =
   | { action: 'open_editor'; reason?: 'deletion_in_progress' | 'draft_recovery_required' };
 
 export function agentNextActions(
-  blog: Pick<
-    BlogRecord,
-    'state' | 'sourceArtifactId' | 'draftArtifactId' | 'contentVersion'
-  > | null,
+  blog: Pick<BlogRecord, 'state' | 'sourceArtifactId' | 'contentVersion'> | null,
   operationId: string | null,
 ): AgentNextAction[] {
   if (!blog) return [{ action: 'connect' }];

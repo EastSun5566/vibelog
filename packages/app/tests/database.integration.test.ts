@@ -36,10 +36,8 @@ import {
   blogs,
   operationOutbox,
   operations,
-  previewSessions,
   publishedReleases,
   rateLimit,
-  themeRevisions,
   user,
 } from '../src/schema.js';
 
@@ -336,21 +334,6 @@ describe.skipIf(!url)('PostgreSQL operation repository', () => {
         { id: randomUUID(), operationId: recentOperationId, payload: {}, dispatchedAt: at },
         { id: randomUUID(), operationId: activeOperationId, payload: {} },
       ]);
-      await database.db.insert(previewSessions).values([
-        {
-          tokenHash: `expired-${id}`,
-          userId: id,
-          blogId: blog.id,
-          expiresAt: new Date('2000-03-01T11:59:59.000Z'),
-        },
-        { tokenHash: `current-${id}`, userId: id, blogId: blog.id, expiresAt: at },
-        {
-          tokenHash: `future-${id}`,
-          userId: id,
-          blogId: blog.id,
-          expiresAt: new Date('2000-03-01T12:00:01.000Z'),
-        },
-      ]);
       await database.db.insert(aiDailyUsage).values([
         { usageDate: '2000-01-30', scope: 'user', subject: id, count: 1 },
         { usageDate: '2000-01-31', scope: 'global', subject: id, count: 1 },
@@ -371,7 +354,6 @@ describe.skipIf(!url)('PostgreSQL operation repository', () => {
       ]);
 
       expect(await database.pruneTransientData(at)).toMatchObject({
-        previewSessions: 2,
         operations: 1,
         aiUsage: 1,
         rateLimits: 1,
@@ -385,9 +367,6 @@ describe.skipIf(!url)('PostgreSQL operation repository', () => {
           .from(operationOutbox)
           .where(eq(operationOutbox.operationId, operation.id)),
       ).toHaveLength(0);
-      expect(
-        await database.db.select().from(previewSessions).where(eq(previewSessions.blogId, blog.id)),
-      ).toHaveLength(1);
       expect(
         await database.db.select().from(aiDailyUsage).where(eq(aiDailyUsage.subject, id)),
       ).toHaveLength(1);
@@ -955,8 +934,6 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       sourceArtifactId: source.id,
       contentProfile: emptyProfile,
     });
-    // A V2 draft artifact a blog synced before V3 may still point at.
-    const draft = await database.createArtifact(blog.id, 'draft');
     // A later failure must not make the existing draft look like a fresh account.
     await database.db.update(blogs).set({ state: 'failed' }).where(eq(blogs.id, blog.id));
     const readyContext = await context();
@@ -970,7 +947,6 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       })),
     });
     expect(JSON.stringify(readyContext)).not.toContain(source.id);
-    expect(JSON.stringify(readyContext)).not.toContain(draft.id);
     expect(await (await connect()).json()).toEqual({ status: 'unchanged' });
     expect((await connect({ ...input, hackmdUsername: 'other-profile' })).status).toBe(409);
     expect(await database.getActiveOperation(blog.id, id)).toBeNull();
@@ -978,25 +954,14 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       (await database.db.select().from(agentDailyUsage).where(eq(agentDailyUsage.subject, id)))[0]
         ?.count,
     ).toBe(1);
-    // V3 builds the draft from the source alone; without it, the editor must recover.
-    await database.db
-      .update(blogs)
-      .set({ sourceArtifactId: source.id, draftArtifactId: null })
-      .where(eq(blogs.id, blog.id));
-    expect(await context()).toMatchObject({
-      draftReady: true,
-      nextActions: (readyContext as { nextActions: unknown }).nextActions,
-    });
-    await database.db
-      .update(blogs)
-      .set({ sourceArtifactId: null, draftArtifactId: draft.id })
-      .where(eq(blogs.id, blog.id));
+    // V3 builds the draft from the source; without it, the editor must recover.
+    await database.db.update(blogs).set({ sourceArtifactId: null }).where(eq(blogs.id, blog.id));
     expect(await context()).toMatchObject({
       nextActions: [{ action: 'open_editor', reason: 'draft_recovery_required' }],
     });
     await database.db
       .update(blogs)
-      .set({ sourceArtifactId: source.id, draftArtifactId: draft.id })
+      .set({ sourceArtifactId: source.id })
       .where(eq(blogs.id, blog.id));
     await database.beginBlogDeletion(id);
     // Deletion releases the V3 draft state at once, so its content artifacts can go.
@@ -1321,8 +1286,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     for (const condition of [
       { state: 'failed' as const, contentVersion: 1 },
       { contentVersion: 0, sourceArtifactId: randomUUID() },
-      { sourceArtifactId: null, draftArtifactId: randomUUID() },
-      { draftArtifactId: null, state: 'deleting' as const },
+      { sourceArtifactId: null, state: 'deleting' as const },
     ]) {
       await database.db.update(blogs).set(condition).where(eq(blogs.id, blog.id));
       const current = await database.getBlog(blog.id);
@@ -1335,23 +1299,13 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     }
     await database.db
       .update(blogs)
-      .set({ state: 'failed', contentVersion: 0, sourceArtifactId: null, draftArtifactId: null })
+      .set({ state: 'failed', contentVersion: 0, sourceArtifactId: null })
       .where(eq(blogs.id, blog.id));
     const artifact = await database.createArtifact(blog.id, 'release');
-    // A V2 release from before V3 still locks the source.
-    const themeRevisionId = randomUUID();
-    await database.db.insert(themeRevisions).values({
-      id: themeRevisionId,
-      blogId: blog.id,
-      config: legacyDesign,
-      description: legacyDesign.description,
-      source: 'system',
-      active: true,
-    });
+    // A release from before V3 still locks the source.
     await database.db.insert(publishedReleases).values({
       id: randomUUID(),
       blogId: blog.id,
-      themeRevisionId,
       contentVersion: 0,
       artifactId: artifact.id,
       active: false,

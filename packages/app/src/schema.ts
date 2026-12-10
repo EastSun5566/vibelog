@@ -18,9 +18,6 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { SourceProfile } from '@vibelog/core';
 
-/** A design as V2 stored it. Nothing reads it any more; it is kept until the V2 data is dropped. */
-type LegacyDesign = Record<string, unknown>;
-
 const timestamps = {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -115,8 +112,6 @@ export const blogs = pgTable(
     state: text('state', { enum: ['syncing', 'ready', 'failed', 'deleting'] }).notNull(),
     lastError: text('last_error'),
     sourceArtifactId: uuid('source_artifact_id'),
-    draftArtifactId: uuid('draft_artifact_id'),
-    draftDesignRevisionId: uuid('draft_design_revision_id'),
     contentVersion: integer('content_version').notNull().default(0),
     contentProfile: jsonb('content_profile').$type<SourceProfile | null>(),
     contentManifest: jsonb('content_manifest').$type<unknown[] | null>(),
@@ -156,29 +151,6 @@ export const artifacts = pgTable(
     check('artifacts_state_check', sql`${table.state} in ('uploading','ready','cleanup_pending')`),
   ],
 );
-export const themeRevisions = pgTable(
-  'theme_revisions',
-  {
-    id: uuid('id').primaryKey(),
-    blogId: uuid('blog_id')
-      .notNull()
-      .references(() => blogs.id, { onDelete: 'cascade' }),
-    config: jsonb('config').$type<LegacyDesign>().notNull(),
-    prompt: text('prompt'),
-    description: text('description').notNull(),
-    source: text('source', { enum: ['system', 'ai', 'manual', 'agent'] })
-      .notNull()
-      .default('system'),
-    active: boolean('active').notNull().default(false),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    index('theme_revisions_blog_idx').on(table.blogId),
-    uniqueIndex('theme_revisions_one_active')
-      .on(table.blogId)
-      .where(sql`${table.active}`),
-  ],
-);
 export const operations = pgTable(
   'operations',
   {
@@ -189,17 +161,8 @@ export const operations = pgTable(
     blogId: uuid('blog_id')
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
-    type: text('type', {
-      // The design types are V2's; old rows keep them. `design_generation` runs a V3 agent run.
-      enum: [
-        'sync',
-        'generate_design',
-        'apply_design',
-        'activate_design',
-        'publish',
-        'design_generation',
-      ],
-    }).notNull(),
+    // `design_generation` runs a V3 design agent run.
+    type: text('type', { enum: ['sync', 'publish', 'design_generation'] }).notNull(),
     status: text('status', { enum: ['queued', 'running', 'succeeded', 'failed'] }).notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     result: jsonb('result').$type<Record<string, unknown> | null>(),
@@ -214,10 +177,7 @@ export const operations = pgTable(
       .on(table.blogId)
       .where(sql`${table.status} in ('queued','running')`),
     index('operations_claim_idx').on(table.status, table.leaseExpiresAt),
-    check(
-      'operations_type_check',
-      sql`${table.type} in ('sync','generate_design','apply_design','activate_design','publish','design_generation')`,
-    ),
+    check('operations_type_check', sql`${table.type} in ('sync','publish','design_generation')`),
     check(
       'operations_status_check',
       sql`${table.status} in ('queued','running','succeeded','failed')`,
@@ -247,8 +207,6 @@ export const publishedReleases = pgTable(
     blogId: uuid('blog_id')
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
-    /** The V2 theme a V2 release was built from. Null on V3 releases. */
-    themeRevisionId: uuid('theme_revision_id').references(() => themeRevisions.id),
     contentVersion: integer('content_version').notNull().default(0),
     snapshot: jsonb('snapshot').$type<Record<string, unknown> | null>(),
     artifactId: uuid('artifact_id')
@@ -278,11 +236,10 @@ export const publishedReleases = pgTable(
       columns: [table.blogId, table.designRevisionV3Id],
       foreignColumns: [designRevisionsV3.blogId, designRevisionsV3.id],
     }),
-    // A V2 release names its theme and nothing of V3; a V3 release names everything of V3 and
-    // no theme.
+    // A release from before V3 names nothing of V3; a V3 release names everything of V3.
     check(
       'published_releases_v3_check',
-      sql`case when ${table.engineVersion} is null then ${table.themeRevisionId} is not null and ${table.contentSnapshotId} is null and ${table.designRevisionV3Id} is null and ${table.manifestHash} is null else ${table.themeRevisionId} is null and ${table.contentSnapshotId} is not null and ${table.designRevisionV3Id} is not null and ${table.manifestHash} is not null and ${table.manifestHash} ~ '^[0-9a-f]{64}$' end`,
+      sql`case when ${table.engineVersion} is null then ${table.contentSnapshotId} is null and ${table.designRevisionV3Id} is null and ${table.manifestHash} is null else ${table.contentSnapshotId} is not null and ${table.designRevisionV3Id} is not null and ${table.manifestHash} is not null and ${table.manifestHash} ~ '^[0-9a-f]{64}$' end`,
     ),
     uniqueIndex('published_releases_one_active')
       .on(table.blogId)
@@ -392,18 +349,6 @@ export const blogV3State = pgTable(
     }),
   ],
 );
-export const previewSessions = pgTable('preview_sessions', {
-  tokenHash: text('token_hash').primaryKey(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => user.id, { onDelete: 'cascade' }),
-  blogId: uuid('blog_id')
-    .notNull()
-    .references(() => blogs.id, { onDelete: 'cascade' }),
-  themeConfig: jsonb('theme_config').$type<LegacyDesign | null>(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
 /**
  * V3 Studio sessions (the engine's `PreviewSession`). The whole session is one JSON value,
  * replaced by compare-and-swap on `version`; the token hash is the preview URL's capability.
@@ -516,8 +461,6 @@ export const profilePreviews = pgTable(
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
     sourceArtifactId: uuid('source_artifact_id'),
     draftArtifactId: uuid('draft_artifact_id'),
-    design: jsonb('design').$type<LegacyDesign | null>(),
-    designSource: text('design_source', { enum: ['preset', 'ai'] }),
     language: text('language'),
     title: text('title'),
     author: text('author'),
@@ -532,10 +475,6 @@ export const profilePreviews = pgTable(
     check(
       'profile_previews_state_check',
       sql`${table.state} in ('queued','building','ready','failed')`,
-    ),
-    check(
-      'profile_previews_design_source_check',
-      sql`${table.designSource} is null or ${table.designSource} in ('preset','ai')`,
     ),
   ],
 );
