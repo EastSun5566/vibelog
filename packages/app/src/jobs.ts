@@ -1,8 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HackMdSource, createSourceSnapshot, isHackMdSourceError } from '@vibelog/core';
-import type { ContentSource } from '@vibelog/core';
+import { HackMdSource, createSourceSnapshot, isHackMdSourceError } from '@vibelog/engine';
+import type { ContentSource } from '@vibelog/engine';
 import { PublishError } from '@vibelog/engine';
 import { parseSyncOperationPayload } from './blog-sync.js';
 import type { OperationRuntimeConfig } from './config.js';

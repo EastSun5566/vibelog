@@ -16,7 +16,10 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { BlogDesignSpecV2, ContentProfile } from '@vibelog/core';
+import type { SourceProfile } from '@vibelog/engine';
+
+/** A design as V2 stored it. Nothing reads it any more; it is kept until the V2 data is dropped. */
+type LegacyDesign = Record<string, unknown>;
 
 const timestamps = {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -115,7 +118,7 @@ export const blogs = pgTable(
     draftArtifactId: uuid('draft_artifact_id'),
     draftDesignRevisionId: uuid('draft_design_revision_id'),
     contentVersion: integer('content_version').notNull().default(0),
-    contentProfile: jsonb('content_profile').$type<ContentProfile | null>(),
+    contentProfile: jsonb('content_profile').$type<SourceProfile | null>(),
     contentManifest: jsonb('content_manifest').$type<unknown[] | null>(),
     lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
     /** Set when the writer proved they own the HackMD account with one of its API tokens. */
@@ -160,7 +163,7 @@ export const themeRevisions = pgTable(
     blogId: uuid('blog_id')
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
-    config: jsonb('config').$type<BlogDesignSpecV2>().notNull(),
+    config: jsonb('config').$type<LegacyDesign>().notNull(),
     prompt: text('prompt'),
     description: text('description').notNull(),
     source: text('source', { enum: ['system', 'ai', 'manual', 'agent'] })
@@ -397,7 +400,7 @@ export const previewSessions = pgTable('preview_sessions', {
   blogId: uuid('blog_id')
     .notNull()
     .references(() => blogs.id, { onDelete: 'cascade' }),
-  themeConfig: jsonb('theme_config').$type<BlogDesignSpecV2 | null>(),
+  themeConfig: jsonb('theme_config').$type<LegacyDesign | null>(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -513,12 +516,12 @@ export const profilePreviews = pgTable(
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
     sourceArtifactId: uuid('source_artifact_id'),
     draftArtifactId: uuid('draft_artifact_id'),
-    design: jsonb('design').$type<BlogDesignSpecV2 | null>(),
+    design: jsonb('design').$type<LegacyDesign | null>(),
     designSource: text('design_source', { enum: ['preset', 'ai'] }),
     language: text('language'),
     title: text('title'),
     author: text('author'),
-    contentProfile: jsonb('content_profile').$type<ContentProfile | null>(),
+    contentProfile: jsonb('content_profile').$type<SourceProfile | null>(),
     errorMessage: text('error_message'),
     generatedAt: timestamp('generated_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),

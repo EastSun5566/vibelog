@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HackMdSource, createSourceSnapshot } from '@vibelog/core';
-import type { ContentSource } from '@vibelog/core';
+import { HackMdSource, createSourceSnapshot } from '@vibelog/engine';
+import type { ContentSource } from '@vibelog/engine';
 import {
   buildSite,
   createContentSnapshot,

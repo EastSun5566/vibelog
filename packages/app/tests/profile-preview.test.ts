@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ContentSourceName, HackMdSourceError } from '@vibelog/core';
-import type { ContentSource } from '@vibelog/core';
+import { ContentSourceName, HackMdSourceError } from '@vibelog/engine';
+import type { ContentSource } from '@vibelog/engine';
 import { createRenderer } from '@vibelog/engine';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactStore } from '../src/ports/artifact-store.js';

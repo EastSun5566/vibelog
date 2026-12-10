@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { HackMdNoteCache } from '@vibelog/core';
+import type { HackMdNoteCache } from '@vibelog/engine';
 import type { ArtifactStore } from './ports/artifact-store.js';
 import { previewNameKey } from './profile-preview.js';
 

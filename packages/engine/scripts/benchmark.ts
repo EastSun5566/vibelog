@@ -2,7 +2,6 @@
 // results to docs/benchmarks.md. Each size runs in its own process so peak RSS is per size.
 // Usage: tsx scripts/benchmark.ts            (all sizes, writes the report)
 //        tsx scripts/benchmark.ts --size 100 (one size, prints JSON)
-//        tsx scripts/benchmark.ts --v2 100   (the current Astro build on the same posts, prints JSON)
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { cpus, totalmem, tmpdir } from 'node:os';
@@ -21,7 +20,7 @@ import {
   type Renderer,
   type RenderPageInput,
 } from '../src/index.js';
-import { syntheticContent, syntheticPost } from '../src/testing/synthetic.js';
+import { syntheticContent } from '../src/testing/synthetic.js';
 
 const SIZES = [10, 100, 1000];
 const RENDER_SAMPLES = 200;
@@ -194,63 +193,11 @@ async function build(
   }
 }
 
-/** The V2 baseline: core's Astro build of the same synthetic posts, from a frozen source artifact. */
-async function measureV2(size: number): Promise<{ size: number; buildMs: number }> {
-  const { ContentSourceName, DEFAULT_DESIGN_V2, buildBlog, createDevBuilder, writeSourceSnapshot } =
-    await import('@vibelog/core');
-  const work = await mkdtemp(join(tmpdir(), 'vibelog-benchmark-v2-'));
-  try {
-    const posts = Array.from({ length: size }, (_, index) => {
-      const post = syntheticPost(index + 1);
-      return {
-        id: post.slug,
-        slug: post.slug,
-        title: post.title,
-        date: post.publishedAt,
-        tags: post.tags.map((tag) => tag.name),
-        content: post.markdown,
-      };
-    });
-    await writeFile(
-      join(work, 'vibelog.config.json'),
-      JSON.stringify({
-        site: { title: 'Benchmark', description: 'Benchmark', language: 'zh-Hant' },
-      }),
-    );
-    const builder = createDevBuilder({
-      root: work,
-      contentSource: {
-        name: ContentSourceName.HACKMD,
-        getPosts: () => Promise.resolve({ posts }),
-        getAuthor: () => Promise.resolve({ name: 'Author', bio: 'Bio' }),
-      },
-    });
-    await builder.prepare({ installDependencies: false });
-    await writeSourceSnapshot(
-      builder.vibelogDir,
-      join(work, 'source'),
-      await builder.fetchContent({ excludedSlugs: [] }),
-    );
-    const build = await time(() =>
-      buildBlog({
-        sourceDir: join(work, 'source'),
-        design: DEFAULT_DESIGN_V2,
-        workDir: join(work, 'compile'),
-        outDir: join(work, 'compile', 'dist'),
-        site: SITE,
-      }),
-    );
-    return { size, buildMs: build.ms };
-  } finally {
-    await rm(work, { recursive: true, force: true });
-  }
-}
-
-function runChild(flag: '--size' | '--v2', size: number): unknown {
+function runChild(size: number): unknown {
   // Each measurement runs in a fresh process (through tsx, like this one) so peak RSS is per size.
   const json = execFileSync(
     process.execPath,
-    [...process.execArgv, import.meta.filename, flag, String(size)],
+    [...process.execArgv, import.meta.filename, '--size', String(size)],
     {
       encoding: 'utf8',
     },
@@ -259,20 +206,12 @@ function runChild(flag: '--size' | '--v2', size: number): unknown {
 }
 
 const sizeFlag = process.argv.indexOf('--size');
-const v2Flag = process.argv.indexOf('--v2');
 if (sizeFlag !== -1) {
   console.log(JSON.stringify(await measure(Number(process.argv[sizeFlag + 1]))));
-} else if (v2Flag !== -1) {
-  console.log(JSON.stringify(await measureV2(Number(process.argv[v2Flag + 1]))));
 } else {
   const rows = SIZES.map((size) => {
-    const row = {
-      ...(runChild('--size', size) as Row),
-      v2BuildMs: (runChild('--v2', size) as { buildMs: number }).buildMs,
-    };
-    console.error(
-      `${String(size)} posts: V3 build ${row.buildMs.toFixed(0)} ms, V2 build ${row.v2BuildMs.toFixed(0)} ms`,
-    );
+    const row = runChild(size) as Row;
+    console.error(`${String(size)} posts: build ${row.buildMs.toFixed(0)} ms`);
     return row;
   });
   const fixed = (value: number, digits = 1) => value.toFixed(digits);
@@ -333,14 +272,6 @@ ${rows
       `| ${String(row.size)} | ${fixed(row.processStartMs, 0)} | ${fixed(row.postP50, 2)} / ${fixed(row.postP95, 2)} | ${fixed(row.homeP50, 2)} / ${fixed(row.homeP95, 2)} | ${fixed(row.inlinePostP50, 2)} / ${fixed(row.inlinePostP95, 2)} | ${fixed(row.cachedP50, 3)} / ${fixed(row.cachedP95, 3)} |`,
   )
   .join('\n')}
-
-### Against the current V2 (Astro) build
-
-Same synthetic posts. V2 converts Markdown inside its Astro build, so its time compares with V3's content snapshot plus full build; after a design-only change V3 reuses the snapshot and only the full build runs again. V2 renders in a forked process, so its memory is not comparable and is not reported.
-
-| Posts | V2 Astro build (ms) | V3 snapshot + build (ms) | V3 build, snapshot reused (ms) |
-| ---: | ---: | ---: | ---: |
-${rows.map((row) => `| ${String(row.size)} | ${fixed(row.v2BuildMs, 0)} | ${fixed(row.contentMs + row.buildMs, 0)} | ${fixed(row.buildMs, 0)} |`).join('\n')}
 
 ### Notes
 

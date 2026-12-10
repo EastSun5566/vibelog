@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, eq, sql } from 'drizzle-orm';
-import { DEFAULT_DESIGN_V2 } from '@vibelog/core';
 import {
   AppDatabase,
   BlogAddressTakenError,
@@ -27,7 +26,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { jsonError, requestContext } from '../src/http.js';
-import { completeLegacySync, emptyProfile } from './legacy-sync.js';
+import { completeLegacySync, emptyProfile, legacyDesign } from './legacy-sync.js';
 import { agentDailyUsage, agentGrants, agentPairings, agentRequests } from '../src/schema.js';
 import { handleOperationTask } from '../src/adapters/cloud-tasks-transport.js';
 import {
@@ -774,7 +773,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     const retired = await router.request('/design/validate', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ design: DEFAULT_DESIGN_V2 }),
+      body: JSON.stringify({ design: legacyDesign }),
     });
     expect(retired.status).toBe(400);
     expect(await retired.json()).toHaveProperty('error.code', 'invalid_input');
@@ -1344,8 +1343,8 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     await database.db.insert(themeRevisions).values({
       id: themeRevisionId,
       blogId: blog.id,
-      config: DEFAULT_DESIGN_V2,
-      description: DEFAULT_DESIGN_V2.description,
+      config: legacyDesign,
+      description: legacyDesign.description,
       source: 'system',
       active: true,
     });

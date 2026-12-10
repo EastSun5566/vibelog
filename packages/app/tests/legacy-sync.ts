@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import type { ContentProfile } from '@vibelog/core';
+import type { SourceProfile } from '@vibelog/engine';
 import type { AppDatabase, SyncedPostSummary } from '../src/database.js';
 import { artifacts, blogs } from '../src/schema.js';
 
@@ -14,7 +14,7 @@ export async function completeLegacySync(
   metadata: {
     title: string;
     sourceArtifactId: string;
-    contentProfile: ContentProfile;
+    contentProfile: SourceProfile;
     contentManifest?: SyncedPostSummary[];
   },
 ): Promise<void> {
@@ -40,7 +40,7 @@ export async function completeLegacySync(
   await database.completeOperation(lease, {});
 }
 
-export const emptyProfile: ContentProfile = {
+export const emptyProfile: SourceProfile = {
   postCount: 0,
   tagCount: 0,
   averageLength: 'short',
@@ -48,3 +48,6 @@ export const emptyProfile: ContentProfile = {
   imageUsage: 'none',
   mathUsage: 'none',
 };
+
+/** A design as V2 stored it, for rows written before V3. */
+export const legacyDesign = { version: 2, description: 'A V2 design' };

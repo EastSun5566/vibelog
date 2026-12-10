@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { markdownPlugins, markdownShikiConfig } from '@vibelog/core/markdown-pipeline';
 import GithubSlugger from 'github-slugger';
 import type { Element, ElementContent, Root, RootContent } from 'hast';
 import { toText } from 'hast-util-to-text';
@@ -17,7 +16,8 @@ import {
   type HighlighterGeneric,
   type ShikiTransformer,
 } from 'shiki';
-import { unified, type PluggableList } from 'unified';
+import { unified } from 'unified';
+import { markdownPlugins, markdownShikiConfig } from './plugins.js';
 import type { Heading } from './types.js';
 
 /** Class on every highlighted code block; designs and platform CSS style code through it. */
@@ -48,7 +48,7 @@ type Highlighter = HighlighterGeneric<BundledLanguage, BundledTheme>;
  * Same markup as V2's Astro build apart from the block class, so posts look the same.
  */
 function rehypeShiki(highlighter: Highlighter) {
-  const transformers = markdownShikiConfig.transformers ?? [];
+  const transformers = markdownShikiConfig.transformers;
   const blockClass: ShikiTransformer = {
     name: 'vibelog-code-block',
     pre(node) {
@@ -94,7 +94,7 @@ function rehypeShiki(highlighter: Highlighter) {
         toText(code, { whitespace: 'pre' }).replace(/(?:\r\n|\r|\n)$/u, ''),
         {
           lang,
-          themes: markdownShikiConfig.themes as Record<string, BundledTheme>,
+          themes: markdownShikiConfig.themes,
           defaultColor: false,
           meta: typeof meta === 'string' && meta ? { __raw: meta } : undefined,
           transformers: [blockClass, ...transformers],
@@ -179,7 +179,7 @@ let highlighterPromise: Promise<Highlighter> | undefined;
 /** One Shiki instance per process: themes are fixed and languages load on first use. */
 function sharedHighlighter(): Promise<Highlighter> {
   highlighterPromise ??= createHighlighter({
-    themes: Object.values(markdownShikiConfig.themes ?? {}) as BundledTheme[],
+    themes: Object.values(markdownShikiConfig.themes),
     langs: [],
   });
   return highlighterPromise;
@@ -230,14 +230,14 @@ export async function createMarkdownPipeline(): Promise<MarkdownPipeline> {
         // V2 applied GFM twice: Astro's default, then the shared list's `singleTilde: false`.
         .use(remarkGfm)
         .use(remarkSmartypants)
-        .use((markdownPlugins.remarkPlugins ?? []) as PluggableList)
+        .use(markdownPlugins.remarkPlugins)
         .use(remarkRehype, {
           allowDangerousHtml: true,
           passThrough: [],
           ...markdownPlugins.remarkRehype,
         })
         .use(rehypeShiki(highlighter))
-        .use((markdownPlugins.rehypePlugins ?? []) as PluggableList)
+        .use(markdownPlugins.rehypePlugins)
         .use(rehypeSyntaxClasses(used))
         .use(rehypeHeadingIds(headings))
         .use(rehypeRaw)

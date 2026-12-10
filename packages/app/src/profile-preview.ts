@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
-import type { ContentProfile } from '@vibelog/core';
-import { contentProfileSchema } from '@vibelog/core';
+import { sourceProfileSchema, type SourceProfile } from '@vibelog/engine';
 import { z } from 'zod';
 import type { AppDatabase } from './database.js';
 import * as schema from './schema.js';
@@ -77,7 +76,7 @@ export interface ProfilePreviewRecord {
   language: string | null;
   title: string | null;
   author: string | null;
-  contentProfile: ContentProfile | null;
+  contentProfile: SourceProfile | null;
   errorMessage: string | null;
   generatedAt: string | null;
   expiresAt: string | null;
@@ -89,7 +88,7 @@ export interface CompletedPreview {
   language: string;
   title: string;
   author: string;
-  contentProfile: ContentProfile;
+  contentProfile: SourceProfile;
 }
 export class PreviewLeaseLostError extends Error {
   constructor() {
@@ -116,7 +115,7 @@ function mapPreview(row: typeof schema.profilePreviews.$inferSelect): ProfilePre
     language: row.language,
     title: row.title,
     author: row.author,
-    contentProfile: row.contentProfile ? contentProfileSchema.parse(row.contentProfile) : null,
+    contentProfile: row.contentProfile ? sourceProfileSchema.parse(row.contentProfile) : null,
     errorMessage: row.errorMessage,
     generatedAt: iso(row.generatedAt),
     expiresAt: iso(row.expiresAt),

@@ -34,7 +34,6 @@
     "@google-cloud/tasks": "7.0.0",
     "@hono/node-server": "^1.19.18",
     "@hono/zod-openapi": "1.6.3",
-    "@vibelog/core": "workspace:*",
     "@vibelog/engine": "workspace:*",
     "@vibelog/studio": "workspace:*",
     "better-auth": "1.7.29",

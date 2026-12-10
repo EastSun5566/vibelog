@@ -1,4 +1,4 @@
-import { getAiProviderNames } from '@vibelog/core';
+import { getAiProviderNames } from '@vibelog/engine';
 import type { MaintenanceStage } from './maintenance.js';
 
 export interface S3ObjectStoreConfig {

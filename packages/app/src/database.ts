@@ -2,8 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import type { ContentProfile } from '@vibelog/core';
-import { contentProfileSchema } from '@vibelog/core';
+import { sourceProfileSchema, type SourceProfile } from '@vibelog/engine';
 import { z } from 'zod';
 import { parseSyncOperationPayload } from './blog-sync.js';
 import type { OperationMessage } from './ports/operation-queue.js';
@@ -52,7 +51,7 @@ export interface BlogRecord {
   draftArtifactId: string | null;
   draftDesignRevisionId: string | null;
   contentVersion: number;
-  contentProfile: ContentProfile | null;
+  contentProfile: SourceProfile | null;
   contentManifest: SyncedPostSummary[] | null;
   lastSyncedAt: string | null;
   /** When the writer proved they own the HackMD account; null for older blogs. */
@@ -264,7 +263,7 @@ const releaseSnapshotSchema = z.object({
 const iso = (value: Date | null) => value?.toISOString() ?? null;
 const mapBlog = (row: typeof schema.blogs.$inferSelect): BlogRecord => ({
   ...row,
-  contentProfile: row.contentProfile ? contentProfileSchema.parse(row.contentProfile) : null,
+  contentProfile: row.contentProfile ? sourceProfileSchema.parse(row.contentProfile) : null,
   contentManifest: row.contentManifest ? contentManifestSchema.parse(row.contentManifest) : null,
   lastSyncedAt: iso(row.lastSyncedAt),
   hackmdVerifiedAt: iso(row.hackmdVerifiedAt),
@@ -979,7 +978,7 @@ export class AppDatabase {
       language: string;
       sourceArtifactId: string;
       contentSnapshotId: string;
-      contentProfile: ContentProfile;
+      contentProfile: SourceProfile;
       contentManifest: SyncedPostSummary[];
     },
     result: Record<string, unknown>,
@@ -987,7 +986,7 @@ export class AppDatabase {
     const manifest = contentManifestSchema
       .parse(metadata.contentManifest)
       .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.slug.localeCompare(b.slug));
-    const profile = contentProfileSchema.parse(metadata.contentProfile);
+    const profile = sourceProfileSchema.parse(metadata.contentProfile);
     await this.db.transaction(async (tx) => {
       const [operation] = await tx
         .select()

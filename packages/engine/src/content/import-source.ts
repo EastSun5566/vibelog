@@ -1,7 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { validateSourceSnapshot } from '@vibelog/core';
-import { parseFrontMatter } from '@vibelog/core/frontmatter';
+import { parseFrontMatter } from '../source/frontmatter.js';
+import { validateSourceSnapshot } from '../source/snapshot.js';
 import { z } from 'zod';
 import { hashJson, sha256 } from '../shared/hash.js';
 import {
@@ -46,7 +46,7 @@ export interface RawContent {
 
 /**
  * Reads a frozen source artifact as the app stores it today (`source.json` plus
- * `content/blog/*.md` and `content/author.md`, written by core's `writeSourceSnapshot`).
+ * `content/blog/*.md` and `content/author.md`, written by `createSourceSnapshot`).
  */
 export async function readSourceArtifact(directory: string): Promise<RawContent> {
   const source = validateSourceSnapshot(

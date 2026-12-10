@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { eq, like } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ContentSourceName } from '@vibelog/core';
+import { ContentSourceName } from '@vibelog/engine';
 import { CONTENT_SECURITY_POLICY } from '@vibelog/engine';
 import { FilesystemArtifactStore } from '../src/adapters/filesystem-artifact-store.js';
 import { loadAppConfig } from '../src/config.js';

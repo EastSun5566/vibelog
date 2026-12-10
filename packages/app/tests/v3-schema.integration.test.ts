@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_DESIGN_V2 } from '@vibelog/core';
 import { AppDatabase } from '../src/database.js';
 import {
   artifacts,
@@ -16,6 +15,7 @@ import {
   themeRevisions,
   user,
 } from '../src/schema.js';
+import { legacyDesign } from './legacy-sync.js';
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -180,7 +180,7 @@ describe.skipIf(!url)('V3 schema', () => {
     await db.insert(themeRevisions).values({
       id: themeId,
       blogId: blogA,
-      config: DEFAULT_DESIGN_V2,
+      config: legacyDesign,
       description: 'test',
     });
     const release = (values: Partial<typeof publishedReleases.$inferInsert>) =>

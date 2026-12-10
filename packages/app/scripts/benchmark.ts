@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { ContentSourceName, type ContentSource } from '@vibelog/core';
+import { ContentSourceName, type ContentSource } from '@vibelog/engine';
 import { syntheticPost } from '@vibelog/engine/testing';
 import { FilesystemArtifactStore } from '../src/adapters/filesystem-artifact-store.js';
 import { loadWorkerConfig } from '../src/config.js';

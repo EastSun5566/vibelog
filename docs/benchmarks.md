@@ -53,16 +53,6 @@ overhead (IPC and copying the workspace and context). *Cached* is a page cache h
 | 100 | 215 | 1.61 / 2.49 | 1.58 / 2.16 | 1.03 / 1.62 | 0.015 / 0.020 |
 | 1000 | 219 | 1.53 / 2.19 | 1.69 / 2.09 | 1.17 / 1.46 | 0.014 / 0.017 |
 
-### Against the current V2 (Astro) build
-
-Same synthetic posts. V2 converts Markdown inside its Astro build, so its time compares with V3's content snapshot plus full build; after a design-only change V3 reuses the snapshot and only the full build runs again. V2 renders in a forked process, so its memory is not comparable and is not reported.
-
-| Posts | V2 Astro build (ms) | V3 snapshot + build (ms) | V3 build, snapshot reused (ms) |
-| ---: | ---: | ---: | ---: |
-| 10 | 2138 | 965 | 728 |
-| 100 | 2992 | 1545 | 901 |
-| 1000 | 11017 | 7800 | 4007 |
-
 ### Notes
 
 - *Content snapshot*: Markdown to HTML (Shiki, KaTeX, HackMD syntax), text, headings and tags for every post. Done once per content import, not per render.

@@ -19,6 +19,8 @@ export type {
   GenerationStore,
 } from './generation.js';
 export { createAgentModel } from './model.js';
+export { AiProviderRequestError, getAiProviderNames } from './providers.js';
+export type { AiProviderFailureKind } from './providers.js';
 export type { AgentModel } from './model.js';
 export { contentProfile, routeContext } from './profile.js';
 export type { ContentProfile } from './profile.js';

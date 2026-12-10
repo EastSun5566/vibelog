@@ -1,10 +1,10 @@
 import type { AssistantMessageEventStream, Context, Models } from '@earendil-works/pi-ai';
-import { aiRequest, resolveAiModel, type AiProviderRequestError } from '@vibelog/core';
+import { aiRequest, resolveAiModel, type AiProviderRequestError } from './providers.js';
 
 /**
- * One model the design agent talks to. It wraps the provider adapter VibeLog already uses
- * (`@earendil-works/pi-ai` through `@vibelog/core`): provider names, keyless Ollama, request
- * options and error classification come from there.
+ * One model the design agent talks to, through `@earendil-works/pi-ai` with VibeLog's provider
+ * settings (`providers.ts`): provider names, keyless Ollama, request options and error
+ * classification.
  */
 export interface AgentModel {
   provider: string;
