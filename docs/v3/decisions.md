@@ -797,3 +797,59 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   - A side channel outside the event log: it would not survive the web and worker split
     (ADR-023).
 
+
+## ADR-031 (proposed): `apply_changes` takes its changes as one text, so file text streams
+
+- **Status**: prototype behind `GenerationServiceOptions.patchFormat` (off). Not adopted.
+- **Context**: ADR-030 measured that OpenCode Go streams top-level string arguments but sends
+  the `changes` array whole when the call ends, so the Studio shows nothing while the model
+  writes a change.
+- **Prototype**: `apply_changes` takes `expectedSequence` and one `patch` string:
+
+  ```text
+  *** write styles/theme.css
+  :root { --bg: #f6f1e7; }
+  *** replace templates/home.liquid
+  *** old
+  <main>
+  *** new
+  <main class="journal">
+  *** delete styles/old.css
+  ```
+
+  - Only whole lines in exactly these forms are markers. A write's content is the lines up to
+    the next file marker, ending with a newline; a replace's texts are the lines between its
+    markers, without the final newline.
+  - `parsePatch` turns it into the same `WorkspaceChange`s, so validation and transactions are
+    unchanged. A patch it cannot read is an `apply_changes` error that changes nothing.
+  - The change stream parses the partial patch and counts a marker only once its line ends, so
+    a half-written path is never sent. `file.delta` is unchanged.
+  - Limitation: a file line that is exactly a marker (`*** new`, `*** write a.css`) cannot be
+    written.
+- **Measured** (2026-12-11, `scripts/patch-format-benchmark.ts`, OpenCode Go with
+  `glm-5.3-flash`, strategy `tools`, memory event store, so without the ~0.3 s Neon append per
+  event; one run per prompt and form). "First change seen" is the first `file.delta` for the
+  patch form and the first preview for JSON, which sent no `file.delta` in any run.
+
+  | Prompt | First change seen, JSON → patch (s) | First preview (s) | Total (s) |
+  | --- | ---: | ---: | ---: |
+  | Calm editorial, serif headings, warm paper | 25.7 → 5.3 | 25.7 → 24.7 | 28.8 → 27.2 |
+  | Warm, earthy palette | 16.7 → 4.3 | 16.7 → 7.4 | 24.8 → 11.8 |
+  | Home page as a two-column card grid | 13.2 → 4.6 | 13.2 → 9.9 | 15.2 → 11.1 |
+  | Horizontal header navigation | 11.2 → 9.6 | 11.2 → 13.6 | 13.0 → 15.4 |
+  | Swiss-style magazine, bold masthead | 168.0 → 95.2 | 168.0 → 142.3 | 172.4 → 148.1 |
+
+  - Medians, JSON → patch: first change seen 16.7 → 5.3 s; first preview 16.7 → 13.6 s; total
+    24.8 → 15.4 s. Under 15 s: 2 of 5 → 4 of 5.
+  - All 10 runs completed; 0 rejected `apply_changes` calls and 0 unreadable patches; the
+    independent browser check (2 routes × 3 widths) found 0 errors in every result. Output
+    tokens 17,364 → 14,786 in total (no JSON escaping).
+  - In the masthead run the model read for 3 model calls before writing, so the patch form
+    showed its first change only at 95 s: it helps only once the model writes.
+  - Looking at the 1440 px home pages side by side: four pairs are of similar quality. In the
+    card-grid run the patch result put the "文章" section heading into the grid as its first
+    cell; the browser check does not catch this. One run each cannot say whether the form
+    made that more likely.
+- **Open before adopting**: repeat runs (variance between runs is large), the same check with
+  the other configured providers, and whether to keep the JSON form for agents of the Agent
+  API.
