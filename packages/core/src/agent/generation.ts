@@ -221,6 +221,8 @@ export interface GenerationServiceOptions {
   inspector?: Inspector;
   /** Default: `tools-and-inspection` with an inspector, `tools` without. */
   strategy?: GenerationStrategy;
+  /** Offers `apply_changes` in its text form (ADR-031 prototype). */
+  patchFormat?: boolean;
   /**
    * Hands a started generation to another process (a worker), which runs it with `execute`.
    * Without it, `start` runs the generation in this process.
@@ -487,6 +489,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
     const tools = agentTools({
       inspection: strategy === 'tools-and-inspection',
       singleShot: strategy === 'single-shot',
+      patch: options.patchFormat ?? false,
     });
 
     let text = '';

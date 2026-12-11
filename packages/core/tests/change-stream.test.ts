@@ -223,4 +223,27 @@ describe('streaming file changes', () => {
     }
     expect(deltas).toHaveLength(3);
   });
+  it('reads the text form of apply_changes as the model writes it', () => {
+    const deltas: FileDelta[] = [];
+    const stream = createChangeStream({ emit: (delta) => deltas.push(delta), intervalMs: 10 });
+    const css = ':root {\n  --accent: #b91c1c;\n}\n';
+    const patch = `*** write styles/theme.css\n${css}*** replace layouts/base.liquid\n*** old\n<main>\n*** new\n<main id="top">\n`;
+    const events = [...streamCall('apply_changes', { expectedSequence: 1, patch }, 7)];
+    const end = events.pop();
+    for (const event of events) {
+      stream.update(event);
+      vi.advanceTimersByTime(5);
+    }
+    expect(deltas.length).toBeGreaterThan(1);
+    // No piece names a path cut short by the stream, such as "styles/th".
+    expect(new Set(pieces(deltas).map((piece) => piece.path))).toEqual(
+      new Set(['styles/theme.css', 'layouts/base.liquid']),
+    );
+    if (end) stream.update(end);
+    expect(replay(deltas)).toEqual({
+      '0:content': css,
+      '1:oldText': '<main>',
+      '1:newText': '<main id="top">',
+    });
+  });
 });

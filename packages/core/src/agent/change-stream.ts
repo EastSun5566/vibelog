@@ -1,4 +1,5 @@
 import type { AssistantMessageEvent, ToolCall } from '@earendil-works/pi-ai';
+import { parsePatch } from './patch.js';
 
 /** What is new in one field of one change the model is still writing. */
 export interface ChangePiece {
@@ -48,6 +49,16 @@ interface Draft {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/**
+ * The changes of a patch being written (ADR-031 prototype), shaped like the JSON form's. Its
+ * markers count only once their line has ended, so paths are whole; a patch that cannot be read
+ * yet shows nothing.
+ */
+const patchChanges = (patch: string, ended: boolean): unknown[] | null => {
+  const parsed = parsePatch(patch, { partial: !ended });
+  return parsed.ok ? parsed.changes.map((item) => ({ ...item.change })) : null;
+};
+
 const commonPrefix = (left: string, right: string) => {
   const end = Math.min(left.length, right.length);
   let at = 0;
@@ -85,7 +96,8 @@ export function createChangeStream(options: {
 
   const read = (contentIndex: number, call: Partial<ToolCall>, ended: boolean) => {
     if (call.name !== 'apply_changes' || !call.id || !isRecord(call.arguments)) return false;
-    const changes = call.arguments.changes;
+    const { patch } = call.arguments;
+    const changes = typeof patch === 'string' ? patchChanges(patch, ended) : call.arguments.changes;
     if (!Array.isArray(changes)) return false;
     let found = false;
     changes.forEach((change: unknown, index) => {

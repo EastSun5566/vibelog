@@ -12,6 +12,7 @@ import type { InspectionResult, Viewport } from '../inspection/types.js';
 import type { Diagnostic } from '../shared/diagnostics.js';
 import type { TransactionResult, WorkspaceState } from '../workspace/transaction.js';
 import { componentGuide } from './docs.js';
+import { PATCH_FORMAT, parsePatch } from './patch.js';
 import { contentProfile, routeContext } from './profile.js';
 
 /**
@@ -123,10 +124,40 @@ export const INSPECT_TOOL = {
 
 export type AgentToolName = (typeof AGENT_TOOLS)[number]['name'] | typeof INSPECT_TOOL.name;
 
-/** The tools of one run: everything, or only `apply_changes` for single-shot generation. */
-export function agentTools(options: { inspection: boolean; singleShot?: boolean }): Tool[] {
-  if (options.singleShot) return AGENT_TOOLS.filter((tool) => tool.name === 'apply_changes');
-  return options.inspection ? [...AGENT_TOOLS, INSPECT_TOOL] : [...AGENT_TOOLS];
+/**
+ * `apply_changes` with the changes as one text (prototype for ADR-031): a top-level string, so
+ * providers that send nested arguments whole still stream the file text.
+ */
+export const APPLY_PATCH_TOOL = {
+  name: 'apply_changes',
+  description: `Apply changes to the design as one transaction: every change is applied, checked and rendered together, or none is. Change templates and CSS that depend on each other in the same call. Returns the new sequence, or diagnostics with file, line and route.\n\nThe patch format:\n${PATCH_FORMAT}`,
+  parameters: Type.Object({
+    expectedSequence: Type.Integer({ minimum: 0 }),
+    patch: Type.String({ minLength: 1, maxLength: WORKSPACE_LIMITS.maxFileBytes * 4 }),
+  }),
+} as const satisfies Tool;
+
+/**
+ * The tools of one run: everything, or only `apply_changes` for single-shot generation. `patch`
+ * offers `apply_changes` in its text form.
+ */
+export function agentTools(options: {
+  inspection: boolean;
+  singleShot?: boolean;
+  patch?: boolean;
+}): Tool[] {
+  const tools: Tool[] = options.patch
+    ? AGENT_TOOLS.map((tool) => (tool.name === 'apply_changes' ? APPLY_PATCH_TOOL : tool))
+    : [...AGENT_TOOLS];
+  if (options.singleShot) return tools.filter((tool) => tool.name === 'apply_changes');
+  return options.inspection ? [...tools, INSPECT_TOOL] : tools;
+}
+
+/** The changes of an `apply_changes` call in either form; a string when the patch is wrong. */
+function changesOf(args: Record<string, unknown>): ApplyChangesInput['changes'] | string {
+  if (typeof args.patch !== 'string') return (args.changes ?? []) as ApplyChangesInput['changes'];
+  const parsed = parsePatch(args.patch);
+  return parsed.ok ? parsed.changes.map((item) => item.change) : parsed.error;
 }
 
 export interface ToolOutcome {
@@ -233,7 +264,8 @@ export function describeToolCall(name: string, args: Record<string, unknown>): s
     case 'get_component_catalog':
       return 'Looking at the platform components';
     case 'apply_changes': {
-      const changes = Array.isArray(args.changes) ? (args.changes as { path?: unknown }[]) : [];
+      const found = changesOf(args);
+      const changes = Array.isArray(found) ? found : [];
       const paths = [...new Set(changes.map((change) => String(change.path)))];
       return paths.length
         ? `Updating ${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${String(paths.length - 3)} more` : ''}`
@@ -291,7 +323,21 @@ export async function runAgentTool(
     case 'get_component_catalog':
       return { activity, isError: false, text: json(componentGuide()) };
     case 'apply_changes': {
-      const result = await workspace.apply(args as unknown as ApplyChangesInput);
+      const changes = changesOf(args);
+      if (typeof changes === 'string')
+        return {
+          activity,
+          isError: true,
+          text: json({
+            ok: false,
+            error: `The patch could not be read: ${changes}`,
+            note: 'Nothing was changed. Send the whole transaction again in the patch format.',
+          }),
+        };
+      const result = await workspace.apply({
+        expectedSequence: args.expectedSequence as number,
+        changes,
+      });
       if (result.ok)
         return {
           activity,
