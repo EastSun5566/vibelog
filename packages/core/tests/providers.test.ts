@@ -80,7 +80,8 @@ describe('AI providers', () => {
     const failure = await failureOf('opencode-go', 'glm-5.3-flash');
     expect(failure).toBeInstanceOf(AiProviderRequestError);
     expect(failure).toMatchObject({ kind: 'http', retryable: true, status: 429 });
-    expect(sent?.url).toBe('https://opencode.ai/zen/go/v1/chat/completions');
+    // pi-ai 1.9 moved OpenCode Go from /zen/go to /inference/go/<protocol>.
+    expect(sent?.url).toBe('https://opencode.ai/inference/go/openai/v1/chat/completions');
     expect(sent?.headers.get('x-opencode-session')).toBe('session-1');
     expect(sent?.headers.get('user-agent')).toBe('VibeLog');
     // No hidden retries: the agent decides what to do next.
