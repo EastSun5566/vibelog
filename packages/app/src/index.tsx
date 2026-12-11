@@ -285,7 +285,7 @@ export function createApp(options: CreateAppOptions) {
     const previewLabel = previewHostLabel(c, config);
     if (previewLabel) {
       const preview = await previews.getByLabel(previewLabel);
-      if (!preview?.draftArtifactId || preview.legacyBuild)
+      if (!preview?.draftArtifactId)
         throw new AppError('site_not_found', 'This preview is not ready', 404);
       // Generated from someone's public notes without their consent: never indexed.
       c.header('X-Robots-Tag', 'noindex, nofollow');

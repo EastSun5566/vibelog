@@ -3,24 +3,12 @@ import { syncOperationIntent } from './blog-sync.js';
 
 const OPERATION_LABELS: Record<OperationRecord['type'], string> = {
   sync: 'Sync content',
-  generate_design: 'Generate design',
-  apply_design: 'Apply design',
-  activate_design: 'Restore design',
   publish: 'Publish site',
   design_generation: 'AI design',
 };
 
 const PENDING_MESSAGES: Record<OperationRecord['type'], Record<'queued' | 'running', string>> = {
   sync: { queued: 'Waiting to sync…', running: 'Reading HackMD and preparing your posts…' },
-  generate_design: {
-    queued: 'Waiting for AI design generation…',
-    running: 'AI is shaping your design…',
-  },
-  apply_design: { queued: 'Waiting to build the design…', running: 'Building the design preview…' },
-  activate_design: {
-    queued: 'Waiting to restore the design…',
-    running: 'Rebuilding the selected design…',
-  },
   publish: { queued: 'Waiting to publish…', running: 'Building a new live release…' },
   design_generation: {
     queued: 'Waiting for the design agent…',
@@ -30,8 +18,6 @@ const PENDING_MESSAGES: Record<OperationRecord['type'], Record<'queued' | 'runni
 
 const OPERATION_MAX: Partial<Record<OperationType, number>> = {
   sync: 4,
-  apply_design: 3,
-  activate_design: 3,
   publish: 3,
 };
 
@@ -58,8 +44,7 @@ function storedProgress(operation: OperationRecord): OperationProgress | null {
 }
 
 export function operationProgress(operation: OperationRecord): OperationProgress {
-  if (operation.status === 'queued' || operation.type === 'generate_design')
-    return { kind: 'indeterminate' };
+  if (operation.status === 'queued') return { kind: 'indeterminate' };
   const saved = storedProgress(operation);
   if (saved) return saved;
   const max = OPERATION_MAX[operation.type];

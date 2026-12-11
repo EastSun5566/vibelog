@@ -193,7 +193,6 @@ describe.skipIf(!url)('V3 operations', () => {
       artifactId: firstId,
       designRevisionV3Id: aiRevision,
       contentSnapshotId: content?.id,
-      themeRevisionId: null,
     });
     expect(firstRelease?.snapshot?.posts.map((post) => post.slug).sort()).toEqual([
       'first-steep',
@@ -246,14 +245,13 @@ describe.skipIf(!url)('V3 operations', () => {
     expect((await web.content.current(blogId))?.id).toBe(before?.id);
   });
 
-  it('fails an operation the V2 editor queued, with a message the writer can act on', async () => {
-    const operation = await database.createOperation(userId, blogId, 'generate_design', {
-      prompt: 'old',
-    });
+  it('fails a publish whose payload is not a V3 publish, without retrying it', async () => {
+    const operation = await database.createOperation(userId, blogId, 'publish', {});
     await expect(executor.execute(operation.id)).rejects.toBeInstanceOf(TerminalOperationError);
-    expect((await database.getOperation(operation.id))?.errorMessage).toMatch(
-      /earlier version of the editor/u,
-    );
+    expect(await database.getOperation(operation.id)).toMatchObject({
+      status: 'failed',
+      attempts: 1,
+    });
   });
 
   it('bootstraps V3 content for a blog synced before V3, from its source artifact', async () => {

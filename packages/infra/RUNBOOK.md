@@ -139,6 +139,15 @@ V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisi
 
 **Capacity.** `docs/benchmarks.md` (application section) has the measured cost of sync, Studio edits and publish at 10, 100 and 1,000 posts on one development machine, with a local disk in place of R2. Measure again on staging before relying on them.
 
+### Retiring V2 data
+
+V3 is live, so the V2 data goes in two deployments. Neither needs a maintenance window: each migration only removes what the release still running during the rollout no longer reads.
+
+1. **`0012_retire_v2_design`** (with the code that stops reading V2 data). It deletes the operations queued by the V2 editor (`generate_design`, `apply_design`, `activate_design`) and allows only `sync`, `publish` and `design_generation`. It expires `/@name` previews built by V2 past the prune window, so the next daily maintenance run deletes them with their stored builds (a visit before that rebuilds the preview with V3). It marks V2 draft artifacts for cleanup and clears `blogs.draft_artifact_id` and `draft_design_revision_id`. Releases from before V3 stop naming their theme (the foreign key is dropped); they keep serving and stay restorable.
+2. **`0013_drop_v2_design`**, a later deployment, once the first is live everywhere. It drops `theme_revisions`, the V2 `preview_sessions`, `published_releases.theme_revision_id`, `profile_previews.design` and `design_source`, and the two V2 columns of `blogs`. Take and record a restorable database backup first: nothing it drops can be rebuilt.
+
+After `0012` a V2 image cannot run against the database at all. Fix forward.
+
 ### Staging release
 
 There is no staging stack yet. A staging release of V3 needs, with approval for each:

@@ -55,7 +55,6 @@ export function operationPublicError(type: OperationRecord['type'], error: unkno
       return 'Select at least one article before building the blog draft.';
     return 'Sync failed. Try again later.';
   }
-  if (error instanceof RetiredOperationError) return error.message;
   if (type === 'design_generation')
     return 'The design agent stopped unexpectedly. Your saved design is unchanged.';
   if (type === 'publish' && error instanceof PublishError) {
@@ -68,15 +67,6 @@ export function operationPublicError(type: OperationRecord['type'], error: unkno
       return 'Another release went live while this one was being built. Check the live site, then publish again.';
   }
   return 'Publishing failed. Your draft and live site are unchanged. Try again.';
-}
-/** An operation queued by the V2 editor, whose pipeline this version no longer has. */
-export class RetiredOperationError extends Error {
-  constructor() {
-    super(
-      'This request was made by an earlier version of the editor. Open the Studio and try again.',
-    );
-    this.name = 'RetiredOperationError';
-  }
 }
 export class TerminalOperationError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -174,9 +164,7 @@ export class AppOperationExecutor implements OperationExecutor {
     if (!blog || blog.userId !== operation.userId) throw new Error('Blog not found');
     if (operation.type === 'sync') return this.sync(operation, blog);
     if (operation.type === 'publish') return this.publish(operation, blog);
-    if (operation.type === 'design_generation') return this.generate(operation, blog);
-    // Queued by the V2 editor before this version: the V2 design pipeline is gone.
-    throw new RetiredOperationError();
+    return this.generate(operation, blog);
   }
   /**
    * Reads the writer's public HackMD posts into a new source artifact (kept for the note cache
@@ -270,10 +258,10 @@ export class AppOperationExecutor implements OperationExecutor {
   /** Builds, validates and uploads a release of the queued content and design, then makes it live. */
   private async publish(operation: OperationRecord, blog: BlogRecord): Promise<OperationResult> {
     const payload = operation.payload;
-    if (payload.engine !== 'v3') throw new RetiredOperationError();
     const { contentSnapshotId, designRevisionId } = payload;
     const expectedLiveId = payload.expectedLiveId ?? null;
     if (
+      payload.engine !== 'v3' ||
       typeof contentSnapshotId !== 'string' ||
       typeof designRevisionId !== 'string' ||
       (expectedLiveId !== null && typeof expectedLiveId !== 'string')

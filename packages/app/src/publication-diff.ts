@@ -59,9 +59,8 @@ function postChanged(draft: SyncedPostSummary, live: SyncedPostSummary): boolean
   );
 }
 
-/** The design a release was built from: a V3 design revision, or a V2 theme for older ones. */
-const releaseDesignId = (release: PublishedReleaseRecord) =>
-  release.engineVersion ? release.designRevisionV3Id : release.themeRevisionId;
+/** The V3 design a release was built from; null for a release from before V3. */
+const releaseDesignId = (release: PublishedReleaseRecord) => release.designRevisionV3Id;
 
 /** What publishing the draft would change on the live site. `draftDesignId` is the draft's design. */
 export function calculatePublicationDiff(

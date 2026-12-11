@@ -33,7 +33,6 @@ describe('agent design contract', () => {
     const empty = {
       state: 'failed' as const,
       sourceArtifactId: null,
-      draftArtifactId: null,
       contentVersion: 0,
     };
     const ready = { ...empty, sourceArtifactId: 'private-source' };
@@ -44,10 +43,10 @@ describe('agent design contract', () => {
     expect(agentNextActions(empty, null)).toEqual([
       { action: 'connect', reason: 'initial_sync_recovery' },
     ]);
-    // A V2 draft without synced articles cannot be designed on V3.
-    expect(
-      agentNextActions({ ...empty, draftArtifactId: 'private-draft', contentVersion: 1 }, null),
-    ).toEqual([{ action: 'open_editor', reason: 'draft_recovery_required' }]);
+    // A blog synced once that lost its source cannot be designed until it syncs again.
+    expect(agentNextActions({ ...empty, contentVersion: 1 }, null)).toEqual([
+      { action: 'open_editor', reason: 'draft_recovery_required' },
+    ]);
     expect(agentNextActions(ready, null)).toEqual(
       ['design', 'identity', 'selection', 'sync', 'open_editor'].map((action) => ({ action })),
     );
@@ -57,7 +56,6 @@ describe('agent design contract', () => {
     expect(ready).toEqual({
       state: 'failed',
       sourceArtifactId: 'private-source',
-      draftArtifactId: null,
       contentVersion: 0,
     });
     expect(JSON.stringify(agentNextActions(ready, null))).not.toContain('private-');

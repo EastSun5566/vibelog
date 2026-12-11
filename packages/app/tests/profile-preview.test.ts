@@ -37,7 +37,6 @@ const record = (overrides: Partial<ProfilePreviewRecord> = {}): ProfilePreviewRe
   leaseExpiresAt: new Date(at.getTime() + 60_000).toISOString(),
   sourceArtifactId: null,
   draftArtifactId: null,
-  legacyBuild: false,
   language: null,
   title: null,
   author: null,
@@ -175,12 +174,6 @@ describe('preview builds', () => {
       'old-source',
       'old-draft',
     ]);
-  });
-  it('rebuilds a preview the V2 builder made', () => {
-    const fresh = new Date(at.getTime() + 60_000).toISOString();
-    expect(
-      previewVisitAction(record({ state: 'ready', expiresAt: fresh, legacyBuild: true }), at),
-    ).toBe('refresh');
   });
   it('records the public reason and drops partial uploads when HackMD fails', async () => {
     const lease = record();
