@@ -392,10 +392,22 @@ describe('malicious Markdown', () => {
     'Text[^1]\n\n[^1]: <img src=x onerror=alert(1)>',
     '```html\n<script>alert(1)</script>\n```',
     '$\\href{javascript:alert(1)}{x}$',
+    '```mermaid\ngraph TD\n  A["<img src=x onerror=alert(1)>"] --> B["<script>alert(1)</script>"]\n  click A "javascript:alert(1)"\n```',
+    '```mermaid\nsequenceDiagram\n  A->>B: <svg onload=alert(1)>\n```',
   ])('imports %j as inert article HTML', async (markdown) => {
     const snapshot = await hostileSnapshot({ markdown });
     const html = await render({ path: '/blog/hostile/', snapshot });
     expect(executable(html)).toEqual([]);
+  });
+
+  it('draws a hostile Mermaid block as a diagram that passes the page check', async () => {
+    const snapshot = await hostileSnapshot({
+      markdown: '```mermaid\ngraph TD\n  A["<script>alert(1)</script>"] --> B\n```',
+    });
+    // `render` fails on any page check problem, so a page is a page the check accepted.
+    const html = await render({ path: '/blog/hostile/', snapshot });
+    expect(html).toMatch(/<svg [^>]*class="pele pele-flowchart"/u);
+    expect(html).not.toContain('<script>alert');
   });
 });
 

@@ -54,7 +54,8 @@ can check it (`packages/core/tests/publish.test.ts`).
   bundled by `packages/core/scripts/build-math.mjs`, renders them at build time as **MathML**
   (`output: 'mathml'`, `trust: false`, errors shown inline). Readers need no KaTeX JavaScript,
   CSS or fonts; browsers draw MathML natively.
-- **Mermaid**: not supported. A ```` ```mermaid ```` block is shown as highlighted source code,
+- **Mermaid**: drawn at build time as inline SVG by pele (through rehype-pele), with no browser
+  and no client script (ADR-029). A block pele cannot draw is shown as highlighted source code,
   as with any other language.
 
 ## What V3 replaces

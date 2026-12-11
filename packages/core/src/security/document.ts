@@ -1,5 +1,6 @@
 import { parse } from 'parse5';
 import { error, type Diagnostic } from '../shared/diagnostics.js';
+import { DIAGRAM_CLASS, isDiagramElement } from './diagram.js';
 import { isElement, type ParentNode } from './html.js';
 import { isSafeDocumentUrl } from './url.js';
 
@@ -54,19 +55,26 @@ export interface DocumentPolicy {
 
 /**
  * Last check of a whole page as a browser will parse it: only platform scripts and styles,
- * no event handlers, no executable URLs, no frames or forms. Runs on every rendered page.
+ * no event handlers, no executable URLs, no frames or forms. The only SVG allowed is a diagram the
+ * Markdown pipeline drew (`<svg class="pele">`), made of static SVG elements only. Runs on every
+ * rendered page.
  */
 export function checkDocument(html: string, policy: DocumentPolicy): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const report = (message: string) => diagnostics.push(error('document.unsafe', message));
   let policies = 0;
-  const visit = (node: ParentNode, inHead: boolean) => {
+  const visit = (node: ParentNode, inHead: boolean, inDiagram: boolean) => {
     for (const child of node.childNodes) {
       if (!isElement(child)) continue;
       const name = child.tagName;
       const attrs = child.attrs;
       const value = (attribute: string) => attrs.find((item) => item.name === attribute)?.value;
-      if (name === 'script') {
+      const diagram =
+        inDiagram ||
+        (name === 'svg' && (value('class') ?? '').split(/\s+/u).includes(DIAGRAM_CLASS));
+      if (diagram) {
+        if (!isDiagramElement(name)) report(`<${name}> is not allowed in a diagram`);
+      } else if (name === 'script') {
         const type = value('type');
         const src = value('src');
         const trusted =
@@ -96,10 +104,10 @@ export function checkDocument(html: string, policy: DocumentPolicy): Diagnostic[
         if (URL_ATTRIBUTES.has(attribute.name) && !isSafeDocumentUrl(attribute.value))
           report(`Unsafe URL in ${attribute.name}`);
       }
-      visit(child, inHead || name === 'head');
+      visit(child, inHead || name === 'head', diagram);
     }
   };
-  visit(parse(html), false);
+  visit(parse(html), false, false);
   if (policies === 0) report('The page has no Content-Security-Policy');
   return diagnostics;
 }

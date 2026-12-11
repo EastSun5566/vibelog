@@ -259,6 +259,52 @@ describe('content security policy', () => {
   });
 });
 
+describe('diagrams in a page', () => {
+  const check = (body: string) =>
+    checkDocument(
+      `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}"></head><body>${body}</body></html>`,
+      {
+        scripts: new Set(),
+        stylesheets: new Set(),
+        contentSecurityPolicy: CONTENT_SECURITY_POLICY,
+      },
+    ).map((item) => item.message);
+  const diagram = (inner: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 10 10">${inner}</svg>`;
+
+  it('accepts a diagram of static SVG, with its title, links and images', () => {
+    expect(
+      check(
+        diagram(
+          '<title>Flow</title><defs><linearGradient id="g"><stop offset="0"></stop></linearGradient></defs>' +
+            '<g class="pele-node"><rect style="rx:4px"></rect><text><tspan>A</tspan></text></g>' +
+            '<a href="https://example.com/" target="_blank" rel="noopener"><path d="M0,0"></path></a>' +
+            '<image href="https://example.com/x.png"></image>',
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('refuses SVG that is not a diagram, and anything active inside one', () => {
+    expect(check('<svg><rect></rect></svg>')).toEqual(['<svg> is not allowed']);
+    expect(check(diagram('<script>alert(1)</script>'))).toEqual([
+      '<script> is not allowed in a diagram',
+    ]);
+    expect(check(diagram('<foreignObject><div>x</div></foreignObject>'))).toEqual([
+      '<foreignObject> is not allowed in a diagram',
+      '<div> is not allowed in a diagram',
+    ]);
+    expect(check(diagram('<style>*{}</style><use href="#x"></use>'))).toEqual([
+      '<style> is not allowed in a diagram',
+      '<use> is not allowed in a diagram',
+    ]);
+    expect(check(diagram('<rect onclick="alert(1)"></rect>'))).toEqual(['Event handler onclick']);
+    expect(check(diagram('<a href="javascript:alert(1)"><text>x</text></a>'))).toEqual([
+      'Unsafe URL in href',
+    ]);
+  });
+});
+
 describe('design markup security', () => {
   const post = () => route('/blog/first-post/');
   const attack = async (markup: string) =>
