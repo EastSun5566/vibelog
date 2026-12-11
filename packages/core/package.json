@@ -59,11 +59,11 @@
   "license": "MIT",
   "dependencies": {
     "@earendil-works/pi-ai": "1.1.0",
+    "@shikijs/rehype": "4.6.1",
     "axe-core": "4.14.1",
     "css-tree": "3.2.1",
     "github-slugger": "2.0.0",
     "gray-matter": "4.0.3",
-    "hast-util-to-text": "4.0.5",
     "liquidjs": "10.31.0",
     "mdast-util-from-markdown": "2.0.2",
     "pagefind": "1.5.2",
@@ -78,7 +78,7 @@
     "remark-parse": "11.0.0",
     "remark-rehype": "11.1.2",
     "remark-smartypants": "3.0.3",
-    "shiki": "4.6.0",
+    "shiki": "4.6.1",
     "unified": "11.0.5",
     "zod": "4.6.6"
   },
