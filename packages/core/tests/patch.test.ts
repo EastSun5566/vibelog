@@ -87,6 +87,16 @@ describe('the patch form of apply_changes', () => {
     expect(parsePatch('*** delete a.css\nstray\n')).toMatchObject({ ok: false });
     expect(parsePatch('\n')).toEqual({ ok: false, error: 'the patch has no changes' });
   });
+
+  it('reads markers that end in spaces or a carriage return, and keeps content as written', () => {
+    const parsed = parsePatch(
+      '*** write a.css \r\nbody {}\r\n*** replace b.css\t\n*** old\r\nx\n*** new  \ny\n',
+    );
+    expect(parsed.ok && parsed.changes.map((item) => item.change)).toEqual([
+      { type: 'write', path: 'a.css', content: 'body {}\r\n' },
+      { type: 'replace', path: 'b.css', oldText: 'x', newText: 'y' },
+    ]);
+  });
   it('writes changes that it reads back', () => {
     const changes = [
       { type: 'write', path: 'styles/theme.css', content: 'body {}\n\n' },

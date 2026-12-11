@@ -1,7 +1,7 @@
 import type { WorkspaceChange } from '../design/changes.js';
 
 /**
- * The text form of `apply_changes` (prototype for ADR-031). File text is a top-level string
+ * The text form of `apply_changes` (ADR-031). File text is a top-level string
  * argument, which providers that send nested arguments whole still stream piece by piece.
  *
  *     *** write styles/theme.css
@@ -13,12 +13,13 @@ import type { WorkspaceChange } from '../design/changes.js';
  *     <main class="journal">
  *     *** delete styles/old.css
  *
- * Only whole lines in exactly these forms are markers. A write's content is the lines up to the
+ * Only whole lines in exactly these forms are markers; spaces, tabs or a carriage return may end
+ * them, since models write those by mistake. A write's content is the lines up to the
  * next file marker, ending with a newline; a replace's texts are the lines between its markers,
  * without the final newline.
  */
-const FILE = /^\*\*\* (write|replace|delete) (\S+)$/u;
-const SIDE = /^\*\*\* (old|new)$/u;
+const FILE = /^\*\*\* (write|replace|delete) (\S+)[ \t\r]*$/u;
+const SIDE = /^\*\*\* (old|new)[ \t\r]*$/u;
 
 export const PATCH_FORMAT = `Changes, one file after another. Markers are whole lines:
 *** write <path>      then the complete new content of the file

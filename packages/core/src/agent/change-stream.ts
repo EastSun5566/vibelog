@@ -50,7 +50,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * The changes of a patch being written (ADR-031 prototype), shaped like the JSON form's. Its
+ * The changes of a patch being written (ADR-031), shaped like the JSON form's. Its
  * markers count only once their line has ended, so paths are whole; a patch that cannot be read
  * yet shows nothing.
  */

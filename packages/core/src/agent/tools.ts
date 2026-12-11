@@ -125,7 +125,7 @@ export const INSPECT_TOOL = {
 export type AgentToolName = (typeof AGENT_TOOLS)[number]['name'] | typeof INSPECT_TOOL.name;
 
 /**
- * `apply_changes` with the changes as one text (prototype for ADR-031): a top-level string, so
+ * `apply_changes` with the changes as one text (ADR-031): a top-level string, so
  * providers that send nested arguments whole still stream the file text.
  */
 export const APPLY_PATCH_TOOL = {
@@ -133,7 +133,8 @@ export const APPLY_PATCH_TOOL = {
   description: `Apply changes to the design as one transaction: every change is applied, checked and rendered together, or none is. Change templates and CSS that depend on each other in the same call. Returns the new sequence, or diagnostics with file, line and route.\n\nThe patch format:\n${PATCH_FORMAT}`,
   parameters: Type.Object({
     expectedSequence: Type.Integer({ minimum: 0 }),
-    patch: Type.String({ minLength: 1, maxLength: WORKSPACE_LIMITS.maxFileBytes * 4 }),
+    // A replace carries its old and its new text, so a valid patch can be twice the workspace.
+    patch: Type.String({ minLength: 1, maxLength: WORKSPACE_LIMITS.maxWorkspaceBytes * 2 }),
   }),
 } as const satisfies Tool;
 
