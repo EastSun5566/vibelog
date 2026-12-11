@@ -39,27 +39,66 @@ import {
 
 type Rendered = NonNullable<Awaited<ReturnType<ProcessedPostCache['get']>>>;
 
-/** Markdown results of recent imports, so a sync only processes posts that changed. */
-export function createLruPostCache(maxEntries = 2_000): ProcessedPostCache {
-  const entries = new Map<string, Rendered>();
+/**
+ * An upper bound of the memory a rendered post holds: V8 stores a string in one or two bytes a
+ * character, so two bytes a character never undercounts.
+ */
+export function renderedPostBytes(value: Rendered): number {
+  let characters = value.html.length;
+  for (const heading of value.headings) characters += heading.slug.length + heading.text.length;
+  for (const [className, style] of Object.entries(value.syntaxStyles))
+    characters += className.length + style.length;
+  return characters * 2;
+}
+
+export interface PostCacheLimits {
+  /** Most posts kept. */
+  maxEntries?: number;
+  /** Most bytes kept, by `renderedPostBytes`; a post larger than this is not kept at all. */
+  maxBytes?: number;
+}
+
+/**
+ * Markdown results of recent imports, so a sync only processes posts that changed. Bounded by
+ * count and by size: both the web process (512 MiB) and the worker hold one, and a note may be
+ * 2 MiB of Markdown that renders to more.
+ */
+export function createLruPostCache({
+  maxEntries = 2_000,
+  maxBytes = 64 * 1024 * 1024,
+}: PostCacheLimits = {}): ProcessedPostCache & { bytes(): number; size(): number } {
+  const entries = new Map<string, { value: Rendered; bytes: number }>();
+  let total = 0;
+  const remove = (key: string) => {
+    const entry = entries.get(key);
+    if (!entry) return;
+    entries.delete(key);
+    total -= entry.bytes;
+  };
   return {
     get(key) {
-      const value = entries.get(key);
-      if (value) {
+      const entry = entries.get(key);
+      if (entry) {
         entries.delete(key);
-        entries.set(key, value);
+        entries.set(key, entry);
       }
-      return Promise.resolve(value);
+      return Promise.resolve(entry?.value);
     },
     set(key, value) {
-      entries.set(key, value);
-      while (entries.size > maxEntries) {
+      remove(key);
+      const bytes = renderedPostBytes(value);
+      if (bytes > maxBytes) return Promise.resolve();
+      entries.set(key, { value, bytes });
+      total += bytes;
+      while (entries.size > maxEntries || total > maxBytes) {
         const oldest = entries.keys().next().value;
         if (oldest === undefined) break;
-        entries.delete(oldest);
+        remove(oldest);
       }
       return Promise.resolve();
     },
+    bytes: () => total,
+    size: () => entries.size,
   };
 }
 
@@ -86,7 +125,10 @@ export interface V3RuntimeOptions {
   model?: (blogId: string) => AgentModel;
   /** Browser inspection for the agent; off unless configured (Phase 6, ADR-024). */
   inspector?: Inspector;
-  /** `inline` only for tests: the default renders designs in sandboxed processes. */
+  /**
+   * `inline` only for tests: it renders designs in this process, outside the render sandbox.
+   * Refused when `NODE_ENV` is `production`. The default renders in sandboxed processes.
+   */
   rendererIsolation?: 'process' | 'inline';
 }
 
@@ -114,6 +156,8 @@ export interface V3Runtime {
 
 /** The V3 engine over the app's database and artifacts, shared by the web and the worker. */
 export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
+  if (options.rendererIsolation === 'inline' && process.env.NODE_ENV === 'production')
+    throw new Error('rendererIsolation: inline renders designs unsandboxed; not in production');
   const { database, artifacts, config } = options;
   const content = createContentRepository({ database, artifacts });
   const designs = createPostgresDesignStore(database);

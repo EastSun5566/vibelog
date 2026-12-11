@@ -120,7 +120,12 @@ export function markdownTooComplex(markdown: string): string | null {
   return null;
 }
 
-/** The note as written, escaped: what a reader gets for a note too complex to format. */
+/**
+ * The note as written, escaped: what a reader gets for a note too complex to format. The
+ * Markdown sanitizer has already turned every `<` of such a note into `&lt;` (it cannot tell
+ * code from text without parsing); that is undone first, so readers see `<` rather than a
+ * literal `&lt;`. Everything is escaped again here, so the `<` stays text.
+ */
 export function unformattedArticle(markdown: string): string {
-  return `<pre class="vibe-unformatted">${escapeHtml(markdown)}</pre>`;
+  return `<pre class="vibe-unformatted">${escapeHtml(markdown.replaceAll('&lt;', '<'))}</pre>`;
 }

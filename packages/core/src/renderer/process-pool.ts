@@ -15,6 +15,12 @@ export interface ProcessPoolOptions {
   maxQueue: number;
   /** V8 old-space limit of each render process, in MiB. */
   maxHeapMb: number;
+  /**
+   * How long `close()` and a replacement wait for a killed process to exit. A process that never
+   * started emits no `exit`; without a limit, `close()` (and the worker's SIGTERM path) would
+   * wait forever.
+   */
+  killWaitMs: number;
 }
 
 export const DEFAULT_POOL_OPTIONS: ProcessPoolOptions = {
@@ -22,6 +28,7 @@ export const DEFAULT_POOL_OPTIONS: ProcessPoolOptions = {
   timeoutMs: 2_000,
   maxQueue: 256,
   maxHeapMb: 128,
+  killWaitMs: 2_000,
 };
 
 interface Pending {
@@ -239,10 +246,15 @@ export class RenderProcessPool {
     // An idle process is unref'd; waiting for its exit must still keep the parent alive.
     child.ref();
     await new Promise<void>((done) => {
-      child.once('exit', () => {
+      const finish = () => {
+        clearTimeout(timer);
+        child.unref();
         done();
-      });
-      child.kill('SIGKILL');
+      };
+      const timer = setTimeout(finish, this.#options.killWaitMs);
+      child.once('exit', finish);
+      // A process that never started has no pid and will never exit.
+      if (!child.kill('SIGKILL') && child.pid === undefined) finish();
     });
   }
 }
