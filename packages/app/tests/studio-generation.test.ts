@@ -22,7 +22,12 @@ import {
   type GenerationEvent,
   type PreviewSessionView,
 } from '@vibelog/core';
-import { currentSequence, editorialRedesignSteps, scriptedAgentModel } from '@vibelog/core/testing';
+import {
+  currentSequence,
+  editorialRedesignSteps,
+  formatPatch,
+  scriptedAgentModel,
+} from '@vibelog/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStudioApp, type StudioUser } from '../src/studio/index.js';
 
@@ -56,14 +61,14 @@ const accent: FauxResponseStep = (context) =>
       fauxText('Red links.'),
       fauxToolCall('apply_changes', {
         expectedSequence: currentSequence(context),
-        changes: [
+        patch: formatPatch([
           {
             type: 'replace',
             path: THEME,
             oldText: '--accent: #075985;',
             newText: '--accent: #b91c1c;',
           },
-        ],
+        ]),
       }),
     ],
     { stopReason: 'toolUse' },

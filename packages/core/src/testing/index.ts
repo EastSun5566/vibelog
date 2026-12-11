@@ -8,3 +8,4 @@ export {
   responsiveRepairSteps,
   scriptedAgentModel,
 } from './agent.js';
+export { formatPatch } from '../agent/patch.js';
