@@ -103,7 +103,7 @@ ordinary tests.
 - **Database adapters and the worker**: the generation store and the preview session store are
   in memory. Database tables and running generations in a worker (Cloud Tasks), with a run
   owner and heartbeat for recovery across instances, are Phase 7.
-- **`file.delta`** is not produced (ADR-022).
+- **`file.delta`** is not produced (ADR-022). Later superseded: ADR-030 streams it.
 - **Browser inspection** and its budgets (screenshots, inspection-and-repair cycles) are
   Phase 6.
 - **Prompt-injection hardening**: post content reaches the agent only through

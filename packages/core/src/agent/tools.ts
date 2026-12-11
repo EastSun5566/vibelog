@@ -1,4 +1,5 @@
-import { Type, type ImageContent, type Tool } from '@earendil-works/pi-ai';
+import { type ImageContent, type Tool } from '@earendil-works/pi-ai';
+import { Type } from 'typebox';
 import type { ContentSnapshot } from '../content/types.js';
 import {
   listWorkspaceFiles,

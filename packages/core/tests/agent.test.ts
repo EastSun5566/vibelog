@@ -287,6 +287,16 @@ describe('generation sessions', () => {
       name: 'apply_changes',
       title: `Updating ${THEME}`,
     });
+    // The change was shown while the model wrote it, before the call ran (ADR-022).
+    const started = log.findIndex((event) => event.type === 'tool.started');
+    const deltas = log.filter((event) => event.type === 'file.delta');
+    expect(deltas.length).toBeGreaterThan(0);
+    expect(log.findIndex((event) => event.type === 'file.delta')).toBeLessThan(started);
+    const written: Record<string, string> = {};
+    for (const delta of deltas)
+      written[delta.field] = (written[delta.field] ?? '').slice(0, delta.offset) + delta.text;
+    expect(deltas[0]).toMatchObject({ path: THEME, op: 'replace', change: 0 });
+    expect(written).toEqual({ oldText: '--accent: #075985;', newText: '--accent: #b91c1c;' });
   });
 
   it('applies a full redesign progressively, one valid preview after another', async () => {

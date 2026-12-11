@@ -517,6 +517,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     the draft.
   - `file.delta`: optional in the spec. Tool arguments stream as partial JSON, which gives no
     reliable file text before the call ends; the activity stream names each file instead.
+    Superseded by ADR-030: pi-ai 1.9 parses the partial JSON as it streams.
 
 ## ADR-023: Generation events are a numbered log, streamed over SSE
 
@@ -743,3 +744,40 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   - Migrating V2 drafts into V3 files: the spec rules it out, and V2 designs are IR presets
     with no file form.
   - Deleting V2 tables now: it cannot be undone, and a rollback to the V2 app needs them.
+
+## ADR-030: A change the model is still writing is streamed as `file.delta`, shown and not applied
+
+- **Context**: in the first 2 production runs (medians, from `design_generation_events`), the
+  first tool call started about 55 s after the run started, and the first preview came about
+  139 s after the request. How much of that is the model writing `apply_changes` arguments was
+  not measured. Whatever it was, the Studio showed none of it: the agent loop read only text
+  deltas, and ran tool calls after the whole response.
+- **Decision**:
+  - The agent loop also reads pi-ai's `toolcall_delta` events. Since pi-ai 1.9 every provider
+    keeps the arguments parsed as they stream (`ToolCallArgumentsStream`), strings included.
+  - `createChangeStream` reads the `changes` of an `apply_changes` call. A change's `type` and
+    `path` count once the key after them, or the next change, has started, so a half-written
+    path is never sent. The text fields (`content` of a write, `oldText` and `newText` of a
+    replace) are sent as they grow.
+  - Event: `file.delta` with `toolCallId`, `change` (index), `path`, `op`, `field`, `offset` and
+    `text`: the client cuts its copy of the field at `offset` and appends `text`. The offset
+    also corrects text a parser revises (an escape sequence split across chunks).
+  - Rate: at most one event per field every 300 ms, and the rest when the call ends; at most
+    600 per model call, since every event is a row in the log (ADR-023 keeps 5,000 per
+    generation). A `file.delta` counts as the run's first activity (`firstActivityMs`).
+  - Nothing is applied from a delta. The call still runs, and is validated, once the model has
+    finished it; only then does the preview change.
+  - Studio: the AI panel shows each change being written as a diff against the session's file
+    and removes it when its `tool.completed` arrives (accepted: the preview has it; rejected:
+    the activity says so). While a file is written, old lines after the last written one are
+    not shown as removed, since the model may still write them.
+- **Why**: the writer sees the design change within seconds of the model starting to write it,
+  with no new trust in model output: the preview, the draft and validation are unchanged.
+- **Rejected**:
+  - Applying partial changes to the preview: a half-written template or rule fails validation,
+    and every apply is a render.
+  - Sending the whole partial value each time: a 64 KiB file written in 300 ms steps would put
+    megabytes in the log.
+  - A side channel outside the event log: it would not survive the web and worker split
+    (ADR-023).
+

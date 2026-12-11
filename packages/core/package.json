@@ -58,7 +58,7 @@
   "author": "Michael Wang <michael19920327@gmail.com>",
   "license": "MIT",
   "dependencies": {
-    "@earendil-works/pi-ai": "1.1.0",
+    "@earendil-works/pi-ai": "1.9.0",
     "@shikijs/rehype": "4.6.1",
     "axe-core": "4.14.1",
     "css-tree": "3.2.1",
@@ -79,6 +79,7 @@
     "remark-rehype": "11.1.2",
     "remark-smartypants": "3.0.3",
     "shiki": "4.6.1",
+    "typebox": "1.3.27",
     "unified": "11.0.5",
     "zod": "4.6.6"
   },
