@@ -120,7 +120,7 @@ Do not unlock simply because the deployment succeeded. Before an irreversible da
 
 ### V3 engine cutover
 
-V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisions.md`, ADR-028). Nothing here has been run against production; rehearse it on a staging stack first (below).
+V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisions.md`, ADR-028). This cutover is done: V3 is live in production. The section is kept as a record; since `0012` the V2 operation types no longer exist and a V2 image cannot run against the database (see "Retiring V2 data" below).
 
 **What changes in the data.** Migrations `0009`–`0011` only add or widen: new tables for content snapshots, design revisions, Studio sessions and generations; nullable columns on `published_releases`; check constraints dropped and re-added with more allowed values. No row is rewritten or removed. V2 drafts are not converted; a blog's first V3 action builds its content snapshot from its existing source artifact and starts from the default design. Existing live releases keep serving and stay restorable.
 
@@ -143,8 +143,8 @@ V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisi
 
 V3 is live, so the V2 data goes in two deployments. Neither needs a maintenance window: each migration only removes what the release still running during the rollout no longer reads.
 
-1. **`0012_retire_v2_design`** (with the code that stops reading V2 data). It deletes the operations queued by the V2 editor (`generate_design`, `apply_design`, `activate_design`) and allows only `sync`, `publish` and `design_generation`. It expires `/@name` previews built by V2 past the prune window, so the next daily maintenance run deletes them with their stored builds (a visit before that rebuilds the preview with V3). It marks V2 draft artifacts for cleanup and clears `blogs.draft_artifact_id` and `draft_design_revision_id`. Releases from before V3 stop naming their theme (the foreign key is dropped); they keep serving and stay restorable.
-2. **`0013_drop_v2_design`**, a later deployment, once the first is live everywhere. It drops `theme_revisions`, the V2 `preview_sessions`, `published_releases.theme_revision_id`, `profile_previews.design` and `design_source`, and the two V2 columns of `blogs`. Take and record a restorable database backup first: nothing it drops can be rebuilt.
+1. **`0012_retire_v2_design`** (with the code that stops reading V2 data; applied in production on 2026-12-11, without a backup). It deletes the operations queued by the V2 editor (`generate_design`, `apply_design`, `activate_design`) and allows only `sync`, `publish` and `design_generation`. It expires `/@name` previews built by V2 past the prune window, so the next daily maintenance run deletes them with their stored builds (a visit before that rebuilds the preview with V3). It marks V2 draft artifacts for cleanup and clears `blogs.draft_artifact_id` and `draft_design_revision_id`. Releases from before V3 stop naming their theme (the foreign key is dropped); they keep serving and stay restorable.
+2. **`0013_drop_v2_design`**, a later deployment, once the first is live everywhere (no running revision older than `0012`). It drops `theme_revisions`, the V2 `preview_sessions`, `published_releases.theme_revision_id`, `profile_previews.design` and `design_source`, and the two V2 columns of `blogs`. Take and record a restorable database backup first: nothing it drops can be rebuilt.
 
 After `0012` a V2 image cannot run against the database at all. Fix forward.
 

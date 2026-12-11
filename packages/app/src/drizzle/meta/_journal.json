@@ -92,6 +92,13 @@
       "when": 1796923072733,
       "tag": "0012_retire_v2_design",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796973042459,
+      "tag": "0013_drop_v2_design",
+      "breakpoints": true
     }
   ]
 }

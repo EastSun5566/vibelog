@@ -12,7 +12,7 @@ const url = process.env.TEST_DATABASE_URL;
 const migrations = fileURLToPath(new URL('../src/drizzle', import.meta.url));
 const RETIREMENT = 12;
 
-/** Migrations up to, but not including, `0012_retire_v2_design`. */
+/** A copy of the migrations up to, but not including, the one at `index`. */
 async function migrationsBefore(directory: string, index: number): Promise<void> {
   await cp(migrations, directory, { recursive: true });
   const path = join(directory, 'meta', '_journal.json');
@@ -21,11 +21,12 @@ async function migrationsBefore(directory: string, index: number): Promise<void>
   await writeFile(path, JSON.stringify(journal));
 }
 
-describe.skipIf(!url)('0012_retire_v2_design', () => {
+describe.skipIf(!url)('0012_retire_v2_design and 0013_drop_v2_design', () => {
   const name = `vibelog_v2_retirement_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   const admin = new Pool({ connectionString: url, max: 1 });
   let pool: Pool;
   let work: string;
+  let throughRetirement: string;
   const id = {
     user: randomUUID(),
     blog: randomUUID(),
@@ -49,6 +50,8 @@ describe.skipIf(!url)('0012_retire_v2_design', () => {
     work = await mkdtemp(join(tmpdir(), 'vibelog-migrations-'));
     await migrationsBefore(work, RETIREMENT);
     await migrate(drizzle(pool), { migrationsFolder: work });
+    throughRetirement = await mkdtemp(join(tmpdir(), 'vibelog-migrations-'));
+    await migrationsBefore(throughRetirement, RETIREMENT + 1);
 
     await query(
       `INSERT INTO "user" (id, name, email) VALUES ($1, 'Writer', 'writer@example.com')`,
@@ -88,7 +91,7 @@ describe.skipIf(!url)('0012_retire_v2_design', () => {
       [id.v2Preview, randomUUID(), id.v3Preview, fresh],
     );
 
-    await migrate(drizzle(pool), { migrationsFolder: migrations });
+    await migrate(drizzle(pool), { migrationsFolder: throughRetirement });
   });
 
   afterAll(async () => {
@@ -96,6 +99,7 @@ describe.skipIf(!url)('0012_retire_v2_design', () => {
     await admin.query(`DROP DATABASE IF EXISTS ${name}`);
     await admin.end();
     if (work) await rm(work, { recursive: true, force: true });
+    if (throughRetirement) await rm(throughRetirement, { recursive: true, force: true });
   });
 
   it('deletes V2 operations and refuses new ones', async () => {
@@ -146,5 +150,29 @@ describe.skipIf(!url)('0012_retire_v2_design', () => {
       id.releaseArtifact,
     ]);
     expect(await query(`SELECT count(*)::int AS n FROM published_releases`)).toEqual([{ n: 2 }]);
+  });
+
+  it('drops the V2 tables and columns, and the releases from before V3 keep serving', async () => {
+    await migrate(drizzle(pool), { migrationsFolder: migrations });
+
+    const tables = await query<{ table_name: string }>(
+      `SELECT table_name FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name IN ('theme_revisions', 'preview_sessions')`,
+    );
+    expect(tables).toEqual([]);
+    const columns = await query<{ column: string }>(
+      `SELECT table_name || '.' || column_name AS column FROM information_schema.columns
+       WHERE table_schema = 'public' AND (table_name, column_name) IN (
+         ('blogs', 'draft_artifact_id'), ('blogs', 'draft_design_revision_id'),
+         ('published_releases', 'theme_revision_id'),
+         ('profile_previews', 'design'), ('profile_previews', 'design_source'))`,
+    );
+    expect(columns).toEqual([]);
+    expect(
+      await query(`SELECT active, artifact_id FROM published_releases WHERE id = $1`, [id.release]),
+    ).toEqual([{ active: true, artifact_id: id.releaseArtifact }]);
+    expect(
+      await query(`SELECT draft_artifact_id FROM profile_previews WHERE id = $1`, [id.v3Preview]),
+    ).toEqual([{ draft_artifact_id: id.v3Preview }]);
   });
 });
