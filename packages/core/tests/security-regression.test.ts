@@ -497,6 +497,19 @@ describe('resource exhaustion in imported notes', () => {
     30_000,
   );
 
+  it('shows a < in a note too complex to format once, as text', async () => {
+    const { sanitizeMarkdown } = await import('../src/content/sanitize.js');
+    // HackMD notes are sanitized when they are fetched, which escapes every `<` of such a note.
+    const markdown = sanitizeMarkdown(`if (a < b) <script>alert(1)</script>\n\n${nested.quotes}`);
+    expect(markdown).toContain('a &lt; b');
+    const snapshot = await hostileSnapshot({ markdown });
+    const article = snapshot.posts[0]?.html ?? '';
+    expect(article).toContain('if (a &lt; b) &lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(article).not.toContain('&amp;lt;');
+    const html = await render({ path: '/blog/hostile/', snapshot });
+    expect(executable(html)).toEqual([]);
+  });
+
   it('formats notes within the limits as usual', async () => {
     const markdown = [
       '> > > quoted three deep',
