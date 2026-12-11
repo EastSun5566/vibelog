@@ -74,6 +74,7 @@ function setup(
     budgets?: Parameters<typeof createGenerationService>[0]['budgets'];
     store?: GenerationStore;
     current?: () => ContentSnapshot;
+    tokensPerSecond?: number;
   } = {},
 ) {
   const designs = createMemoryDesignStore();
@@ -91,7 +92,10 @@ function setup(
     defaultDesign: () => Promise.resolve(design),
     studioOrigin: STUDIO,
   });
-  const model = scriptedAgentModel(steps);
+  const model = scriptedAgentModel(
+    steps,
+    options.tokensPerSecond ? { tokensPerSecond: options.tokensPerSecond } : {},
+  );
   const store = options.store ?? createMemoryGenerationStore();
   const generations = createGenerationService({
     preview,
@@ -251,7 +255,10 @@ describe('agent documentation and read tools', () => {
 
 describe('generation sessions', () => {
   it('applies a partial redesign and commits it as an AI revision', async () => {
-    const context = setup([accentStep, fauxAssistantMessage('The accent is now red.')]);
+    // Slow enough that the change streams for longer than one send interval.
+    const context = setup([accentStep, fauxAssistantMessage('The accent is now red.')], {
+      tokensPerSecond: 15,
+    });
     const { generation, sessionId } = await run(context, 'Make the links red');
     expect(generation.status).toBe('completed');
     expect(generation.usage).toMatchObject({ modelCalls: 2, toolCalls: 1 });
@@ -293,9 +300,9 @@ describe('generation sessions', () => {
     expect(deltas.length).toBeGreaterThan(0);
     expect(log.findIndex((event) => event.type === 'file.delta')).toBeLessThan(started);
     const written: Record<string, string> = {};
-    for (const delta of deltas)
-      written[delta.field] = (written[delta.field] ?? '').slice(0, delta.offset) + delta.text;
-    expect(deltas[0]).toMatchObject({ path: THEME, op: 'replace', change: 0 });
+    for (const piece of deltas.flatMap((delta) => delta.pieces))
+      written[piece.field] = (written[piece.field] ?? '').slice(0, piece.offset) + piece.text;
+    expect(deltas[0]?.pieces[0]).toMatchObject({ path: THEME, op: 'replace', change: 0 });
     expect(written).toEqual({ oldText: '--accent: #075985;', newText: '--accent: #b91c1c;' });
   });
 

@@ -1,33 +1,38 @@
 import type { DiffLine, GenerationEvent } from '@vibelog/core';
 
 type FileDeltaEvent = Extract<GenerationEvent, { type: 'file.delta' }>;
+type ChangePiece = FileDeltaEvent['pieces'][number];
 
-/** A file change the AI is still writing: shown in the AI panel, never applied (ADR-022). */
+/** A file change the AI is still writing: shown in the AI panel, never applied (ADR-030). */
 export interface ChangeDraft {
   key: string;
   toolCallId: string;
   path: string;
-  op: FileDeltaEvent['op'];
+  op: ChangePiece['op'];
   content?: string;
   oldText?: string;
   newText?: string;
 }
 
-/** The drafts after one `file.delta`: the field is cut at `offset`, then `text` follows. */
+/** The drafts after one `file.delta`: each field is cut at `offset`, then `text` follows. */
 export function applyFileDelta(drafts: ChangeDraft[], event: FileDeltaEvent): ChangeDraft[] {
-  const key = `${event.toolCallId}:${String(event.change)}`;
-  const found = drafts.find((draft) => draft.key === key);
-  const draft: ChangeDraft = found ?? {
-    key,
-    toolCallId: event.toolCallId,
-    path: event.path,
-    op: event.op,
-  };
-  const next = {
-    ...draft,
-    [event.field]: (draft[event.field] ?? '').slice(0, event.offset) + event.text,
-  };
-  return found ? drafts.map((item) => (item === found ? next : item)) : [...drafts, next];
+  let next = drafts;
+  for (const piece of event.pieces) {
+    const key = `${event.toolCallId}:${String(piece.change)}`;
+    const found = next.find((draft) => draft.key === key);
+    const draft: ChangeDraft = found ?? {
+      key,
+      toolCallId: event.toolCallId,
+      path: piece.path,
+      op: piece.op,
+    };
+    const changed = {
+      ...draft,
+      [piece.field]: (draft[piece.field] ?? '').slice(0, piece.offset) + piece.text,
+    };
+    next = found ? next.map((item) => (item === found ? changed : item)) : [...next, changed];
+  }
+  return next;
 }
 
 /** Line pairs compared at most; beyond it the written lines are shown as added. */
