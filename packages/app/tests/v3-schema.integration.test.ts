@@ -14,7 +14,6 @@ import {
   publishedReleases,
   user,
 } from '../src/schema.js';
-import { legacyDesign } from './legacy-sync.js';
 
 const url = process.env.TEST_DATABASE_URL;
 
