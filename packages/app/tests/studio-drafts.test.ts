@@ -43,6 +43,12 @@ describe('Studio change drafts', () => {
     ]);
   });
 
+  it('skips a file.delta in the shape written before pieces', () => {
+    const old = { type: 'file.delta', toolCallId: 'c', change: 0, path: 'a.css', seq: 1 };
+    const drafts: ChangeDraft[] = [];
+    expect(applyFileDelta(drafts, old as unknown as Event)).toBe(drafts);
+  });
+
   it('does not show old lines the AI has not reached yet as removed', () => {
     const files = { 'styles/theme.css': 'body {\n  color: black;\n}\nh1 { margin: 0; }\n' };
     const draft: ChangeDraft = {

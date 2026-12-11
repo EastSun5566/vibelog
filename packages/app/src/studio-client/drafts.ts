@@ -16,8 +16,11 @@ export interface ChangeDraft {
 
 /** The drafts after one `file.delta`: each field is cut at `offset`, then `text` follows. */
 export function applyFileDelta(drafts: ChangeDraft[], event: FileDeltaEvent): ChangeDraft[] {
+  // Events written before `pieces` (a run in flight across a deploy, replayed) are skipped.
+  const pieces: unknown = event.pieces;
+  if (!Array.isArray(pieces)) return drafts;
   let next = drafts;
-  for (const piece of event.pieces) {
+  for (const piece of pieces as FileDeltaEvent['pieces']) {
     const key = `${event.toolCallId}:${String(piece.change)}`;
     const found = next.find((draft) => draft.key === key);
     const draft: ChangeDraft = found ?? {
