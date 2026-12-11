@@ -759,12 +759,18 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     `path` count once the key after them, or the next change, has started, so a half-written
     path is never sent. The text fields (`content` of a write, `oldText` and `newText` of a
     replace) are sent as they grow.
-  - Event: `file.delta` with `toolCallId`, `change` (index), `path`, `op`, `field`, `offset` and
-    `text`: the client cuts its copy of the field at `offset` and appends `text`. The offset
-    also corrects text a parser revises (an escape sequence split across chunks).
-  - Rate: at most one event per field every 300 ms, and the rest when the call ends; at most
-    600 per model call, since every event is a row in the log (ADR-023 keeps 5,000 per
-    generation). A `file.delta` counts as the run's first activity (`firstActivityMs`).
+  - Event: `file.delta` with `toolCallId` and `pieces`, one per field that grew: `change`
+    (index), `path`, `op`, `field`, `offset` and `text`. The client cuts its copy of the field
+    at `offset` and appends `text`. The offset also corrects text a parser revises (an escape
+    sequence split across chunks).
+  - Rate: at most one event per call every 300 ms, holding every field that grew; at most 600
+    per model call, since every event is a row in the log (ADR-023 keeps 5,000 per
+    generation). Appends are serial and cost about 0.3 s each on Neon (production event
+    timestamps), and the tool call waits for them, so fewer rows means an earlier preview.
+  - When the call or the stream ends, only the changes the client already shows are
+    completed. A change first seen then is not sent: the call runs at once, so showing it
+    would only delay the preview. A `file.delta` counts as the run's first activity
+    (`firstActivityMs`).
   - Nothing is applied from a delta. The call still runs, and is validated, once the model has
     finished it; only then does the preview change.
   - Studio: the AI panel shows each change being written as a diff against the session's file
@@ -773,6 +779,16 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     not shown as removed, since the model may still write them.
 - **Why**: the writer sees the design change within seconds of the model starting to write it,
   with no new trust in model output: the preview, the draft and validation are unchanged.
+- **Measured with OpenCode Go and `glm-5.3-flash`** (2026-12-11, replaying the agent's own
+  request; times from the request):
+  - The provider streams top-level string arguments piece by piece: a flat `{path, content}`
+    tool streamed in 112 pieces from 9.9 s to 42.7 s.
+  - It sends a nested value whole when the call ends: `apply_changes` (an array of changes)
+    arrived as one piece at about 45 s, with or without the `anyOf`, with
+    `tool_stream: true`, with only that tool offered and without `temperature`.
+  - So with this provider the panel shows nothing before the call ends. Without the
+    end-of-stream rule above, the first production run sent 4 events there and delayed its
+    preview by about 1.3 s. Making file text a top-level string is a separate decision.
 - **Rejected**:
   - Applying partial changes to the preview: a half-written template or rule fails validation,
     and every apply is a render.

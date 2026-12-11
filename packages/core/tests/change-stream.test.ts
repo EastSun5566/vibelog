@@ -5,7 +5,11 @@ import {
   type ToolCall,
 } from '@earendil-works/pi-ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createChangeStream, type FileDelta } from '../src/agent/change-stream.js';
+import {
+  createChangeStream,
+  type ChangePiece,
+  type FileDelta,
+} from '../src/agent/change-stream.js';
 
 const message = (call: ToolCall): AssistantMessage => ({
   role: 'assistant',
@@ -51,12 +55,13 @@ function* streamCall(name: string, args: ToolCall['arguments'], size: number) {
 /** What a client following the deltas has, by `change:field`. */
 const replay = (deltas: FileDelta[]) => {
   const values = new Map<string, string>();
-  for (const delta of deltas) {
-    const key = `${String(delta.change)}:${delta.field}`;
-    values.set(key, (values.get(key) ?? '').slice(0, delta.offset) + delta.text);
+  for (const piece of pieces(deltas)) {
+    const key = `${String(piece.change)}:${piece.field}`;
+    values.set(key, (values.get(key) ?? '').slice(0, piece.offset) + piece.text);
   }
   return Object.fromEntries(values);
 };
+const pieces = (deltas: FileDelta[]): ChangePiece[] => deltas.flatMap((delta) => delta.pieces);
 
 describe('streaming file changes', () => {
   beforeEach(() => {
@@ -84,10 +89,10 @@ describe('streaming file changes', () => {
     }
     // Text arrived before the call was finished, in more than one piece.
     expect(deltas.length).toBeGreaterThan(1);
-    expect(deltas.every((delta) => delta.path === 'styles/theme.css')).toBe(true);
-    expect(deltas.every((delta) => delta.op === 'write' && delta.toolCallId === 'call-1')).toBe(
-      true,
-    );
+    expect(deltas.every((delta) => delta.toolCallId === 'call-1')).toBe(true);
+    expect(
+      pieces(deltas).every((piece) => piece.path === 'styles/theme.css' && piece.op === 'write'),
+    ).toBe(true);
     expect(content.startsWith(replay(deltas)['0:content'] ?? '-')).toBe(true);
     if (end) stream.update(end);
     expect(replay(deltas)).toEqual({ '0:content': content });
@@ -112,10 +117,13 @@ describe('streaming file changes', () => {
         ],
       },
       5,
-    ))
+    )) {
       stream.update(event);
-    stream.flush();
-    expect(new Set(deltas.map((delta) => delta.path))).toEqual(new Set(['layouts/base.liquid']));
+      vi.advanceTimersByTime(5);
+    }
+    expect(new Set(pieces(deltas).map((piece) => piece.path))).toEqual(
+      new Set(['layouts/base.liquid']),
+    );
     expect(replay(deltas)).toEqual({ '1:oldText': '<main>', '1:newText': '<main id="top">' });
   });
 
@@ -134,10 +142,68 @@ describe('streaming file changes', () => {
         : { type: 'toolcall_delta', contentIndex: 0, delta: '', partial: message(call) };
     };
     stream.update(at('a { color: re'));
-    stream.flush();
+    vi.advanceTimersByTime(10);
     stream.update(at('a { color: blue; }', true));
-    expect(deltas.at(-1)).toMatchObject({ offset: 'a { color: '.length, text: 'blue; }' });
+    expect(deltas.at(-1)?.pieces).toEqual([
+      expect.objectContaining({ offset: 'a { color: '.length, text: 'blue; }' }),
+    ]);
     expect(replay(deltas)).toEqual({ '0:content': 'a { color: blue; }' });
+  });
+
+  it('sends the changes that grew together as one event', () => {
+    const deltas: FileDelta[] = [];
+    const stream = createChangeStream({ emit: (delta) => deltas.push(delta), intervalMs: 10 });
+    for (const event of streamCall(
+      'apply_changes',
+      {
+        changes: [
+          { type: 'write', path: 'a.css', content: 'a {}' },
+          { type: 'write', path: 'b.css', content: 'b {}' },
+        ],
+      },
+      4,
+    )) {
+      if (event.type === 'toolcall_end') vi.advanceTimersByTime(10);
+      stream.update(event);
+    }
+    expect(deltas).toHaveLength(1);
+    expect(pieces(deltas).map((piece) => piece.path)).toEqual(['a.css', 'b.css']);
+  });
+
+  it('sends nothing for a change that arrives whole when the call ends', () => {
+    // Some providers send nested arguments in one piece at the end (ADR-030): showing them then
+    // would only delay the preview.
+    const deltas: FileDelta[] = [];
+    const stream = createChangeStream({ emit: (delta) => deltas.push(delta), intervalMs: 10 });
+    const call: ToolCall = { type: 'toolCall', id: 'call-3', name: 'apply_changes', arguments: {} };
+    stream.update({ type: 'toolcall_delta', contentIndex: 0, delta: '', partial: message(call) });
+    const done: ToolCall = {
+      ...call,
+      arguments: { changes: [{ type: 'write', path: 'theme.css', content: 'body {}' }] },
+    };
+    stream.update({
+      type: 'toolcall_end',
+      contentIndex: 0,
+      toolCall: done,
+      partial: message(done),
+    });
+    stream.flush();
+    vi.advanceTimersByTime(50);
+    expect(deltas).toEqual([]);
+    // Or in one last delta, with the stream ending before the next send.
+    const whole: ToolCall = {
+      ...done,
+      arguments: {
+        changes: [
+          { content: 'a {}', path: 'a.css', type: 'write' },
+          { content: 'b {}', path: 'b.css', type: 'write' },
+        ],
+      },
+    };
+    stream.update({ type: 'toolcall_delta', contentIndex: 0, delta: '', partial: message(whole) });
+    stream.flush();
+    vi.advanceTimersByTime(500);
+    expect(deltas).toEqual([]);
   });
 
   it('stops after its event budget', () => {

@@ -1,10 +1,7 @@
 import type { AssistantMessageEvent, ToolCall } from '@earendil-works/pi-ai';
 
-/** A piece of a file change the model is still writing (ADR-022). */
-export interface FileDelta {
-  type: 'file.delta';
-  /** The `apply_changes` call being written; its `tool.started` follows once it is complete. */
-  toolCallId: string;
+/** What is new in one field of one change the model is still writing. */
+export interface ChangePiece {
   /** The change's index in the call's `changes`. */
   change: number;
   path: string;
@@ -16,10 +13,18 @@ export interface FileDelta {
   text: string;
 }
 
+/** The file changes an `apply_changes` call has gained since the last event (ADR-030). */
+export interface FileDelta {
+  type: 'file.delta';
+  /** The `apply_changes` call being written; its `tool.started` follows once it is complete. */
+  toolCallId: string;
+  pieces: ChangePiece[];
+}
+
 const FIELDS = {
   write: ['content'],
   replace: ['oldText', 'newText'],
-} as const satisfies Record<FileDelta['op'], readonly FileDelta['field'][]>;
+} as const satisfies Record<ChangePiece['op'], readonly ChangePiece['field'][]>;
 
 /** How often the drafts are sent, at most: every event is a row in the event log. */
 const INTERVAL_MS = 300;
@@ -30,11 +35,13 @@ const INTERVAL_MS = 300;
 const MAX_EVENTS = 600;
 
 interface Draft {
+  /** `contentIndex:change`: the change this field belongs to. */
+  owner: string;
   toolCallId: string;
   change: number;
   path: string;
-  op: FileDelta['op'];
-  field: FileDelta['field'];
+  op: ChangePiece['op'];
+  field: ChangePiece['field'];
   value: string;
 }
 
@@ -50,9 +57,14 @@ const commonPrefix = (left: string, right: string) => {
 
 /**
  * Reads the file changes in an `apply_changes` call while the model streams its arguments, and
- * sends what is new as `file.delta` events, at most every `intervalMs`. Arguments stream as
- * partial JSON: a string is read only once the key after it, or the next change, has started, so
- * a path or a change type is never sent half written. The text being written is sent as it grows.
+ * sends what is new as `file.delta` events, one per call at most every `intervalMs`. Arguments
+ * stream as partial JSON: a string is read only once the key after it, or the next change, has
+ * started, so a path or a change type is never sent half written. The text being written is
+ * sent as it grows.
+ *
+ * When the call or the stream ends, only the changes the client already shows are completed:
+ * the call runs right after, so a change first seen then would only delay the preview. Some
+ * providers send nested arguments whole at the end (ADR-030).
  * Nothing here is applied: the call still runs, and is validated, once the model has finished it.
  */
 export function createChangeStream(options: {
@@ -66,6 +78,8 @@ export function createChangeStream(options: {
   const drafts = new Map<string, Draft>();
   /** What the client has of every field. */
   const sent = new Map<string, string>();
+  /** The changes the client shows, by `contentIndex:change`. */
+  const shown = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let events = 0;
 
@@ -84,8 +98,10 @@ export function createChangeStream(options: {
       if (!done('type') || typeof path !== 'string' || !path || !done('path')) return;
       for (const field of FIELDS[type]) {
         const value = change[field];
+        const owner = `${String(contentIndex)}:${String(index)}`;
         if (typeof value !== 'string') continue;
-        drafts.set(`${String(contentIndex)}:${String(index)}:${field}`, {
+        drafts.set(`${owner}:${field}`, {
+          owner,
           toolCallId: call.id ?? '',
           change: index,
           path,
@@ -99,19 +115,19 @@ export function createChangeStream(options: {
     return found;
   };
 
-  const flush = () => {
+  /** Sends what is new; at the end (`final`), only for the changes the client already shows. */
+  const flush = (final: boolean) => {
     clearTimeout(timer);
     timer = undefined;
+    const calls = new Map<string, ChangePiece[]>();
     for (const [key, draft] of drafts) {
-      if (events >= maxEvents) return;
-      const before = sent.get(key) ?? '';
-      if (before === draft.value && sent.has(key)) continue;
-      const offset = commonPrefix(before, draft.value);
+      const before = sent.get(key);
+      if (before === draft.value || (final && !shown.has(draft.owner))) continue;
+      const offset = commonPrefix(before ?? '', draft.value);
       sent.set(key, draft.value);
-      events += 1;
-      options.emit({
-        type: 'file.delta',
-        toolCallId: draft.toolCallId,
+      shown.add(draft.owner);
+      const pieces = calls.get(draft.toolCallId) ?? [];
+      pieces.push({
         change: draft.change,
         path: draft.path,
         op: draft.op,
@@ -119,6 +135,12 @@ export function createChangeStream(options: {
         offset,
         text: draft.value.slice(offset),
       });
+      calls.set(draft.toolCallId, pieces);
+    }
+    for (const [toolCallId, pieces] of calls) {
+      if (events >= maxEvents) return;
+      events += 1;
+      options.emit({ type: 'file.delta', toolCallId, pieces });
     }
   };
 
@@ -129,13 +151,17 @@ export function createChangeStream(options: {
       if (event.type === 'toolcall_delta') {
         const block = event.partial.content[event.contentIndex];
         if (block?.type !== 'toolCall' || !read(event.contentIndex, block, false)) return;
-        timer ??= setTimeout(flush, intervalMs);
+        timer ??= setTimeout(() => {
+          flush(false);
+        }, intervalMs);
       } else if (event.type === 'toolcall_end') {
-        if (read(event.contentIndex, event.toolCall, true)) flush();
+        if (read(event.contentIndex, event.toolCall, true)) flush(true);
       }
     },
-    /** Sends what is left; the stream has ended. */
-    flush,
+    /** Sends the rest of what was being shown; the stream has ended. */
+    flush: () => {
+      flush(true);
+    },
     /** Stops a pending send. */
     dispose() {
       clearTimeout(timer);

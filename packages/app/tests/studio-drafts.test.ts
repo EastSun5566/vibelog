@@ -1,33 +1,52 @@
 import { describe, expect, it } from 'vitest';
 import { applyFileDelta, draftLines, type ChangeDraft } from '../src/studio-client/drafts.js';
 
-const delta = (
-  fields: Partial<Parameters<typeof applyFileDelta>[1]> & { text: string; offset: number },
-) =>
-  ({
-    type: 'file.delta',
-    toolCallId: 'call-1',
-    change: 0,
-    path: 'styles/theme.css',
-    op: 'write',
-    field: 'content',
-    seq: 1,
-    ...fields,
-  }) as const;
+type Event = Parameters<typeof applyFileDelta>[1];
+type Piece = Event['pieces'][number];
+
+const piece = (fields: Partial<Piece> & { text: string; offset: number }): Piece => ({
+  change: 0,
+  path: 'styles/theme.css',
+  op: 'write',
+  field: 'content',
+  ...fields,
+});
+const delta = (...pieces: Piece[]): Event => ({
+  type: 'file.delta',
+  toolCallId: 'call-1',
+  pieces,
+  seq: 1,
+});
 
 describe('Studio change drafts', () => {
-  it('builds each change from its deltas, cutting at the offset', () => {
+  it('builds each change from its pieces, cutting at the offset', () => {
     let drafts: ChangeDraft[] = [];
-    drafts = applyFileDelta(drafts, delta({ offset: 0, text: 'a { color: re' }));
-    drafts = applyFileDelta(drafts, delta({ offset: 11, text: 'blue; }' }));
+    drafts = applyFileDelta(drafts, delta(piece({ offset: 0, text: 'a { color: re' })));
+    // One event can carry several changes of the same call.
     drafts = applyFileDelta(
       drafts,
-      delta({ change: 1, path: 'b.liquid', op: 'replace', field: 'oldText', offset: 0, text: 'x' }),
+      delta(
+        piece({ offset: 11, text: 'blue; }' }),
+        piece({
+          change: 1,
+          path: 'b.liquid',
+          op: 'replace',
+          field: 'oldText',
+          offset: 0,
+          text: 'x',
+        }),
+      ),
     );
     expect(drafts).toEqual([
       expect.objectContaining({ path: 'styles/theme.css', content: 'a { color: blue; }' }),
       expect.objectContaining({ key: 'call-1:1', path: 'b.liquid', oldText: 'x' }),
     ]);
+  });
+
+  it('skips a file.delta in the shape written before pieces', () => {
+    const old = { type: 'file.delta', toolCallId: 'c', change: 0, path: 'a.css', seq: 1 };
+    const drafts: ChangeDraft[] = [];
+    expect(applyFileDelta(drafts, old as unknown as Event)).toBe(drafts);
   });
 
   it('does not show old lines the AI has not reached yet as removed', () => {
