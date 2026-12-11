@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePatch } from '../src/agent/patch.js';
+import { formatPatch, parsePatch } from '../src/agent/patch.js';
 
 const PATCH = `*** write styles/theme.css
 :root { --bg: #f6f1e7; }
@@ -86,5 +86,21 @@ describe('the patch form of apply_changes', () => {
     });
     expect(parsePatch('*** delete a.css\nstray\n')).toMatchObject({ ok: false });
     expect(parsePatch('\n')).toEqual({ ok: false, error: 'the patch has no changes' });
+  });
+  it('writes changes that it reads back', () => {
+    const changes = [
+      { type: 'write', path: 'styles/theme.css', content: 'body {}\n\n' },
+      { type: 'replace', path: 'a.liquid', oldText: '<p>\n', newText: '' },
+      { type: 'delete', path: 'b.css' },
+    ] as const;
+    const parsed = parsePatch(formatPatch(changes));
+    expect(parsed.ok && parsed.changes.map((item) => item.change)).toEqual(changes);
+    // A written file always ends with a newline.
+    const bare = parsePatch(formatPatch([{ type: 'write', path: 'c.css', content: 'a {}' }]));
+    expect(bare.ok && bare.changes[0]?.change).toEqual({
+      type: 'write',
+      path: 'c.css',
+      content: 'a {}\n',
+    });
   });
 });

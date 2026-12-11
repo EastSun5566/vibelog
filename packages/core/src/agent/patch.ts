@@ -152,3 +152,19 @@ export function parsePatch(text: string, options: { partial?: boolean } = {}): P
   if (!partial && !changes.length) return { ok: false, error: 'the patch has no changes' };
   return { ok: true, changes };
 }
+
+const lines = (text: string) => (text.endsWith('\n') || !text ? text : `${text}\n`);
+
+/**
+ * Writes changes in the patch form, for scripted models and tests. `parsePatch` reads back the
+ * same changes, except that a written file always ends with a newline.
+ */
+export function formatPatch(changes: readonly WorkspaceChange[]): string {
+  return changes
+    .map((change) => {
+      if (change.type === 'delete') return `*** delete ${change.path}\n`;
+      if (change.type === 'write') return `*** write ${change.path}\n${lines(change.content)}`;
+      return `*** replace ${change.path}\n*** old\n${change.oldText}\n*** new\n${change.newText}\n`;
+    })
+    .join('');
+}

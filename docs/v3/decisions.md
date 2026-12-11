@@ -788,7 +788,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     `tool_stream: true`, with only that tool offered and without `temperature`.
   - So with this provider the panel shows nothing before the call ends. Without the
     end-of-stream rule above, the first production run sent 4 events there and delayed its
-    preview by about 1.3 s. Making file text a top-level string is a separate decision.
+    preview by about 1.3 s. ADR-031 makes file text a top-level string.
 - **Rejected**:
   - Applying partial changes to the preview: a half-written template or rule fails validation,
     and every apply is a render.
@@ -798,13 +798,16 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     (ADR-023).
 
 
-## ADR-031 (proposed): `apply_changes` takes its changes as one text, so file text streams
+## ADR-031: `apply_changes` takes its changes as one text, so file text streams
 
-- **Status**: prototype behind `GenerationServiceOptions.patchFormat` (off). Not adopted.
+- **Status**: accepted. The Studio's generations offer the text form;
+  `GenerationServiceOptions.patchFormat: false` offers the JSON `changes` array, which
+  `scripts/patch-format-benchmark.ts` uses for comparison. The Agent API (ADR-027) is not an
+  agent tool and keeps its JSON `changes`.
 - **Context**: ADR-030 measured that OpenCode Go streams top-level string arguments but sends
   the `changes` array whole when the call ends, so the Studio shows nothing while the model
   writes a change.
-- **Prototype**: `apply_changes` takes `expectedSequence` and one `patch` string:
+- **Decision**: `apply_changes` takes `expectedSequence` and one `patch` string:
 
   ```text
   *** write styles/theme.css
@@ -853,5 +856,10 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     first card-grid run the patch result put the "文章" section heading into the grid as its
     first cell (the browser check does not catch this); it did not recur in the other two
     rounds, in either form.
-- **Open before adopting**: the same check with the other configured providers, and whether
-  to keep the JSON form for agents of the Agent API.
+- **Why**: the writer sees changes being written within seconds for every prompt that
+  starts writing early, with no more rejected calls, browser errors or total time, and fewer
+  output tokens.
+- **Not measured**: the other configured providers. A provider that streams nested arguments
+  also streams a top-level string, so no loss is expected there; this is not measured.
+- **Rejected**: keeping JSON and asking providers for `tool_stream` (no effect with OpenCode
+  Go, ADR-030).

@@ -20,6 +20,7 @@ import {
 } from '../src/agent/generation.js';
 import { contentProfile, routeContext } from '../src/agent/profile.js';
 import { agentSystemPrompt, agentUserMessage, DEFAULT_AGENT_BUDGETS } from '../src/agent/prompt.js';
+import { formatPatch } from '../src/agent/patch.js';
 import { runAgentTool, type AgentWorkspace } from '../src/agent/tools.js';
 import type { ContentSnapshot } from '../src/content/index.js';
 import { loadBundledDesign } from '../src/design/defaults.js';
@@ -144,14 +145,14 @@ const accentStep: FauxResponseStep = (context) =>
       fauxText('Changing the accent color.'),
       fauxToolCall('apply_changes', {
         expectedSequence: currentSequence(context),
-        changes: [
+        patch: formatPatch([
           {
             type: 'replace',
             path: THEME,
             oldText: '--accent: #075985;',
             newText: '--accent: #b91c1c;',
           },
-        ],
+        ]),
       }),
     ],
     { stopReason: 'toolUse' },
@@ -342,14 +343,14 @@ describe('generation sessions', () => {
         fauxAssistantMessage(
           fauxToolCall('apply_changes', {
             expectedSequence: currentSequence(ctx),
-            changes: [
+            patch: formatPatch([
               {
                 type: 'replace',
                 path: THEME,
                 oldText: '--accent: #075985;',
                 newText: '--accent: #075985; background-image: url(x.png);',
               },
-            ],
+            ]),
           }),
           { stopReason: 'toolUse' },
         ),
