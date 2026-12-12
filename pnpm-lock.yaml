@@ -381,8 +381,8 @@ importers:
         specifier: 1.61.0
         version: 1.61.0
       rehype-pele:
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
       rehype-raw:
         specifier: 7.0.0
         version: 7.0.0
@@ -4626,8 +4626,8 @@ packages:
   rehype-minify-whitespace@6.0.2:
     resolution: {integrity: sha512-Zk0pyQ06A3Lyxhe9vGtOtzz3Z0+qZ5+7icZ/PL/2x1SHPbKao5oB/g/rlc6BCTajqBb33JcOe71Ye1oFsuYbnw==}
 
-  rehype-pele@0.1.1:
-    resolution: {integrity: sha512-un3bQ6nppfNmkJMLZ+Eztz3iTewWx2fd+npybz2d3pRivG87X4g4yFWxOyS6avdEi4rh5+Bzxd4UWBIVH6Jt9Q==}
+  rehype-pele@0.1.2:
+    resolution: {integrity: sha512-U9psLqmxHtOTutc5SrBOpUOR+EyPGUNjA3i8rBpP/POjNEZT8ByZs2xTcMZRxjRxTOhwc8/mAIS43Y3WvP8cxw==}
     engines: {node: '>=24'}
 
   rehype-raw@7.0.0:
@@ -9476,7 +9476,7 @@ snapshots:
       '@types/hast': 3.0.5
       hast-util-minify-whitespace: 1.0.1
 
-  rehype-pele@0.1.1:
+  rehype-pele@0.1.2:
     dependencies:
       '@types/hast': 3.0.5
       hast-util-from-html: 2.0.3
@@ -9484,6 +9484,7 @@ snapshots:
       pele: 1.13.0
       unified: 11.0.5
       unist-util-visit: 5.2.0
+      vfile: 6.0.3
 
   rehype-raw@7.0.0:
     dependencies:

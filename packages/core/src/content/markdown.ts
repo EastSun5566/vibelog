@@ -164,7 +164,7 @@ function sharedHighlighter(): Promise<Highlighter> {
  * Bump when the same Markdown would render differently: a plugin, its options, Shiki or KaTeX
  * changed. Part of the key of every cached post (`createContentSnapshot`'s `cache`).
  */
-export const MARKDOWN_PIPELINE_VERSION = 'markdown-3';
+export const MARKDOWN_PIPELINE_VERSION = 'markdown-4';
 
 export interface RenderedMarkdown {
   html: string;
