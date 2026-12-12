@@ -85,7 +85,7 @@ function scriptJson(value: unknown): string {
 export function renderHead(input: HeadInput): string {
   const { content, route, post, siteUrl, mode } = input;
   const title = pageTitle(content, route, post);
-  // An empty post description falls back to the site's, as in V2.
+  // An empty post description falls back to the site's.
   const description = post && post.description !== '' ? post.description : content.site.description;
   const canonical = new URL(route.path, siteUrl).href;
   const robots =

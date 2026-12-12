@@ -778,7 +778,7 @@ export function agentRoutes(
               : ('changes_pending' as const);
           const diff =
             status === 'changes_pending' && release
-              ? calculatePublicationDiff(blog, draft?.designRevisionId ?? null, release)
+              ? calculatePublicationDiff(blog, draft, release)
               : null;
           return {
             blog: {
@@ -793,7 +793,7 @@ export function agentRoutes(
             publication: {
               status,
               publicUrl: release ? publicUrl.href : null,
-              ...(diff?.mode === 'tracked' ? { changes: publicationChanges(diff) } : {}),
+              ...(diff ? { changes: publicationChanges(diff) } : {}),
             },
             postCounts: {
               total: blog.contentManifest?.length ?? 0,

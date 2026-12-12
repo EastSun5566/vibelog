@@ -42,9 +42,8 @@ type Highlighter = HighlighterGeneric<BundledLanguage, BundledTheme>;
 /**
  * Highlights fenced code with Shiki (`@shikijs/rehype`): `<pre><code class="language-x">` becomes
  * Shiki's dual-theme `<pre>`, with the shared code-metadata transformer (line numbers, highlights,
- * wrapping). Languages load on first use; unknown ones render as plain text, as in V2. Same markup
- * as V2's Astro build apart from the block class, so posts look the same. Runs after rehype-katex,
- * so math blocks are already MathML.
+ * wrapping). Languages load on first use; unknown ones render as plain text. Runs after
+ * rehype-katex, so math blocks are already MathML.
  */
 function rehypeShiki(highlighter: Highlighter) {
   const blockClass: ShikiTransformer = {
@@ -53,7 +52,6 @@ function rehypeShiki(highlighter: Highlighter) {
       const value = classes(node).join(' ').replace(/shiki/gu, CODE_BLOCK_CLASS);
       node.properties.class = value;
       node.properties.dataLanguage = this.options.lang;
-      // V2 added this through Astro; kept so the syntax CSS classes stay identical.
       node.properties.style = `${String(node.properties.style ?? '')}; overflow-x: auto;`;
     },
   };
@@ -85,8 +83,7 @@ function rehypeShiki(highlighter: Highlighter) {
 
 /**
  * Gives every heading an id from its text with GitHub's slugger (deduplicated per document) and
- * collects the outline. Text inside nested elements, including MathML annotations, counts, as in
- * V2.
+ * collects the outline. Text inside nested elements, including MathML annotations, counts.
  */
 function rehypeHeadingIds(headings: Heading[]) {
   return () => (tree: Root) => {
@@ -118,7 +115,6 @@ function rehypeHeadingIds(headings: Heading[]) {
 
 /**
  * Moves Shiki's inline color styles into classes, so published pages need no inline styles.
- * Same class names as the V2 build, which did this with a regular expression after Astro.
  */
 function rehypeSyntaxClasses(styles: Map<string, string>) {
   return () => (tree: Root) => {
@@ -130,7 +126,7 @@ function rehypeSyntaxClasses(styles: Map<string, string>) {
           const className = `syntax-style-${createHash('sha256').update(style).digest('hex').slice(0, 12)}`;
           styles.set(className, style);
           delete node.properties.style;
-          // Updated in place: attribute order stays the same as the V2 output.
+          // Updated in place, so the attribute order (and the published HTML) stays stable.
           const updated = [...classes(node), className];
           if (node.properties.className !== undefined) node.properties.className = updated;
           else node.properties.class = updated.join(' ');
@@ -188,9 +184,7 @@ export interface MarkdownPipeline {
 }
 
 /**
- * The V2 Markdown pipeline (same plugins, same order, same output), plus Mermaid diagrams, which
- * V2 showed as code. Assembled from unified, remark and rehype directly and run once at import
- * time:
+ * The Markdown pipeline, assembled from unified, remark and rehype and run once at import time:
  * parse → GFM → smartypants → shared remark plugins → HTML tree → shared rehype plugins (KaTeX as
  * MathML) → Mermaid diagrams (pele) → Shiki → syntax classes → heading ids → raw HTML → string.
  */
@@ -203,7 +197,8 @@ export async function createMarkdownPipeline(): Promise<MarkdownPipeline> {
       const used = new Map<string, string>();
       const file = await unified()
         .use(remarkParse)
-        // V2 applied GFM twice: Astro's default, then the shared list's `singleTilde: false`.
+        // GFM runs twice, with defaults and then with the shared list's `singleTilde: false`:
+        // published posts and the golden fixtures depend on that output.
         .use(remarkGfm)
         .use(remarkSmartypants)
         .use(markdownPlugins.remarkPlugins)

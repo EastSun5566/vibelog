@@ -36,7 +36,7 @@ The current agent API is `/api/agent/v2` (ADR-027 in [`docs/v3/decisions.md`](..
 
 The JSON API provides `session`, `context`, paginated `posts`, `design/guide`, `design`, `design/validate`, `connect`, `sync`, `identity`, `selection`, `publish` and owner-scoped `operations/{id}`. Design endpoints read and change the V3 design files: `POST /design/validate` renders `{ baseRevisionId, changes }` without saving, and `POST /design` saves them as a draft revision when `baseRevisionId` is still the draft (409 `state_changed` otherwise). There are no restore, export, deletion or hosted Generate endpoints. See the [CLI JSON inputs](../cli/README.md).
 
-On `/api/agent/v1`, pairing, the token poll and the session still answer, so a 0.x CLI can sign in and out; every other route answers 410 `api_version_retired`.
+Every route of the retired `/api/agent/v1` answers 410 `api_version_retired`, telling a 0.x CLI to update.
 
 Anonymous login requests are limited per client before the shared budgets: ten pairing creations/hour and sixty token requests/minute. Production requires an opaque, signed client key from the Cloudflare Worker; direct Cloud Run calls and caller-supplied IP headers cannot supply this identity. Self-hosting uses the socket peer (clients behind a reverse proxy share its budget). Invalid, expired, consumed and too-frequent device polls do not consume the secondary global poll budget. The global caps remain resource safeguards, not protection against a distributed attack.
 
