@@ -30,5 +30,3 @@ allowBuilds:
   "@pulumi/neon@file:packages/infra/sdks/neon": true
   esbuild: false
   protobufjs: false
-minimumReleaseAgeExclude:
-  - rehype-pele@0.1.1
