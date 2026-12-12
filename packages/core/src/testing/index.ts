@@ -4,8 +4,6 @@ export {
   currentSequence,
   editorialRedesignSteps,
   lastToolResult,
-  lastUserText,
-  responsiveRepairSteps,
   scriptedAgentModel,
 } from './agent.js';
 export { formatPatch } from '../agent/patch.js';

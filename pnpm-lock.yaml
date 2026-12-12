@@ -353,9 +353,6 @@ importers:
       '@shikijs/rehype':
         specifier: 4.6.1
         version: 4.6.1
-      axe-core:
-        specifier: 4.14.1
-        version: 4.14.1
       css-tree:
         specifier: 3.2.1
         version: 3.2.1
@@ -377,9 +374,6 @@ importers:
       parse5:
         specifier: 8.1.1
         version: 8.1.1
-      playwright-core:
-        specifier: 1.61.0
-        version: 1.61.0
       rehype-pele:
         specifier: 0.1.2
         version: 0.1.2
@@ -3102,10 +3096,6 @@ packages:
 
   ast-v8-to-istanbul@1.0.6:
     resolution: {integrity: sha512-fvpl29helSO2w/z7utIbrkNXILdrLwDwAMH2I/zPKlGf5244+gf+B4cyS1sANcrPY2h+hWCGSgC8N61s/+AF9A==}
-
-  axe-core@4.14.1:
-    resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
-    engines: {node: '>=4'}
 
   bail@2.0.2:
     resolution: {integrity: sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==}
@@ -7591,8 +7581,6 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       estree-walker: 3.0.3
       js-tokens: 10.0.0
-
-  axe-core@4.14.1: {}
 
   bail@2.0.2: {}
 

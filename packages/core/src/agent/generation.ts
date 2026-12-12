@@ -2,16 +2,10 @@ import { randomUUID } from 'node:crypto';
 import {
   validateToolCall,
   type AssistantMessage,
-  type ImageContent,
   type Message,
+  type Tool,
   type ToolResultMessage,
 } from '@earendil-works/pi-ai';
-import {
-  DEFAULT_VIEWPORTS,
-  type InspectionResult,
-  type Inspector,
-  type Viewport,
-} from '../inspection/types.js';
 import type { Diagnostic } from '../shared/diagnostics.js';
 import { ENGINE_VERSION } from '../version.js';
 import { PreviewError, type PreviewService } from '../preview/session.js';
@@ -22,13 +16,10 @@ import {
   agentUserMessage,
   DEFAULT_AGENT_BUDGETS,
   type AgentBudgets,
-  type GenerationStrategy,
 } from './prompt.js';
-import { changeScope } from './scope.js';
 import {
-  agentTools,
+  AGENT_TOOLS,
   describeToolCall,
-  inspectionReport,
   isAgentTool,
   runAgentTool,
   type AgentWorkspace,
@@ -49,8 +40,6 @@ export type GenerationErrorCode =
   | 'content-changed'
   /** The process running the generation stopped. */
   | 'interrupted'
-  /** A single-shot generation's one change did not pass validation. */
-  | 'invalid-design'
   | 'internal';
 
 /**
@@ -75,17 +64,6 @@ export type GenerationEvent =
       seq: number;
     }
   | { type: 'tool.completed'; toolCallId: string; ok: boolean; seq: number }
-  /** A browser inspection finished (Phase 6); `automatic` when the platform ran it. */
-  | {
-      type: 'inspection.completed';
-      workspaceSequence: number;
-      previewRevision: string;
-      errors: number;
-      warnings: number;
-      durationMs: number;
-      automatic: boolean;
-      seq: number;
-    }
   | { type: 'session.completed'; designRevisionId: string; changed: boolean; seq: number }
   | {
       type: 'session.failed';
@@ -115,11 +93,6 @@ export interface GenerationMetrics {
   durationMs: number | null;
   /** `apply_changes` calls that validation rejected. */
   validationFailures: number;
-  inspections: number;
-  inspectionMs: number;
-  screenshots: number;
-  /** Errors the last browser inspection found, if there was one. */
-  lastInspectionErrors: number | null;
 }
 
 /** One design agent run. Everything it was started from is fixed (spec §18). */
@@ -151,7 +124,6 @@ export interface Generation {
   /** The last workspace sequence the agent's changes produced. */
   workspaceSequence: number | null;
   usage: { modelCalls: number; toolCalls: number; inputTokens: number; outputTokens: number };
-  strategy: GenerationStrategy;
   metrics: GenerationMetrics;
   /** How many times a process started running it; a second start means the first one died. */
   executions: number;
@@ -220,15 +192,6 @@ export interface GenerationServiceOptions {
   /** The model for a blog's generations. */
   model: (blogId: string) => AgentModel;
   budgets?: Partial<AgentBudgets>;
-  /** Browser inspection (Phase 6); without it the agent has no inspect tool. */
-  inspector?: Inspector;
-  /** Default: `tools-and-inspection` with an inspector, `tools` without. */
-  strategy?: GenerationStrategy;
-  /**
-   * Offers `apply_changes` in its text form, whose file text streams with every provider
-   * (ADR-031). Default true; false offers the JSON `changes` array.
-   */
-  patchFormat?: boolean;
   /**
    * Hands a started generation to another process (a worker), which runs it with `execute`.
    * Without it, `start` runs the generation in this process.
@@ -271,6 +234,7 @@ export interface GenerationService {
   prune(): Promise<number>;
 }
 
+const TOOLS: Tool[] = [...AGENT_TOOLS];
 const TEXT_FLUSH_MS = 120;
 const TEXT_FLUSH_CHARS = 400;
 
@@ -288,11 +252,6 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
   const retention = options.retentionMs ?? 24 * 60 * 60 * 1000;
   const running = new Map<string, { controller: AbortController; done: Promise<Generation> }>();
   const cancelPollMs = options.cancelPollMs ?? 1000;
-  const { inspector } = options;
-  const strategy: GenerationStrategy =
-    options.strategy ?? (inspector ? 'tools-and-inspection' : 'tools');
-  if (strategy === 'tools-and-inspection' && !inspector)
-    throw new Error('The tools-and-inspection strategy needs an inspector');
 
   const owned = async (id: string, userId: string) => {
     const generation = await store.get(id);
@@ -431,54 +390,6 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
     const started = Date.parse(generation.createdAt);
     const since = () => now().getTime() - started;
     const { metrics } = generation;
-    /** The design the last inspection saw (or the start): what a new change is compared with. */
-    let inspected = start.state;
-    let screenshotsLeft = budgets.maxScreenshots;
-    const inspect = async (
-      input: { routes?: string[]; viewports?: Viewport[]; screenshot: boolean },
-      automatic: boolean,
-    ): Promise<{ result: InspectionResult; images: ImageContent[] }> => {
-      if (!inspector) throw new Error('Browser inspection is not available');
-      if (metrics.inspections >= budgets.maxInspections)
-        throw new Error(
-          `The browser inspection budget (${String(budgets.maxInspections)}) is used up`,
-        );
-      metrics.inspections += 1;
-      const source = await preview.source(previewSessionId, generation.ownerId);
-      const screenshots = input.screenshot && model.images ? Math.min(screenshotsLeft, 2) : 0;
-      const result = await inspector.inspect(
-        source,
-        {
-          routes: input.routes ?? source.routes.slice(0, 2),
-          viewports: input.viewports ?? [...DEFAULT_VIEWPORTS],
-          screenshots,
-        },
-        { signal },
-      );
-      inspected = current;
-      screenshotsLeft -= result.screenshots.length;
-      metrics.screenshots += result.screenshots.length;
-      metrics.inspectionMs += result.durationMs;
-      const errors = result.diagnostics.filter((item) => item.severity === 'error').length;
-      metrics.lastInspectionErrors = errors;
-      await emit({
-        type: 'inspection.completed',
-        workspaceSequence: result.sequence,
-        previewRevision: result.previewRevision,
-        errors,
-        warnings: result.diagnostics.length - errors,
-        durationMs: result.durationMs,
-        automatic,
-      });
-      return {
-        result,
-        images: result.screenshots.map((shot) => ({
-          type: 'image' as const,
-          data: shot.data,
-          mimeType: shot.mimeType,
-        })),
-      };
-    };
     const workspace: AgentWorkspace = {
       content: start.content,
       current: () => current,
@@ -488,15 +399,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
         return result;
       },
       validate: () => preview.validateGeneration(previewSessionId, id),
-      ...(strategy === 'tools-and-inspection'
-        ? { inspect: (input: Parameters<typeof inspect>[0]) => inspect(input, false) }
-        : {}),
     };
-    const tools = agentTools({
-      inspection: strategy === 'tools-and-inspection',
-      singleShot: strategy === 'single-shot',
-      patch: options.patchFormat ?? true,
-    });
 
     let text = '';
     let textTimer: ReturnType<typeof setTimeout> | undefined;
@@ -545,7 +448,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
         timestamp: Date.now(),
       },
     ];
-    const systemPrompt = agentSystemPrompt(budgets, strategy);
+    const systemPrompt = agentSystemPrompt(budgets);
     let outcome:
       | { kind: 'done' }
       | { kind: 'cancelled' }
@@ -556,42 +459,6 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
       code: 'budget-exhausted' as const,
       message: `The ${what} budget ran out before the design was finished`,
     });
-
-    let lastApplyOk = false;
-    /** Inspects the design; returns the repair request when it found errors. */
-    const automaticInspection = async (screenshot: boolean): Promise<Message | null> => {
-      const toolCallId = `inspection-${String(metrics.inspections + 1)}`;
-      await emit({
-        type: 'tool.started',
-        toolCallId,
-        name: 'inspect_preview',
-        title: 'Checking the pages in a browser',
-      });
-      try {
-        const { result, images } = await inspect({ screenshot }, true);
-        if (result.diagnostics.length)
-          await emit({ type: 'diagnostics.updated', diagnostics: result.diagnostics });
-        const report = inspectionReport(result);
-        await emit({ type: 'tool.completed', toolCallId, ok: report.ok });
-        if (report.ok) return null;
-        return {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: `The platform rendered your design in a browser and found problems:\n${JSON.stringify(report)}\nFix the errors with apply_changes (the workspace is at sequence ${String(current.sequence)}), then reply with your summary.`,
-            },
-            ...images,
-          ],
-          timestamp: Date.now(),
-        };
-      } catch {
-        // A failed inspection does not fail the design, which passed validation; after a
-        // cancellation the caller sees the aborted signal.
-        await emit({ type: 'tool.completed', toolCallId, ok: false });
-        return null;
-      }
-    };
 
     try {
       for (let turn = 0; outcome === null; turn += 1) {
@@ -613,7 +480,10 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
         }
 
         generation.usage.modelCalls += 1;
-        const call = model.call({ systemPrompt, messages, tools }, { signal, sessionId: id });
+        const call = model.call(
+          { systemPrompt, messages, tools: TOOLS },
+          { signal, sessionId: id },
+        );
         let response: AssistantMessage;
         const changes = createChangeStream({ emit: (delta) => void emit(delta) });
         const thinking = createThinkingStream({ emit: (progress) => void emit(progress) });
@@ -664,40 +534,17 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
             };
             break;
           }
-          // The agent is done. A layout change nobody inspected is inspected now (spec §17), and
-          // the errors go back to the agent while it still has a turn to fix them.
-          const scope = changeScope(inspected.workspace, current.workspace);
-          if (
-            strategy === 'tools-and-inspection' &&
-            (scope === 'layout' || scope === 'redesign') &&
-            metrics.inspections < budgets.maxInspections &&
-            turn + 1 < budgets.maxModelTurns
-          ) {
-            const repair = await automaticInspection(scope === 'redesign');
-            if (signal.aborted) {
-              outcome = (await stopRequested()) ? { kind: 'cancelled' } : budget('time');
-              break;
-            }
-            if (repair) {
-              messages.push(repair);
-              continue;
-            }
-          }
           outcome = { kind: 'done' };
           break;
         }
 
         let exhausted = false;
         for (const toolCall of calls) {
-          const result = (
-            content: string,
-            isError: boolean,
-            images: ImageContent[] = [],
-          ): ToolResultMessage => ({
+          const result = (content: string, isError: boolean): ToolResultMessage => ({
             role: 'toolResult',
             toolCallId: toolCall.id,
             toolName: toolCall.name,
-            content: [{ type: 'text', text: content }, ...images],
+            content: [{ type: 'text', text: content }],
             isError,
             timestamp: Date.now(),
           });
@@ -720,17 +567,15 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
           } else {
             let args: Record<string, unknown> | null = null;
             try {
-              args = validateToolCall(tools, toolCall) as Record<string, unknown>;
+              args = validateToolCall(TOOLS, toolCall) as Record<string, unknown>;
             } catch (cause) {
               messages.push(result(`Invalid arguments: ${safe(cause)}`, true));
             }
             if (args) {
               const tool = await runAgentTool(workspace, toolCall.name, args);
               ok = !tool.isError;
-              if (toolCall.name === 'apply_changes') {
-                if (tool.isError) metrics.validationFailures += 1;
-                else lastApplyOk = true;
-              }
+              if (toolCall.name === 'apply_changes' && tool.isError)
+                metrics.validationFailures += 1;
               if (tool.diagnostics)
                 await emit({ type: 'diagnostics.updated', diagnostics: tool.diagnostics });
               if (tool.accepted) {
@@ -742,21 +587,10 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
                   changedPaths: tool.accepted.changedPaths,
                 });
               }
-              messages.push(result(tool.text, tool.isError, tool.images));
+              messages.push(result(tool.text, tool.isError));
             }
           }
           await emit({ type: 'tool.completed', toolCallId: toolCall.id, ok });
-        }
-        if (strategy === 'single-shot') {
-          // One response, no repair: the change is the result (benchmark strategy A).
-          outcome = lastApplyOk
-            ? { kind: 'done' }
-            : {
-                kind: 'failed',
-                code: 'invalid-design',
-                message: 'The single-shot change did not pass validation',
-              };
-          break;
         }
         // Keep the stored record current for readers in other processes.
         await store.update({
@@ -815,16 +649,11 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
         acceptedRevisionId: null,
         workspaceSequence: null,
         usage: { modelCalls: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0 },
-        strategy,
         metrics: {
           firstActivityMs: null,
           firstPreviewMs: null,
           durationMs: null,
           validationFailures: 0,
-          inspections: 0,
-          inspectionMs: 0,
-          screenshots: 0,
-          lastInspectionErrors: null,
         },
         executions: 0,
       };

@@ -280,10 +280,10 @@ ${rows
 - *Full build*: every route, feeds, sitemaps, Markdown exports, files written to a local temp directory, and the Pagefind index.
 - Render processes run from the TypeScript sources here (Node's type stripping); built code starts slightly faster.
 - *Release* files and size include the Pagefind index.
-- Not measured here: S3 upload and browser inspection (below).
+- Not measured here: S3 upload.
 `;
-  // Only this script's section: the Studio, inspection and application sections come from
-  // their own scripts.
+  // Only this script's section: the Studio and application sections come from their own
+  // scripts.
   const path = join(import.meta.dirname, '..', '..', '..', 'docs', 'benchmarks.md');
   const start = '<!-- benchmark:engine -->';
   const end = '<!-- /benchmark:engine -->';

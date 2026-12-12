@@ -35,12 +35,6 @@ export interface OperationRuntimeConfig {
   hackmdBaseUrl: string;
   aiProvider: string;
   aiModel: string;
-  /**
-   * Browser inspection for the design agent: `chromium` launches a local Chromium
-   * (`CHROMIUM_PATH`) in the process that runs generations. Off by default: the image has no
-   * browser and egress rules for it are not in place (ADR-024).
-   */
-  inspection: 'off' | 'chromium';
 }
 export interface AppConfig extends OperationRuntimeConfig {
   appOrigin: string;
@@ -70,12 +64,6 @@ export interface AppConfig extends OperationRuntimeConfig {
   aiProvider: string;
   aiModel: string;
   secureCookies: boolean;
-}
-function inspectionMode(value: string | undefined): 'off' | 'chromium' {
-  const mode = value?.trim() ? value.trim() : 'off';
-  if (mode !== 'off' && mode !== 'chromium')
-    throw new Error('VIBELOG_INSPECTION must be off or chromium');
-  return mode;
 }
 function objectStoreConfig(env: NodeJS.ProcessEnv): ObjectStoreConfig {
   const kind = env.OBJECT_STORE ?? 's3';
@@ -154,7 +142,6 @@ function loadOperationRuntimeConfig(env: NodeJS.ProcessEnv): OperationRuntimeCon
     maintenanceStage: maintenanceStage(env.VIBELOG_MAINTENANCE_STAGE),
     objectStore: objectStoreConfig(env),
     queueMode: queueMode as OperationRuntimeConfig['queueMode'],
-    inspection: inspectionMode(env.VIBELOG_INSPECTION),
     operationPollIntervalMs: positiveInteger(
       env.OPERATION_POLL_INTERVAL_MS,
       1000,
