@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Element, Root } from 'hast';
 import { parseFragment, serialize } from 'parse5';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createContentSnapshot, readSourceArtifact } from '../src/content/index.js';
@@ -71,12 +72,57 @@ describe('Markdown pipeline', () => {
   it('highlights known languages and renders unknown ones as plain text', async () => {
     const { createMarkdownPipeline } = await import('../src/content/markdown.js');
     const pipeline = await createMarkdownPipeline();
-    const { html } = await pipeline.render(
-      '```mermaid\ngraph TD; A-->B\n```\n\n```nope-lang\nx\n```\n',
-    );
-    // Mermaid has no renderer: its source is shown as highlighted code, as in V2.
-    expect(html).toContain('data-language="mermaid"');
+    const { html } = await pipeline.render('```nope-lang\nx\n```\n');
     expect(html).toContain('data-language="plaintext"');
-    expect(html).not.toContain('<svg');
+  });
+
+  it('draws Mermaid blocks as diagrams and keeps the ones pele cannot draw as code', async () => {
+    const { createMarkdownPipeline } = await import('../src/content/markdown.js');
+    const pipeline = await createMarkdownPipeline();
+    const drawn = await pipeline.render('```mermaid\ngraph TD; A-->B\n```\n');
+    expect(drawn.html).toMatch(/^<svg [^>]*class="pele pele-flowchart"/u);
+    expect(drawn.html).not.toContain('<pre');
+    const broken = await pipeline.render('```mermaid\nnot a diagram\n```\n');
+    expect(broken.html).not.toContain('<svg');
+    expect(broken.html).toContain('data-language="mermaid"');
+  });
+
+  it('removes active SVG from a diagram even if pele were to draw it', async () => {
+    const { rehypeCleanDiagrams } = await import('../src/content/diagrams.js');
+    const element = (tagName: string, properties = {}, children: Element[] = []): Element => ({
+      type: 'element',
+      tagName,
+      properties,
+      children,
+    });
+    const diagram = element('svg', { className: ['pele'] }, [
+      element('script'),
+      element('foreignObject', {}, [element('div')]),
+      element('rect', { onClick: 'alert(1)', width: '4' }),
+      element('a', { href: 'javascript:alert(1)', target: '_blank' }, [element('text')]),
+      element('image', { href: 'https://example.com/x.png' }),
+    ]);
+    const other = element('svg', {}, [element('script')]);
+    const tree: Root = { type: 'root', children: [diagram, other] };
+    rehypeCleanDiagrams()(tree);
+    expect(diagram.children).toEqual([
+      element('rect', { width: '4' }),
+      element('a', { target: '_blank' }, [element('text')]),
+      element('image', { href: 'https://example.com/x.png' }),
+    ]);
+    // Only diagrams are cleaned; any other SVG is left for the page check to refuse.
+    expect(other.children).toEqual([element('script')]);
+  });
+
+  it('keeps diagram labels as text and drops links with executable schemes', async () => {
+    const { createMarkdownPipeline } = await import('../src/content/markdown.js');
+    const pipeline = await createMarkdownPipeline();
+    const { html } = await pipeline.render(
+      '```mermaid\ngraph TD\n  A["<img src=x onerror=alert(1)>"] --> B["<script>alert(1)</script>"]\n' +
+        '  click A "javascript:alert(1)"\n  click B "https://example.com/"\n```\n',
+    );
+    expect(html).toContain('<svg');
+    expect(html).not.toMatch(/<(?:img|script)|onerror=|javascript:/iu);
+    expect(html).toContain('href="https://example.com/"');
   });
 });

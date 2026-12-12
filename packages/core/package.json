@@ -69,6 +69,7 @@
     "pagefind": "1.5.2",
     "parse5": "8.1.1",
     "playwright-core": "1.61.0",
+    "rehype-pele": "0.1.1",
     "rehype-raw": "7.0.0",
     "rehype-stringify": "10.0.1",
     "remark-definition-list": "2.0.0",

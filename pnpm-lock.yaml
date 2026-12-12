@@ -380,6 +380,9 @@ importers:
       playwright-core:
         specifier: 1.61.0
         version: 1.61.0
+      rehype-pele:
+        specifier: 0.1.1
+        version: 0.1.1
       rehype-raw:
         specifier: 7.0.0
         version: 7.0.0
@@ -4459,6 +4462,10 @@ packages:
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
 
+  pele@1.13.0:
+    resolution: {integrity: sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw==}
+    engines: {node: '>=20'}
+
   pg-cloudflare@1.4.0:
     resolution: {integrity: sha512-Vo7z/6rrQYxpNRylp4Tlob2elzbh+N/MOQbxFVWCxS7oEx6jF53GTJFxK2WWpKuBRkmiin4Mt+xofFDjx09R0A==}
 
@@ -4618,6 +4625,10 @@ packages:
 
   rehype-minify-whitespace@6.0.2:
     resolution: {integrity: sha512-Zk0pyQ06A3Lyxhe9vGtOtzz3Z0+qZ5+7icZ/PL/2x1SHPbKao5oB/g/rlc6BCTajqBb33JcOe71Ye1oFsuYbnw==}
+
+  rehype-pele@0.1.1:
+    resolution: {integrity: sha512-un3bQ6nppfNmkJMLZ+Eztz3iTewWx2fd+npybz2d3pRivG87X4g4yFWxOyS6avdEi4rh5+Bzxd4UWBIVH6Jt9Q==}
+    engines: {node: '>=24'}
 
   rehype-raw@7.0.0:
     resolution: {integrity: sha512-/aE8hCfKlQeA8LmyeyQvQF3eBiLRGNlfBJEvWH7ivp9sBqs7TNqBL5X3v157rM4IFETqDnIOO+z5M/biZbo9Ww==}
@@ -9309,6 +9320,8 @@ snapshots:
 
   pathe@2.0.3: {}
 
+  pele@1.13.0: {}
+
   pg-cloudflare@1.4.0:
     optional: true
 
@@ -9462,6 +9475,15 @@ snapshots:
     dependencies:
       '@types/hast': 3.0.5
       hast-util-minify-whitespace: 1.0.1
+
+  rehype-pele@0.1.1:
+    dependencies:
+      '@types/hast': 3.0.5
+      hast-util-from-html: 2.0.3
+      hast-util-to-string: 3.0.1
+      pele: 1.13.0
+      unified: 11.0.5
+      unist-util-visit: 5.2.0
 
   rehype-raw@7.0.0:
     dependencies:

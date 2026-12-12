@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import GithubSlugger from 'github-slugger';
 import type { Element, ElementContent, Root, RootContent } from 'hast';
+import rehypePele from 'rehype-pele';
 import rehypeRaw from 'rehype-raw';
 import rehypeStringify from 'rehype-stringify';
 import remarkGfm from 'remark-gfm';
@@ -16,6 +17,7 @@ import {
 } from 'shiki';
 import { unified } from 'unified';
 import rehypeShikiFromHighlighter from '@shikijs/rehype/core';
+import { rehypeCleanDiagrams } from './diagrams.js';
 import { markdownPlugins, markdownShikiConfig } from './plugins.js';
 import type { Heading } from './types.js';
 
@@ -162,7 +164,7 @@ function sharedHighlighter(): Promise<Highlighter> {
  * Bump when the same Markdown would render differently: a plugin, its options, Shiki or KaTeX
  * changed. Part of the key of every cached post (`createContentSnapshot`'s `cache`).
  */
-export const MARKDOWN_PIPELINE_VERSION = 'markdown-2';
+export const MARKDOWN_PIPELINE_VERSION = 'markdown-3';
 
 export interface RenderedMarkdown {
   html: string;
@@ -186,10 +188,11 @@ export interface MarkdownPipeline {
 }
 
 /**
- * The V2 Markdown pipeline (same plugins, same order, same output), assembled from unified,
- * remark and rehype directly and run once at import time:
+ * The V2 Markdown pipeline (same plugins, same order, same output), plus Mermaid diagrams, which
+ * V2 showed as code. Assembled from unified, remark and rehype directly and run once at import
+ * time:
  * parse → GFM → smartypants → shared remark plugins → HTML tree → shared rehype plugins (KaTeX as
- * MathML) → Shiki → syntax classes → heading ids → raw HTML → string.
+ * MathML) → Mermaid diagrams (pele) → Shiki → syntax classes → heading ids → raw HTML → string.
  */
 export async function createMarkdownPipeline(): Promise<MarkdownPipeline> {
   const styles = new Map<string, string>();
@@ -210,6 +213,9 @@ export async function createMarkdownPipeline(): Promise<MarkdownPipeline> {
           ...markdownPlugins.remarkRehype,
         })
         .use(markdownPlugins.rehypePlugins)
+        // Before Shiki, which would highlight Mermaid blocks as code.
+        .use(rehypePele)
+        .use(rehypeCleanDiagrams)
         .use(rehypeShiki(highlighter))
         .use(rehypeSyntaxClasses(used))
         .use(rehypeHeadingIds(headings))

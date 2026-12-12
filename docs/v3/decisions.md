@@ -745,6 +745,27 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     with no file form.
   - Deleting V2 tables now: it cannot be undone, and a rollback to the V2 app needs them.
 
+## ADR-029: Mermaid diagrams are drawn at build time with pele
+
+- **Decision**:
+  - The Markdown pipeline draws ```` ```mermaid ```` blocks with rehype-pele, which calls pele:
+    a Mermaid-compatible renderer that runs in Node with no browser. A diagram is inline SVG in
+    the post; readers load no script.
+  - It runs after KaTeX and before Shiki. A block pele cannot draw stays a highlighted code
+    block, as before.
+  - A cleanup step after it keeps only static SVG elements (`security/diagram.ts`) and drops
+    event handlers and unsafe URLs. `checkDocument` accepts an `<svg>` only when it is a
+    diagram (`class="pele"`) made of those elements; any other SVG still fails the page.
+  - `MARKDOWN_PIPELINE_VERSION` moves to `markdown-3`, so cached posts are drawn again.
+- **Why**: Mermaid is common in HackMD notes and V2 showed it only as source. Drawing it at build
+  time keeps pages script-free and works with the CSP as it is: diagrams use `style`
+  attributes, which `style-src-attr` already allows, and no `<style>` element.
+- **Rejected**:
+  - `rehype-mermaid` (and Mermaid itself): needs Playwright and a Chromium at build time.
+  - `remark-mermaidjs`: archived in March 2025, and also browser-based.
+  - Mermaid in the browser: a script on every post page, which the CSP and the page check rule
+    out for post content.
+
 ## ADR-030: A change the model is still writing is streamed as `file.delta`, shown and not applied
 
 - **Context**: in the first 2 production runs (medians, from `design_generation_events`), the
