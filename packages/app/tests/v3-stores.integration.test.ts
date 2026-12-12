@@ -353,7 +353,12 @@ describe.skipIf(!url)('V3 Postgres adapters', () => {
       const snapshot = await repository.current(blogId);
       if (!snapshot) throw new Error('The first test stores the content');
       const store = createArtifactReleaseStore(database, artifacts);
-      const registry = createPostgresReleaseRegistry(database);
+      const registry = createPostgresReleaseRegistry(database, {
+        snapshot: () => ({
+          site: { title: 'Writer', description: '', author: 'Writer', language: 'en' },
+          posts: [],
+        }),
+      });
 
       const publish = async () => {
         const revisionId = await drafts.get(blogId);

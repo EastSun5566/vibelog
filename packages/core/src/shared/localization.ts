@@ -1,4 +1,4 @@
-/** Platform strings, the same wording as V2. Also given to templates as `text`. */
+/** Platform strings. Also given to templates as `text`. */
 export interface PlatformText {
   skipToContent: string;
   home: string;

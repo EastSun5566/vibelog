@@ -343,34 +343,25 @@ describe('agent API errors keep their codes', () => {
 });
 
 describe('retired agent API v1', () => {
-  it('still signs older CLIs in and out, and tells them to update for everything else', async () => {
-    const request = (path: string, method = 'GET') =>
-      app('1.0.0').request(`/api/agent/v1${path}`, {
+  it('tells older CLIs to update, for every route', async () => {
+    for (const [path, method] of [
+      ['/pairings', 'POST'],
+      ['/pairings/token', 'POST'],
+      ['/session', 'GET'],
+      ['/context', 'GET'],
+      ['/design', 'POST'],
+      ['/publish', 'POST'],
+    ] as const) {
+      const response = await app('1.0.0').request(`/api/agent/v1${path}`, {
         method,
         headers: { Host: 'localhost:3000', ...token, ...jsonType, ...key },
         body: method === 'POST' ? '{}' : undefined,
       });
-    for (const [path, method] of [
-      ['/context', 'GET'],
-      ['/design/contract', 'GET'],
-      ['/design', 'POST'],
-      ['/publish', 'POST'],
-      ['/operations/11111111-1111-4111-8111-111111111111', 'GET'],
-    ] as const) {
-      const response = await request(path, method);
       expect(response.status, path).toBe(410);
       const body = (await response.json()) as { error: { code: string; message: string } };
       expect(body.error.code).toBe('api_version_retired');
       expect(body.error.message).toContain('http://localhost:3000/api/agent/v2');
     }
-    // The session route is the same handler as v2's: a malformed token is unauthorized.
-    const session = await app('1.0.0').request('/api/agent/v1/session', {
-      headers: { Host: 'localhost:3000', Authorization: 'Bearer not-a-token' },
-    });
-    expect(await errorOf(session)).toEqual({
-      status: 401,
-      code: 'agent_unauthorized',
-    });
   });
 });
 

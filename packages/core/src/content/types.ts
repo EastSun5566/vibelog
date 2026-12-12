@@ -21,7 +21,7 @@ export interface Heading {
 }
 
 export interface Post {
-  /** Stable identifier; equals the slug, as in V2. */
+  /** Stable identifier; equals the slug. */
   id: string;
   slug: string;
   title: string;

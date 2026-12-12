@@ -190,7 +190,7 @@ describe('anonymous agent client identity', () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
     const clientIp = '192.0.2.10';
     await handleRequest(
-      new Request('https://example.com/api/agent/v1/pairings', {
+      new Request('https://example.com/api/agent/v2/pairings', {
         method: 'POST',
         headers: {
           'cf-connecting-ip': clientIp,
@@ -236,13 +236,13 @@ describe('anonymous agent client identity', () => {
           headers.get('x-vibelog-timestamp') ?? '',
           'POST',
           'example.com',
-          '/api/agent/v1/pairings',
+          '/api/agent/v2/pairings',
           clientKey,
         ].join('\n'),
       ),
     );
     await handleRequest(
-      new Request('https://example.com/api/agent/v1/pairings/token', {
+      new Request('https://example.com/api/agent/v2/pairings/token', {
         headers: { 'cf-connecting-ip': clientIp },
       }),
       env,
@@ -250,6 +250,15 @@ describe('anonymous agent client identity', () => {
     expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('x-vibelog-client-key')).toBe(
       clientKey,
     );
+    // The retired v1 path gets no client key.
+    await handleRequest(
+      new Request('https://example.com/api/agent/v1/pairings', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': clientIp },
+      }),
+      env,
+    );
+    expect(new Headers(fetch.mock.calls[2]?.[1]?.headers).has('x-vibelog-client-key')).toBe(false);
   });
   it('keys anonymous /@name previews by visitor but nothing else on the app host', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
@@ -266,7 +275,7 @@ describe('anonymous agent client identity', () => {
   it('removes a forged client key when Cloudflare supplies no client address', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
     await handleRequest(
-      new Request('https://example.com/api/agent/v1/pairings', {
+      new Request('https://example.com/api/agent/v2/pairings', {
         headers: { 'x-vibelog-client-key': 'forged' },
       }),
       env,

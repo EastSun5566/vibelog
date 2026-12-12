@@ -3,9 +3,10 @@ import type {
   PublishedReleaseRecord,
   ReleaseSnapshot,
   SyncedPostSummary,
+  V3DraftRecord,
 } from './database.js';
 
-export type PublicationDiffMode = 'first' | 'tracked' | 'legacy';
+export type PublicationDiffMode = 'first' | 'tracked';
 export type IdentityChange = 'title' | 'description' | 'author' | 'language';
 
 export interface PublicationDiff {
@@ -15,6 +16,7 @@ export interface PublicationDiff {
   removed: SyncedPostSummary[];
   identityChanges: IdentityChange[];
   themeChanged: boolean;
+  /** The content was imported again with no change to the posts or the blog's details. */
   rebuilt: boolean;
   includedCount: number;
 }
@@ -59,13 +61,10 @@ function postChanged(draft: SyncedPostSummary, live: SyncedPostSummary): boolean
   );
 }
 
-/** The V3 design a release was built from; null for a release from before V3. */
-const releaseDesignId = (release: PublishedReleaseRecord) => release.designRevisionV3Id;
-
-/** What publishing the draft would change on the live site. `draftDesignId` is the draft's design. */
+/** What publishing the draft would change on the live site. */
 export function calculatePublicationDiff(
   blog: BlogRecord,
-  draftDesignId: string | null,
+  draft: Pick<V3DraftRecord, 'contentSnapshotId' | 'designRevisionId'> | null,
   liveRelease: PublishedReleaseRecord | null,
 ): PublicationDiff {
   const draftSnapshot = createReleaseSnapshot(blog);
@@ -80,14 +79,6 @@ export function calculatePublicationDiff(
 
   if (!liveRelease) {
     return { mode: 'first', ...empty, themeChanged: false, rebuilt: false };
-  }
-  if (!liveRelease.snapshot) {
-    return {
-      mode: 'legacy',
-      ...empty,
-      themeChanged: draftDesignId !== releaseDesignId(liveRelease),
-      rebuilt: blog.contentVersion !== liveRelease.contentVersion,
-    };
   }
 
   const livePosts = includedPosts(liveRelease.snapshot.posts);
@@ -114,8 +105,10 @@ export function calculatePublicationDiff(
     updated,
     removed,
     identityChanges,
-    themeChanged: draftDesignId !== releaseDesignId(liveRelease),
-    rebuilt: blog.contentVersion !== liveRelease.contentVersion && !hasSemanticContentChange,
+    themeChanged: (draft?.designRevisionId ?? null) !== liveRelease.designRevisionV3Id,
+    rebuilt:
+      (draft?.contentSnapshotId ?? null) !== liveRelease.contentSnapshotId &&
+      !hasSemanticContentChange,
     includedCount: draftPosts.size,
   };
 }

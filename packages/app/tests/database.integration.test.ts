@@ -605,7 +605,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       .use('*', requestContext())
       .use('*', edgeIdentity(secret));
     app.route(
-      '/api/agent/v1',
+      '/api/agent/v2',
       agentRoutes(database, { dispatch: () => Promise.resolve(0) }, 'https://vibelog.org', {
         edgeSharedSecret: secret,
         betterAuthSecret: 'test',
@@ -616,12 +616,12 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       const timestamp = String(Math.floor(Date.now() / 1000));
       const signature = createHmac('sha256', secret)
         .update(
-          ['vibelog-edge-v2', timestamp, 'POST', 'vibelog.org', `/api/agent/v1${path}`, key].join(
+          ['vibelog-edge-v2', timestamp, 'POST', 'vibelog.org', `/api/agent/v2${path}`, key].join(
             '\n',
           ),
         )
         .digest('base64url');
-      return app.request(`/api/agent/v1${path}`, {
+      return app.request(`/api/agent/v2${path}`, {
         method: 'POST',
         body,
         headers: {
@@ -672,7 +672,7 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
     // Calling Cloud Run directly cannot rotate a spoofed IP header to bypass the client budget.
     expect(
       (
-        await app.request('/api/agent/v1/pairings', {
+        await app.request('/api/agent/v2/pairings', {
           method: 'POST',
           headers: { 'cf-connecting-ip': '192.0.2.30', 'x-vibelog-client-key': legitimate },
         })

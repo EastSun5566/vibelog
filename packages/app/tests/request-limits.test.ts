@@ -92,7 +92,6 @@ describe('agent payload limit scope', () => {
       ['/api/agent/v2/design/validate', 1536],
       ['/api/agent/v2/design', 1536],
       ['/api/agent/v2/sync', 64],
-      ['/api/agent/v1/pairings', 16],
     ] as const) {
       const response = await app.request(path, {
         method: 'POST',

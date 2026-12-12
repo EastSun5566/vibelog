@@ -37,32 +37,26 @@ export function createArtifactReleaseStore(
   };
 }
 
-const toRecord = (release: PublishedReleaseRecord): ReleaseRecord | null =>
-  release.engineVersion &&
-  release.contentSnapshotId &&
-  release.designRevisionV3Id &&
-  release.manifestHash
-    ? {
-        id: release.id,
-        blogId: release.blogId,
-        engineVersion: release.engineVersion,
-        contentSnapshotId: release.contentSnapshotId,
-        designRevisionId: release.designRevisionV3Id,
-        manifestHash: release.manifestHash,
-        files: release.fileCount ?? 0,
-        totalBytes: release.totalBytes ?? 0,
-        createdAt: release.createdAt,
-      }
-    : null;
+const toRecord = (release: PublishedReleaseRecord): ReleaseRecord => ({
+  id: release.id,
+  blogId: release.blogId,
+  engineVersion: release.engineVersion,
+  contentSnapshotId: release.contentSnapshotId,
+  designRevisionId: release.designRevisionV3Id,
+  manifestHash: release.manifestHash,
+  files: release.fileCount,
+  totalBytes: release.totalBytes,
+  createdAt: release.createdAt,
+});
 
 /**
  * `published_releases` as the engine's registry. Recording marks the release artifact ready and
  * records the release in one transaction; activation is the blog-locked compare-and-swap that
- * V2 rollbacks use too, so V2 and V3 releases of one blog take turns being live.
+ * restoring a release uses too. `snapshot` is what the dashboard compares the next draft with.
  */
 export function createPostgresReleaseRegistry(
   database: AppDatabase,
-  options: { snapshot?: (release: ReleaseRecord) => ReleaseSnapshot | null } = {},
+  options: { snapshot: (release: ReleaseRecord) => ReleaseSnapshot },
 ): ReleaseRegistry {
   return {
     async record(release) {
@@ -79,7 +73,7 @@ export function createPostgresReleaseRegistry(
           manifestHash: release.manifestHash,
           fileCount: release.files,
           totalBytes: release.totalBytes,
-          snapshot: options.snapshot?.(release) ?? null,
+          snapshot: options.snapshot(release),
         });
       });
     },

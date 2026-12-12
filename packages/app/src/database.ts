@@ -1,5 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { sourceProfileSchema, type SourceProfile } from '@vibelog/core';
@@ -86,20 +100,20 @@ export interface ReleaseSnapshot {
   site: { title: string; description: string; author: string; language: string };
   posts: SyncedPostSummary[];
 }
+/** A published release: the engine, content snapshot and design it was built from. */
 export interface PublishedReleaseRecord {
   id: string;
   blogId: string;
-  contentVersion: number;
-  snapshot: ReleaseSnapshot | null;
+  /** The site and posts it was built from, for the dashboard's "changed since" summary. */
+  snapshot: ReleaseSnapshot;
   artifactId: string;
   active: boolean;
-  /** V3 only: the engine, content snapshot, design revision and validated manifest. */
-  engineVersion: string | null;
-  contentSnapshotId: string | null;
-  designRevisionV3Id: string | null;
-  manifestHash: string | null;
-  fileCount: number | null;
-  totalBytes: number | null;
+  engineVersion: string;
+  contentSnapshotId: string;
+  designRevisionV3Id: string;
+  manifestHash: string;
+  fileCount: number;
+  totalBytes: number;
   createdAt: string;
 }
 /** A blog's V3 draft: the content and design revision the next publish would release. */
@@ -124,8 +138,7 @@ export interface V3ReleaseInput {
   manifestHash: string;
   fileCount: number;
   totalBytes: number;
-  /** The site and posts it was built from, for the dashboard's "changed since" summary. */
-  snapshot?: ReleaseSnapshot | null;
+  snapshot: ReleaseSnapshot;
 }
 export interface BlogDeletionPlan {
   blogId: string;
@@ -266,9 +279,27 @@ const mapOperation = (row: typeof schema.operations.$inferSelect): OperationReco
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });
+/**
+ * Releases the app knows. Rows from before V3 (no engine version) and any without a snapshot are
+ * ignored: they are neither served, listed nor restorable, and publishing replaces them.
+ */
+const knownRelease = and(
+  isNotNull(schema.publishedReleases.engineVersion),
+  isNotNull(schema.publishedReleases.snapshot),
+);
 const mapRelease = (row: typeof schema.publishedReleases.$inferSelect): PublishedReleaseRecord => ({
-  ...row,
-  snapshot: row.snapshot ? releaseSnapshotSchema.parse(row.snapshot) : null,
+  id: row.id,
+  blogId: row.blogId,
+  snapshot: releaseSnapshotSchema.parse(row.snapshot),
+  artifactId: row.artifactId,
+  active: row.active,
+  // `knownRelease` and the table's check constraint guarantee these.
+  engineVersion: row.engineVersion ?? '',
+  contentSnapshotId: row.contentSnapshotId ?? '',
+  designRevisionV3Id: row.designRevisionV3Id ?? '',
+  manifestHash: row.manifestHash ?? '',
+  fileCount: row.fileCount ?? 0,
+  totalBytes: row.totalBytes ?? 0,
   createdAt: row.createdAt.toISOString(),
 });
 function newOperation(
@@ -539,6 +570,7 @@ export class AppDatabase {
         and(
           eq(schema.publishedReleases.blogId, schema.blogs.id),
           eq(schema.publishedReleases.active, true),
+          knownRelease,
         ),
       )
       .where(
@@ -1158,7 +1190,11 @@ export class AppDatabase {
       .select()
       .from(schema.publishedReleases)
       .where(
-        and(eq(schema.publishedReleases.blogId, blogId), eq(schema.publishedReleases.active, true)),
+        and(
+          eq(schema.publishedReleases.blogId, blogId),
+          eq(schema.publishedReleases.active, true),
+          knownRelease,
+        ),
       );
     return row ? mapRelease(row) : null;
   }
@@ -1167,7 +1203,7 @@ export class AppDatabase {
       await this.db
         .select()
         .from(schema.publishedReleases)
-        .where(eq(schema.publishedReleases.blogId, blogId))
+        .where(and(eq(schema.publishedReleases.blogId, blogId), knownRelease))
         .orderBy(desc(schema.publishedReleases.createdAt))
     ).map(mapRelease);
   }
@@ -1175,7 +1211,13 @@ export class AppDatabase {
     const [row] = await this.db
       .select()
       .from(schema.publishedReleases)
-      .where(and(eq(schema.publishedReleases.id, id), eq(schema.publishedReleases.blogId, blogId)));
+      .where(
+        and(
+          eq(schema.publishedReleases.id, id),
+          eq(schema.publishedReleases.blogId, blogId),
+          knownRelease,
+        ),
+      );
     return row ? mapRelease(row) : null;
   }
   /**
@@ -1200,7 +1242,7 @@ export class AppDatabase {
         .insert(schema.publishedReleases)
         .values({
           ...input,
-          snapshot: (input.snapshot ?? null) as Record<string, unknown> | null,
+          snapshot: input.snapshot as unknown as Record<string, unknown>,
           active: false,
         })
         .returning();
@@ -1230,7 +1272,11 @@ export class AppDatabase {
         .select({ id: schema.publishedReleases.id })
         .from(schema.publishedReleases)
         .where(
-          and(eq(schema.publishedReleases.id, id), eq(schema.publishedReleases.blogId, blogId)),
+          and(
+            eq(schema.publishedReleases.id, id),
+            eq(schema.publishedReleases.blogId, blogId),
+            knownRelease,
+          ),
         );
       if (!release) throw new Error('Release not found');
       const [active] = await tx
@@ -1240,6 +1286,7 @@ export class AppDatabase {
           and(
             eq(schema.publishedReleases.blogId, blogId),
             eq(schema.publishedReleases.active, true),
+            knownRelease,
           ),
         );
       if ((active?.id ?? null) !== expectedActiveId) return false;
@@ -1277,7 +1324,11 @@ export class AppDatabase {
         .select()
         .from(schema.publishedReleases)
         .where(
-          and(eq(schema.publishedReleases.id, id), eq(schema.publishedReleases.blogId, blogId)),
+          and(
+            eq(schema.publishedReleases.id, id),
+            eq(schema.publishedReleases.blogId, blogId),
+            knownRelease,
+          ),
         );
       if (!release) throw new Error('Release not found');
       const [live] = await tx
@@ -1287,6 +1338,7 @@ export class AppDatabase {
           and(
             eq(schema.publishedReleases.blogId, blogId),
             eq(schema.publishedReleases.active, true),
+            knownRelease,
           ),
         );
       if ((live?.id ?? null) !== expectedActiveId || release.active)

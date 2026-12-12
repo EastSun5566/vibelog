@@ -760,7 +760,7 @@ function PublicationSummary({
   hasChanges: boolean;
 }) {
   const designLabel = draftDesignLabel(draft);
-  const diff = calculatePublicationDiff(blog, draft?.designRevisionId ?? null, published);
+  const diff = calculatePublicationDiff(blog, draft, published);
   const articleChangeCount = diff.added.length + diff.updated.length + diff.removed.length;
   if (diff.mode === 'tracked' && !hasChanges) return null;
 
@@ -775,15 +775,6 @@ function PublicationSummary({
           </div>
           <p>Design: {designLabel}</p>
         </>
-      ) : null}
-      {diff.mode === 'legacy' ? (
-        <div class="alert">
-          <section>
-            <p>This release has no change list. Publish again to track changes.</p>
-            {diff.themeChanged ? <p>Design: {designLabel}</p> : null}
-            {diff.rebuilt ? <p>The draft was rebuilt after the last release.</p> : null}
-          </section>
-        </div>
       ) : null}
       {diff.mode === 'tracked' ? (
         <>
@@ -1251,7 +1242,6 @@ function draftDesignLabel(draft: V3DraftRecord | null): string {
 }
 
 function releaseLabel(release: PublishedReleaseRecord): string {
-  if (!release.engineVersion) return 'Earlier editor release';
   return release.fileCount ? `Release · ${String(release.fileCount)} files` : 'Release';
 }
 

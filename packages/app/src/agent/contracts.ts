@@ -5,7 +5,7 @@ export { blogStateVersion as stateVersion } from '../database.js';
 
 /** The agent API: V3 design files (ADR-027). */
 export const AGENT_API = '/api/agent/v2';
-/** The retired IR v2 API: only pairing and the session still answer, for older CLIs to log in. */
+/** The agent API before V3: retired, every route answers 410 `api_version_retired`. */
 export const AGENT_API_V1 = '/api/agent/v1';
 export const AGENT_TOKEN_SECONDS = 12 * 60 * 60;
 export const PAIRING_SECONDS = 10 * 60;

@@ -6,7 +6,7 @@ function absolute(path: string, siteUrl: string): string {
   return new URL(path, siteUrl).href;
 }
 
-/** RSS 2.0 from the content snapshot alone; the same shape as V2's @astrojs/rss output. */
+/** RSS 2.0 from the content snapshot alone. */
 export function renderRss(content: ContentSnapshot, siteUrl: string): string {
   const items = content.posts
     .map((post) => {
@@ -33,14 +33,14 @@ export function renderRss(content: ContentSnapshot, siteUrl: string): string {
   );
 }
 
-/** Routes listed in the sitemap: everything but search and the 404 page, as in V2. */
+/** Routes listed in the sitemap: everything but search and the 404 page. */
 export function sitemapRoutes(routes: readonly SiteRoute[]): SiteRoute[] {
   return routes.filter((route) => route.kind !== 'search' && route.kind !== 'not-found');
 }
 
 const SITEMAP_LIMIT = 45_000;
 
-/** `sitemap-index.xml` and `sitemap-N.xml`, the file names V2 published. */
+/** `sitemap-index.xml` and `sitemap-N.xml`. */
 export function renderSitemaps(routes: readonly SiteRoute[], siteUrl: string): Map<string, string> {
   const files = new Map<string, string>();
   const listed = sitemapRoutes(routes);
@@ -76,7 +76,7 @@ export function renderRobots(siteUrl: string): string {
   return `User-agent: *\nAllow: /\n\nSitemap: ${absolute('/sitemap-index.xml', siteUrl)}\n`;
 }
 
-/** Plain Markdown text for llms.txt lists, escaped as V2 did. */
+/** Plain Markdown text for llms.txt lists, with Markdown syntax escaped. */
 function markdownText(value: string): string {
   return value
     .replace(/\s+/gu, ' ')
@@ -100,7 +100,7 @@ export function renderLlmsTxt(content: ContentSnapshot, siteUrl: string): string
   return lines.join('\n');
 }
 
-/** `/blog/<slug>/index.md`: the post's Markdown with a short header, as in V2. */
+/** `/blog/<slug>/index.md`: the post's Markdown with a short header. */
 export function renderMarkdownExport(post: Post, siteUrl: string): string {
   const updated =
     post.updatedAt && post.updatedAt > post.publishedAt ? post.updatedAt.slice(0, 10) : null;
@@ -112,7 +112,7 @@ export function renderMarkdownExport(post: Post, siteUrl: string): string {
     `Canonical: ${absolute(post.path, siteUrl)}`,
     '',
   ];
-  // V2 served Astro's entry body, which is the Markdown after frontmatter, trimmed.
+  // The Markdown after the frontmatter, trimmed.
   return `${lines.join('\n')}\n${post.markdown.trim()}`;
 }
 

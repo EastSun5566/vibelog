@@ -213,7 +213,10 @@ export const publishedReleases = pgTable(
       .notNull()
       .references(() => artifacts.id),
     active: boolean('active').notNull().default(false),
-    /** V3 releases: the exact engine, content and design they were built from. Null on V2. */
+    /**
+     * The exact engine, content and design a release was built from. Null only on rows from
+     * before V3, which the app ignores.
+     */
     engineVersion: text('engine_version'),
     contentSnapshotId: uuid('content_snapshot_id'),
     designRevisionV3Id: uuid('design_revision_v3_id'),
@@ -320,8 +323,7 @@ export const contentSnapshots = pgTable(
   ],
 );
 /**
- * A blog's V3 pointers, kept apart from `blogs` so V2 rows and code are untouched. A row exists
- * once a blog has V3 content or a V3 design.
+ * A blog's current content snapshot and draft design. A row exists once a blog has either.
  */
 export const blogV3State = pgTable(
   'blog_v3_state',

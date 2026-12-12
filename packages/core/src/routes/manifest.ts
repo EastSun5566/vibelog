@@ -2,7 +2,7 @@ import type { ContentSnapshot } from '../content/types.js';
 
 export type RouteKind = 'home' | 'post' | 'archive' | 'tags' | 'tag' | 'search' | 'not-found';
 
-/** Posts per archive page and on the home page; the same as V2. */
+/** Posts per archive page and on the home page. */
 export const PAGE_SIZE = 10;
 
 export interface SiteRoute {

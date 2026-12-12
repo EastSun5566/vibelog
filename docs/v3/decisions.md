@@ -387,6 +387,9 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
 ## ADR-019: V3 releases share `published_releases` with V2 releases
 
+- **Status**: amended (2026-12-12). The app no longer serves, lists or restores rows from before
+  V3 (no engine version or no snapshot); the next publish replaces a live one. The rows stay in
+  the table until a migration removes them.
 - **Decision** (migration `0009_v3_releases`):
   - `theme_revision_id` becomes nullable, and a `manifest_hash` column is added.
   - The check constraint is replaced. A V2 row has a theme and no V3 column. A V3 row has an
@@ -712,8 +715,8 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   - The other mutations (sync, identity, selection, connect) keep `stateVersion`. That hash
     covers the blog row, not the V3 draft pointer: design saves are guarded by
     `baseRevisionId` instead.
-  - On `/api/agent/v1`, pairing, the token poll and the session still answer, so a 0.x CLI can
-    sign in and out. Every other route answers 410 `api_version_retired`.
+  - Every route of `/api/agent/v1` answers 410 `api_version_retired` (since 2026-12-12; before
+    that, pairing, the token poll and the session still answered).
   - CLI 1.0.0 targets v2 (`guide`, `design`, `validate` and `design --file` with
     `{ baseRevisionId, changes }`; the `contract` command is removed). A pinned 0.x
     `VIBELOG_AGENT_CLI_VERSION` is ignored with a warning, so the agent prompt stays off until a
@@ -735,8 +738,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   - Full cutover, with no runtime flag. Sync imports content snapshots, the dashboard and the
     Studio edit V3 design revisions, and publishing builds V3 releases. The app no longer
     imports the V2 builder or IR V2 design code on these paths.
-  - Live V2 releases keep serving, and can still be restored: a restore only moves the active
-    flag in `published_releases`.
+  - Live V2 releases kept serving and could be restored until 2026-12-12 (ADR-019).
   - A blog with no V3 state gets it on first use: a content snapshot from its existing source
     artifact (no HackMD fetch) and a `system` revision of the default design.
   - The Studio is mounted at `/studio/` on the app origin, behind the writer's session. The

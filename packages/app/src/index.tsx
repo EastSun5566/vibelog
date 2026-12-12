@@ -179,12 +179,6 @@ function contentType(path: string): string {
     )[extension ?? ''] ?? 'application/octet-stream'
   );
 }
-function isSearchPage(path: string): boolean {
-  return path === '/search' || path === '/search/';
-}
-function usesSearchScripts(path: string): boolean {
-  return isSearchPage(path) || path.startsWith('/pagefind/');
-}
 async function artifactResponse(
   c: AppContext,
   store: ArtifactStore,
@@ -259,13 +253,6 @@ export function createApp(options: CreateAppOptions) {
     })(c, next);
   };
   app.use(`${AGENT_API}/*`, agentBodyLimit);
-  // The retired API only signs in and out: small bodies.
-  const retiredBodyLimit: MiddlewareHandler<AppEnv> = bodyLimit({
-    maxSize: 16 * 1024,
-    onError: (c) =>
-      jsonError(c, new AppError('payload_too_large', 'Request body exceeds 16 KiB', 413)),
-  });
-  app.use(`${AGENT_API_V1}/*`, retiredBodyLimit);
   app.use('*', async (c, next) => {
     if (blocksRequest(config.maintenanceStage, 'web', c.req.path))
       return maintenanceResponse(c.req.method);
@@ -308,18 +295,8 @@ export function createApp(options: CreateAppOptions) {
       const release = blog ? await database.getActiveRelease(blog.id) : null;
       if (!release)
         throw new AppError('site_not_found', 'This blog has not been published yet', 404);
-      if (release.engineVersion) {
-        // A V3 release: the policy its pages were validated against (ADR-018).
-        c.header('Content-Security-Policy', `${CONTENT_SECURITY_POLICY}; frame-ancestors 'none'`);
-      } else {
-        const publicScripts = usesSearchScripts(c.req.path)
-          ? "'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"
-          : "'none'";
-        c.header(
-          'Content-Security-Policy',
-          `default-src 'self'; script-src ${publicScripts}; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
-        );
-      }
+      // The policy its pages were validated against (ADR-018).
+      c.header('Content-Security-Policy', `${CONTENT_SECURITY_POLICY}; frame-ancestors 'none'`);
       return artifactResponse(
         c,
         options.artifactStore,
@@ -499,12 +476,9 @@ export function createApp(options: CreateAppOptions) {
   });
   const agentApi = agentRoutes(database, options.dispatcher, config.appOrigin, config, v3);
   app.route(AGENT_API, agentApi);
-  // The IR v2 agent API is retired. Pairing and the session still answer, so an older CLI can
-  // sign in and out; everything else tells it to update.
-  app.use(`${AGENT_API_V1}/*`, async (c, next) => {
-    const path = c.req.path.slice(AGENT_API_V1.length);
-    if (['/pairings', '/pairings/token', '/session'].includes(path)) return next();
-    return c.json(
+  // The agent API before V3 is retired: every route tells an older CLI to update.
+  app.all(`${AGENT_API_V1}/*`, (c) =>
+    c.json(
       {
         error: {
           code: 'api_version_retired',
@@ -513,9 +487,8 @@ export function createApp(options: CreateAppOptions) {
         },
       },
       410,
-    );
-  });
-  app.route(AGENT_API_V1, agentApi);
+    ),
+  );
   const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
     const session = await readSession(c, auth, config);
     if (!session)

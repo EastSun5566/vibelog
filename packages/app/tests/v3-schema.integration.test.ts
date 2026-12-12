@@ -200,6 +200,10 @@ describe.skipIf(!url)('V3 schema', () => {
   });
 
   describe('V3 release activation', () => {
+    const snapshot = {
+      site: { title: 'Blog', description: '', author: 'Writer', language: 'en' },
+      posts: [],
+    };
     async function readyRelease(blogId: string) {
       const artifactId = randomUUID();
       await db.insert(artifacts).values({
@@ -219,6 +223,7 @@ describe.skipIf(!url)('V3 schema', () => {
         manifestHash: hash(artifactId),
         fileCount: 3,
         totalBytes: 1024,
+        snapshot,
       });
     }
     const live = async (blogId: string) => (await database.getActiveRelease(blogId))?.id ?? null;
@@ -246,11 +251,12 @@ describe.skipIf(!url)('V3 schema', () => {
           manifestHash: hash('foreign'),
           fileCount: 1,
           totalBytes: 1,
+          snapshot,
         }),
       ).rejects.toThrow(/not a ready release/u);
     });
 
-    it('activates with a compare-and-swap and rolls back through the V2 path', async () => {
+    it('activates and restores with a compare-and-swap', async () => {
       const blogId = randomUUID();
       const owner = randomUUID();
       await db.insert(user).values({ id: owner, name: 'CAS', email: `${owner}@example.com` });
@@ -263,7 +269,6 @@ describe.skipIf(!url)('V3 schema', () => {
       expect(await database.activateReleaseIfLive(second.id, blogId, null)).toBe(false);
       expect(await database.activateReleaseIfLive(second.id, blogId, first.id)).toBe(true);
       expect(await live(blogId)).toBe(second.id);
-      // Rollback in the V2 editor works on V3 releases too.
       // Restore is a compare-and-swap too: a stale expectation changes nothing.
       await expect(database.activateExistingRelease(first.id, blogId, null)).rejects.toMatchObject({
         code: 'state_changed',
@@ -274,6 +279,33 @@ describe.skipIf(!url)('V3 schema', () => {
       await expect(database.activateReleaseIfLive(randomUUID(), blogId, first.id)).rejects.toThrow(
         /Release not found/u,
       );
+      await db.delete(blogs).where(eq(blogs.id, blogId));
+      await db.delete(user).where(eq(user.id, owner));
+    });
+
+    it('ignores a live release from before V3, and the next publish replaces it', async () => {
+      const blogId = randomUUID();
+      const owner = randomUUID();
+      await db.insert(user).values({ id: owner, name: 'Old', email: `${owner}@example.com` });
+      await addBlog(blogId, `v3old-${blogId.slice(0, 8)}`, owner);
+      const artifactId = randomUUID();
+      await db.insert(artifacts).values({
+        id: artifactId,
+        blogId,
+        kind: 'release',
+        keyPrefix: `test/${artifactId}`,
+        state: 'ready',
+      });
+      const old = randomUUID();
+      await db.insert(publishedReleases).values({ id: old, blogId, artifactId, active: true });
+      expect(await live(blogId)).toBeNull();
+      expect(await database.listReleases(blogId)).toEqual([]);
+      expect(await database.getRelease(old, blogId)).toBeNull();
+      const next = await readyRelease(blogId);
+      expect(await database.activateReleaseIfLive(next.id, blogId, null)).toBe(true);
+      expect(await live(blogId)).toBe(next.id);
+      const [row] = await db.select().from(publishedReleases).where(eq(publishedReleases.id, old));
+      expect(row?.active).toBe(false);
       await db.delete(blogs).where(eq(blogs.id, blogId));
       await db.delete(user).where(eq(user.id, owner));
     });

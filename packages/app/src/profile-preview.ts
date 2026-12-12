@@ -71,7 +71,6 @@ export interface ProfilePreviewRecord {
   leaseExpiresAt: string | null;
   sourceArtifactId: string | null;
   draftArtifactId: string | null;
-  /** Built by the V2 builder: served no more, rebuilt on the next visit. */
   language: string | null;
   title: string | null;
   author: string | null;

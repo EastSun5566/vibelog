@@ -11,7 +11,7 @@ const clientKey = createHmac('sha256', secret)
   .digest('base64url');
 function signed(
   client?: string,
-  path = '/api/agent/v1/pairings',
+  path = '/api/agent/v2/pairings',
   timestamp = String(Math.floor(Date.now() / 1000)),
   method = 'GET',
 ) {
@@ -27,7 +27,7 @@ function signed(
 const app = new Hono<{ Variables: AppVariables }>()
   .use('*', requestContext())
   .use('*', edgeIdentity(secret))
-  .get('/api/agent/v1/pairings', (c) =>
+  .get('/api/agent/v2/pairings', (c) =>
     c.json({ host: c.get('edgeHost'), client: c.get('edgeClientKey') }),
   );
 app.onError((error, c) => jsonError(c, error));
@@ -35,13 +35,13 @@ app.onError((error, c) => jsonError(c, error));
 describe('verified edge client identity', () => {
   it('trusts the client key only when it is covered by the signature', async () => {
     expect(
-      await (await app.request('/api/agent/v1/pairings', { headers: signed(clientKey) })).json(),
+      await (await app.request('/api/agent/v2/pairings', { headers: signed(clientKey) })).json(),
     ).toEqual({ host: 'vibelog.org', client: clientKey });
     const tampered = { ...signed(clientKey), 'x-vibelog-client-key': 'a'.repeat(43) };
-    expect((await app.request('/api/agent/v1/pairings', { headers: tampered })).status).toBe(401);
+    expect((await app.request('/api/agent/v2/pairings', { headers: tampered })).status).toBe(401);
     expect(
       (
-        await app.request('/api/agent/v1/pairings', {
+        await app.request('/api/agent/v2/pairings', {
           headers: { ...signed(), 'x-vibelog-client-key': clientKey },
         })
       ).status,
@@ -49,7 +49,7 @@ describe('verified edge client identity', () => {
   });
   it('accepts V2 without an optional client key', async () => {
     expect(
-      await (await app.request('/api/agent/v1/pairings', { headers: signed() })).json(),
+      await (await app.request('/api/agent/v2/pairings', { headers: signed() })).json(),
     ).toEqual({ host: 'vibelog.org' });
   });
 });
@@ -198,7 +198,7 @@ describe('hosted origin boundary', () => {
     '/dashboard',
     '/auth/login',
     '/api/auth/get-session',
-    '/api/agent/v1/context',
+    '/api/agent/v2/context',
     '/preview-access/token',
     '/blog/post/',
   ])('rejects unsigned %s before downstream work', async (path) => {
@@ -274,11 +274,11 @@ describe('hosted origin boundary', () => {
       { ...valid, 'x-vibelog-signature-v2': 'invalid' },
       { ...valid, 'x-vibelog-timestamp': 'not-a-timestamp' },
       { ...valid, 'x-vibelog-client-key': 'invalid' },
-      signed(clientKey, '/api/agent/v1/pairings', String(Math.floor(Date.now() / 1000) - 301)),
-      signed(clientKey, '/api/agent/v1/pairings', String(Math.floor(Date.now() / 1000) + 301)),
+      signed(clientKey, '/api/agent/v2/pairings', String(Math.floor(Date.now() / 1000) - 301)),
+      signed(clientKey, '/api/agent/v2/pairings', String(Math.floor(Date.now() / 1000) + 301)),
     ];
     for (const headers of invalid)
-      expect((await origin(secret).request('/api/agent/v1/pairings', { headers })).status).toBe(
+      expect((await origin(secret).request('/api/agent/v2/pairings', { headers })).status).toBe(
         401,
       );
   });
