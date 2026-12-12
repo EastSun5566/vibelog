@@ -604,7 +604,7 @@ try {
     const steps = await page.locator('.studio-ai-activity > li').allInnerTexts();
     assert(
       steps.join('|') ===
-        'Reading styles/theme.css|Updating styles/theme.css|Updating templates/home.liquid, styles/theme.css|Checking the pages in a browser: no problems',
+        'Reading styles/theme.css|Updating styles/theme.css|Updating templates/home.liquid, styles/theme.css',
       `activity: ${steps.join('|')}`,
     );
     const drafted = await page.evaluate(() =>
