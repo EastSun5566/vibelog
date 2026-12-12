@@ -44,7 +44,8 @@ on one volume. Pick a version from the
 [image releases](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app):
 
 ```sh
-docker run -d --name vibelog -p 3000:3000 -v vibelog:/data ghcr.io/eastsun5566/vibelog-app:VERSION-aio
+docker run -d --name vibelog --stop-timeout 30 -p 3000:3000 -v vibelog:/data \
+  ghcr.io/eastsun5566/vibelog-app:VERSION-aio
 ```
 
 Open `http://localhost:3000` and sign in with any email address. With no mail service set up, the
@@ -57,7 +58,9 @@ resolve `*.localhost` to your machine. Pass `-e OPENAI_API_KEY=…` (or another 
 To serve it on a domain, set `-e APP_ORIGIN=https://app.example.com`, put an HTTPS proxy in front
 that routes the app host, `preview.` and `*.` of it to port 3000, and set `RESEND_API_KEY`,
 `EMAIL_FROM` and `EMAIL_REPLY_TO` so sign-in links go by email. Back up the `/data` volume; it
-holds the database, the published sites and the generated secrets.
+holds the database, the published sites and the generated secrets. `--stop-timeout 30` gives
+the processes time to stop cleanly; with Docker's default of 10 seconds, PostgreSQL may be killed
+and recover its log at the next start.
 
 ### Run it with Compose
 
