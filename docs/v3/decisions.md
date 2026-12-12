@@ -884,3 +884,24 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   also streams a top-level string, so no loss is expected there; this is not measured.
 - **Rejected**: keeping JSON and asking providers for `tool_stream` (no effect with OpenCode
   Go, ADR-030).
+
+## ADR-032: The model's reasoning is shown as progress, not kept
+
+- **Context**: in two production generations after ADR-031, nothing reached the
+  Studio for the first 62 s and 83 s; then changes streamed. The configured model
+  (`glm-5.3-flash` through OpenCode Go) is a reasoning model, and pi-ai already reports its
+  reasoning as `thinking_start` / `thinking_delta` / `thinking_end` events, which the agent
+  ignored. Not measured: how much of that silence was reasoning rather than waiting for the
+  provider.
+- **Decision**: a new generation event, `assistant.thinking`, carries the time since the model
+  started reasoning in the current call, the characters so far and an excerpt (the last 200
+  characters, from a word on). The first is sent at once, then at most one per second and 300
+  per model call; none once the model writes text or a tool call. The Studio shows "The AI is
+  thinking before it changes the design. N s" with the excerpt, and clears both when the model
+  writes, starts a tool or the run ends. The counter is kept out of the live region, so screen
+  readers do not announce it every second.
+- **Why**: the writer sees that the model is working within seconds of starting, at about 60
+  stored events per minute of reasoning. The reasoning itself is not stored: it can be long, and
+  only its progress matters to the writer.
+- **Not changed**: how long the model reasons. Lowering the provider's reasoning effort could
+  shorten it; that needs measured runs (quality and time), not done here.

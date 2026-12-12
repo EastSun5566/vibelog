@@ -12,6 +12,8 @@ interface Activity {
   detail?: string;
 }
 
+type Thinking = Extract<GenerationEvent, { type: 'assistant.thinking' }>;
+
 type Ending = Extract<
   GenerationEvent,
   { type: 'session.completed' | 'session.failed' | 'session.cancelled' }
@@ -42,6 +44,8 @@ export function AiPanel(props: AiPanelProps) {
   const [prompt, setPrompt] = useState('');
   const [generation, setGeneration] = useState<Generation | null>(null);
   const [text, setText] = useState('');
+  /** What the model is thinking before it writes; cleared once it writes or acts. */
+  const [thinking, setThinking] = useState<Thinking | null>(null);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [drafts, setDrafts] = useState<ChangeDraft[]>([]);
   const [ending, setEnding] = useState<Ending | null>(null);
@@ -83,12 +87,23 @@ export function AiPanel(props: AiPanelProps) {
       setActivities([]);
       setDrafts([]);
       setText('');
+      setThinking(null);
       paragraph.current = false;
       const events = api.events(id);
       source.current = events;
       events.onmessage = (message: MessageEvent<string>) => {
         const event = JSON.parse(message.data) as GenerationEvent;
+        if (
+          event.type === 'assistant.delta' ||
+          event.type === 'file.delta' ||
+          event.type === 'tool.started' ||
+          ENDINGS.has(event.type)
+        )
+          setThinking(null);
         switch (event.type) {
+          case 'assistant.thinking':
+            setThinking(event);
+            break;
           case 'assistant.delta': {
             const gap = paragraph.current;
             paragraph.current = false;
@@ -149,6 +164,7 @@ export function AiPanel(props: AiPanelProps) {
         setActivities([]);
         setDrafts([]);
         setText('');
+        setThinking(null);
         if (current.status !== 'queued' && current.status !== 'running')
           void settle(id).catch(() => undefined);
         else void refresh().catch(() => undefined);
@@ -296,18 +312,35 @@ export function AiPanel(props: AiPanelProps) {
       {generation ? (
         <section className="studio-ai-run" aria-live="polite" data-status={generation.status}>
           <p className="studio-ai-state">
-            {running
-              ? drafted.length
-                ? 'The AI is writing a change. It reaches the preview once it is complete and valid.'
-                : 'The AI is editing the design. The preview updates after every accepted change.'
-              : generation.status === 'completed'
-                ? ending?.type === 'session.completed' && !ending.changed
-                  ? 'Done. Nothing needed to change.'
-                  : 'Done. Saved as a new revision.'
-                : generation.status === 'cancelled'
-                  ? 'Cancelled.'
-                  : `Stopped: ${generation.error?.message ?? 'the request failed'}`}
+            {running ? (
+              drafted.length ? (
+                'The AI is writing a change. It reaches the preview once it is complete and valid.'
+              ) : thinking ? (
+                <>
+                  The AI is thinking before it changes the design.{' '}
+                  {/* Counts every second: kept out of what screen readers announce. */}
+                  <span aria-hidden="true">{String(Math.round(thinking.elapsedMs / 1000))} s</span>
+                </>
+              ) : (
+                'The AI is editing the design. The preview updates after every accepted change.'
+              )
+            ) : generation.status === 'completed' ? (
+              ending?.type === 'session.completed' && !ending.changed ? (
+                'Done. Nothing needed to change.'
+              ) : (
+                'Done. Saved as a new revision.'
+              )
+            ) : generation.status === 'cancelled' ? (
+              'Cancelled.'
+            ) : (
+              `Stopped: ${generation.error?.message ?? 'the request failed'}`
+            )}
           </p>
+          {running && thinking ? (
+            <p className="studio-ai-thinking" aria-live="off">
+              …{thinking.excerpt}
+            </p>
+          ) : null}
           {activities.length ? (
             <ol className="studio-ai-activity">
               {activities.map((item) => (

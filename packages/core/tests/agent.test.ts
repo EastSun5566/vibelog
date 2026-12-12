@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import {
   fauxAssistantMessage,
   fauxText,
+  fauxThinking,
   fauxToolCall,
+  type AssistantMessage,
   type FauxResponseStep,
 } from '@earendil-works/pi-ai';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -305,6 +307,27 @@ describe('generation sessions', () => {
       written[piece.field] = (written[piece.field] ?? '').slice(0, piece.offset) + piece.text;
     expect(deltas[0]?.pieces[0]).toMatchObject({ path: THEME, op: 'replace', change: 0 });
     expect(written).toEqual({ oldText: '--accent: #075985;', newText: '--accent: #b91c1c;' });
+  });
+
+  it('shows that the model is thinking before it writes', async () => {
+    const thinkingStep: FauxResponseStep = (...args) => {
+      const step = accentStep(...args) as AssistantMessage;
+      const reasoning = fauxThinking('The writer wants red links. '.repeat(4));
+      return { ...step, content: [reasoning, ...step.content] };
+    };
+    const context = setup([thinkingStep, fauxAssistantMessage('Done.')], { tokensPerSecond: 50 });
+    const { generation } = await run(context, 'Make the links red');
+    expect(generation.status).toBe('completed');
+    const log = await events(context.store, generation.id);
+    const thinking = log.filter((event) => event.type === 'assistant.thinking');
+    expect(thinking.length).toBeGreaterThan(0);
+    expect(thinking.at(-1)?.excerpt).toMatch(/^The writer/u);
+    // Before anything the model writes.
+    const firstThought = log.findIndex((event) => event.type === 'assistant.thinking');
+    const firstWritten = log.findIndex(
+      (event) => event.type === 'assistant.delta' || event.type === 'file.delta',
+    );
+    expect(firstThought).toBeLessThan(firstWritten);
   });
 
   it('applies a full redesign progressively, one valid preview after another', async () => {
