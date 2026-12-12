@@ -9,6 +9,7 @@ import {
   type TranscriptContext,
 } from '@earendil-works/pi-ai';
 import { createAgentModel, type AgentModel } from '../agent/model.js';
+import { formatPatch } from '../agent/patch.js';
 
 /**
  * A model that answers with scripted steps (pi-ai's faux provider): deterministic generations
@@ -132,7 +133,7 @@ export function editorialRedesignSteps(): FauxResponseStep[] {
           fauxText('First, a warmer paper palette and serif type.'),
           fauxToolCall('apply_changes', {
             expectedSequence: currentSequence(context),
-            changes: [{ type: 'write', path: THEME, content: theme }],
+            patch: formatPatch([{ type: 'write', path: THEME, content: theme }]),
           }),
         ],
         { stopReason: 'toolUse' },
@@ -144,10 +145,10 @@ export function editorialRedesignSteps(): FauxResponseStep[] {
           fauxText('Now an editorial front page with a lead story.'),
           fauxToolCall('apply_changes', {
             expectedSequence: currentSequence(context),
-            changes: [
+            patch: formatPatch([
               { type: 'write', path: 'templates/home.liquid', content: EDITORIAL_HOME },
               { type: 'write', path: THEME, content: `${theme}${EDITORIAL_CSS}` },
-            ],
+            ]),
           }),
         ],
         { stopReason: 'toolUse' },
@@ -175,14 +176,14 @@ export function responsiveRepairSteps(): FauxResponseStep[] {
           fauxText('Putting the posts in two columns.'),
           fauxToolCall('apply_changes', {
             expectedSequence: currentSequence(context),
-            changes: [
+            patch: formatPatch([
               {
                 type: 'replace',
                 path: THEME,
                 oldText: LIST_RULE,
                 newText: `.post-list { display: grid; gap: 1.5rem 2.5rem; ${FIXED_COLUMNS} max-width: none; }`,
               },
-            ],
+            ]),
           }),
         ],
         { stopReason: 'toolUse' },
@@ -197,14 +198,14 @@ export function responsiveRepairSteps(): FauxResponseStep[] {
           fauxText('The fixed columns overflow narrow screens; letting them wrap.'),
           fauxToolCall('apply_changes', {
             expectedSequence: currentSequence(context),
-            changes: [
+            patch: formatPatch([
               {
                 type: 'replace',
                 path: THEME,
                 oldText: FIXED_COLUMNS,
                 newText: 'grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));',
               },
-            ],
+            ]),
           }),
         ],
         { stopReason: 'toolUse' },

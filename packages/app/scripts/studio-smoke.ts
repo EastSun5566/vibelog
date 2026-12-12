@@ -563,6 +563,16 @@ try {
   await check('an AI redesign updates the preview step by step, then saves it', async () => {
     script = () => scriptedAgentModel(editorialRedesignSteps(), { tokensPerSecond: 1500 });
     const before = await studio.sequence();
+    // Records the changes the panel showed while the model was still writing them.
+    await page.evaluate(() => {
+      const seen = new Set<string>();
+      Object.assign(window, { draftsSeen: seen });
+      new MutationObserver(() => {
+        for (const draft of document.querySelectorAll('.studio-ai-drafts details'))
+          if (draft.querySelector('[data-kind="added"]'))
+            seen.add(draft.querySelector('summary')?.firstChild?.textContent?.trim() ?? '');
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
     await generate('Redesign it as an editorial journal');
     // The palette shows while the agent still works on the structure.
     const first = await studio.nextPage(before);
@@ -585,6 +595,14 @@ try {
         'Reading styles/theme.css|Updating styles/theme.css|Updating templates/home.liquid, styles/theme.css|Checking the pages in a browser: no problems',
       `activity: ${steps.join('|')}`,
     );
+    const drafted = await page.evaluate(() =>
+      [...(window as unknown as { draftsSeen: Set<string> }).draftsSeen].sort(),
+    );
+    assert(
+      drafted.join('|') === 'styles/theme.css|templates/home.liquid',
+      `changes shown while written: ${drafted.join('|')}`,
+    );
+    assert((await page.locator('.studio-ai-drafts').count()) === 0, 'drafts left after the run');
     const said = await page.locator('.studio-ai-text').innerText();
     assert(
       said.split('Let me look at the current styles first.').length === 2,

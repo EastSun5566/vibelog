@@ -517,6 +517,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     the draft.
   - `file.delta`: optional in the spec. Tool arguments stream as partial JSON, which gives no
     reliable file text before the call ends; the activity stream names each file instead.
+    Superseded by ADR-030: pi-ai 1.9 parses the partial JSON as it streams.
 
 ## ADR-023: Generation events are a numbered log, streamed over SSE
 
@@ -764,3 +765,122 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   - `remark-mermaidjs`: archived in March 2025, and also browser-based.
   - Mermaid in the browser: a script on every post page, which the CSP and the page check rule
     out for post content.
+
+## ADR-030: A change the model is still writing is streamed as `file.delta`, shown and not applied
+
+- **Context**: in the first 2 production runs (medians, from `design_generation_events`), the
+  first tool call started about 55 s after the run started, and the first preview came about
+  139 s after the request. How much of that is the model writing `apply_changes` arguments was
+  not measured. Whatever it was, the Studio showed none of it: the agent loop read only text
+  deltas, and ran tool calls after the whole response.
+- **Decision**:
+  - The agent loop also reads pi-ai's `toolcall_delta` events. Since pi-ai 1.9 every provider
+    keeps the arguments parsed as they stream (`ToolCallArgumentsStream`), strings included.
+  - `createChangeStream` reads the `changes` of an `apply_changes` call. A change's `type` and
+    `path` count once the key after them, or the next change, has started, so a half-written
+    path is never sent. The text fields (`content` of a write, `oldText` and `newText` of a
+    replace) are sent as they grow.
+  - Event: `file.delta` with `toolCallId` and `pieces`, one per field that grew: `change`
+    (index), `path`, `op`, `field`, `offset` and `text`. The client cuts its copy of the field
+    at `offset` and appends `text`. The offset also corrects text a parser revises (an escape
+    sequence split across chunks).
+  - Rate: at most one event per call every 300 ms, holding every field that grew; at most 600
+    per model call, since every event is a row in the log (ADR-023 keeps 5,000 per
+    generation). Appends are serial and cost about 0.3 s each on Neon (production event
+    timestamps), and the tool call waits for them, so fewer rows means an earlier preview.
+  - When the call or the stream ends, only the changes the client already shows are
+    completed. A change first seen then is not sent: the call runs at once, so showing it
+    would only delay the preview. A `file.delta` counts as the run's first activity
+    (`firstActivityMs`).
+  - Nothing is applied from a delta. The call still runs, and is validated, once the model has
+    finished it; only then does the preview change.
+  - Studio: the AI panel shows each change being written as a diff against the session's file
+    and removes it when its `tool.completed` arrives (accepted: the preview has it; rejected:
+    the activity says so). While a file is written, old lines after the last written one are
+    not shown as removed, since the model may still write them.
+- **Why**: the writer sees the design change within seconds of the model starting to write it,
+  with no new trust in model output: the preview, the draft and validation are unchanged.
+- **Measured with OpenCode Go and `glm-5.3-flash`** (2026-12-11, replaying the agent's own
+  request; times from the request):
+  - The provider streams top-level string arguments piece by piece: a flat `{path, content}`
+    tool streamed in 112 pieces from 9.9 s to 42.7 s.
+  - It sends a nested value whole when the call ends: `apply_changes` (an array of changes)
+    arrived as one piece at about 45 s, with or without the `anyOf`, with
+    `tool_stream: true`, with only that tool offered and without `temperature`.
+  - So with this provider the panel shows nothing before the call ends. Without the
+    end-of-stream rule above, the first production run sent 4 events there and delayed its
+    preview by about 1.3 s. ADR-031 makes file text a top-level string.
+- **Rejected**:
+  - Applying partial changes to the preview: a half-written template or rule fails validation,
+    and every apply is a render.
+  - Sending the whole partial value each time: a 64 KiB file written in 300 ms steps would put
+    megabytes in the log.
+  - A side channel outside the event log: it would not survive the web and worker split
+    (ADR-023).
+
+
+## ADR-031: `apply_changes` takes its changes as one text, so file text streams
+
+- **Status**: accepted. The Studio's generations offer the text form;
+  `GenerationServiceOptions.patchFormat: false` offers the JSON `changes` array, which
+  `scripts/patch-format-benchmark.ts` uses for comparison. The Agent API (ADR-027) is not an
+  agent tool and keeps its JSON `changes`.
+- **Context**: ADR-030 measured that OpenCode Go streams top-level string arguments but sends
+  the `changes` array whole when the call ends, so the Studio shows nothing while the model
+  writes a change.
+- **Decision**: `apply_changes` takes `expectedSequence` and one `patch` string:
+
+  ```text
+  *** write styles/theme.css
+  :root { --bg: #f6f1e7; }
+  *** replace templates/home.liquid
+  *** old
+  <main>
+  *** new
+  <main class="journal">
+  *** delete styles/old.css
+  ```
+
+  - Only whole lines in exactly these forms are markers. A write's content is the lines up to
+    the next file marker, ending with a newline; a replace's texts are the lines between its
+    markers, without the final newline.
+  - `parsePatch` turns it into the same `WorkspaceChange`s, so validation and transactions are
+    unchanged. A patch it cannot read is an `apply_changes` error that changes nothing.
+  - The change stream parses the partial patch and counts a marker only once its line ends, so
+    a half-written path is never sent. `file.delta` is unchanged.
+  - Limitation: a file line that is exactly a marker (`*** new`, `*** write a.css`) cannot be
+    written.
+- **Measured** (2026-12-11, `scripts/patch-format-benchmark.ts`, OpenCode Go with
+  `glm-5.3-flash`, strategy `tools`, memory event store, so without the ~0.3 s Neon append per
+  event; 3 rounds, each prompt once per form per round, 30 runs). "First change seen" is the
+  first `file.delta` for the patch form and the first preview for JSON, which sent no
+  `file.delta` in any run. Medians of 3, JSON → patch:
+
+  | Prompt | First change seen (s) | First preview (s) | Total (s) |
+  | --- | ---: | ---: | ---: |
+  | Calm editorial, serif headings, warm paper | 27.3 → 5.3 | 27.3 → 24.7 | 29.5 → 26.7 |
+  | Warm, earthy palette | 11.1 → 4.3 | 11.1 → 7.4 | 12.7 → 11.8 |
+  | Home page as a two-column card grid | 13.0 → 6.9 | 13.0 → 9.9 | 14.9 → 12.0 |
+  | Horizontal header navigation | 11.2 → 4.6 | 11.2 → 8.0 | 13.2 → 11.9 |
+  | Swiss-style magazine, bold masthead | 168.0 → 95.2 | 168.0 → 142.3 | 172.4 → 148.1 |
+
+  - All 15 runs per form: first change seen, median 13.6 → 6.5 s, under 15 s in 8 → 12. First
+    preview, median 13.6 s in both; earlier with the patch form in 12 of the 15 pairs. Total,
+    median 15.8 → 15.6 s.
+  - All 30 runs completed. Rejected `apply_changes` calls: 1 per form (both in a masthead
+    run); unreadable patches: 0. The independent browser check (2 routes × 3 widths) found
+    errors in one JSON result (3 × `a11y.color-contrast`, masthead) and in no patch result.
+    Output tokens 54,565 → 42,523 in total (no JSON escaping).
+  - In the masthead runs the model read for several model calls before writing, so the patch
+    form showed its first change at 42–103 s: it helps only once the model writes.
+  - Looking at the 1440 px home pages side by side, the pairs are of similar quality. In the
+    first card-grid run the patch result put the "文章" section heading into the grid as its
+    first cell (the browser check does not catch this); it did not recur in the other two
+    rounds, in either form.
+- **Why**: the writer sees changes being written within seconds for every prompt that
+  starts writing early, with no more rejected calls, browser errors or total time, and fewer
+  output tokens.
+- **Not measured**: the other configured providers. A provider that streams nested arguments
+  also streams a top-level string, so no loss is expected there; this is not measured.
+- **Rejected**: keeping JSON and asking providers for `tool_stream` (no effect with OpenCode
+  Go, ADR-030).

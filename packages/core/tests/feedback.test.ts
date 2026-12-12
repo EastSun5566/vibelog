@@ -16,11 +16,13 @@ import {
   type GenerationEvent,
   type GenerationStore,
 } from '../src/agent/generation.js';
+import { formatPatch } from '../src/agent/patch.js';
 import type { GenerationStrategy } from '../src/agent/prompt.js';
 import { changeScope } from '../src/agent/scope.js';
 import type { ContentSnapshot } from '../src/content/index.js';
 import { loadBundledDesign } from '../src/design/defaults.js';
 import { createMemoryDesignStore } from '../src/design/revisions.js';
+import type { WorkspaceChange } from '../src/design/changes.js';
 import type { DesignWorkspace } from '../src/design/workspace.js';
 import { createPlaywrightInspector } from '../src/inspection/playwright.js';
 import type { InspectionResult, Inspector } from '../src/inspection/types.js';
@@ -116,12 +118,15 @@ const eventsOf = async (store: GenerationStore, id: string): Promise<GenerationE
   (await store.events(id, 0, 1000)).events;
 
 const apply =
-  (changes: Record<string, string>[], text = 'Changing the design.'): FauxResponseStep =>
+  (changes: WorkspaceChange[], text = 'Changing the design.'): FauxResponseStep =>
   (context) =>
     fauxAssistantMessage(
       [
         fauxText(text),
-        fauxToolCall('apply_changes', { expectedSequence: currentSequence(context), changes }),
+        fauxToolCall('apply_changes', {
+          expectedSequence: currentSequence(context),
+          patch: formatPatch(changes),
+        }),
       ],
       { stopReason: 'toolUse' },
     );

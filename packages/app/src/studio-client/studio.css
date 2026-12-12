@@ -117,3 +117,5 @@ button[aria-pressed="true"], button[aria-selected="true"], button[aria-current="
 .studio-ai-text { margin: 0; white-space: pre-wrap; }
 .studio-locked { margin: 8px; padding: 6px 8px; border-radius: 6px; background: #fff7e6; color: #7a4b00; }
 .studio-editor[inert] { opacity: 0.7; }
+.studio-ai-drafts { padding: 0; }
+.studio-ai-drafts pre { max-height: 40vh; }

@@ -1,6 +1,7 @@
 import type { Diagnostic, Generation, GenerationEvent, PreviewSessionView } from '@vibelog/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api.js';
+import { applyFileDelta, draftLines, type ChangeDraft } from './drafts.js';
 
 interface Activity {
   id: string;
@@ -33,7 +34,8 @@ const ENDINGS = new Set(['session.completed', 'session.failed', 'session.cancell
 /**
  * The AI panel: one request at a time, followed through the generation's event stream. Every
  * accepted change of the agent arrives as a new preview sequence, so the preview updates while
- * the agent works; the source editor is read-only until the run ends.
+ * the agent works; the source editor is read-only until the run ends. A change the model is still
+ * writing is shown as a diff before it reaches the preview.
  */
 export function AiPanel(props: AiPanelProps) {
   const { session, unsaved, onSession, onDiagnostics, onRunning, onSettled } = props;
@@ -41,6 +43,7 @@ export function AiPanel(props: AiPanelProps) {
   const [generation, setGeneration] = useState<Generation | null>(null);
   const [text, setText] = useState('');
   const [activities, setActivities] = useState<Activity[]>([]);
+  const [drafts, setDrafts] = useState<ChangeDraft[]>([]);
   const [ending, setEnding] = useState<Ending | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,6 +81,7 @@ export function AiPanel(props: AiPanelProps) {
       followed.current = id;
       // The stream starts from the first event: build the run's view from scratch.
       setActivities([]);
+      setDrafts([]);
       setText('');
       paragraph.current = false;
       const events = api.events(id);
@@ -91,6 +95,9 @@ export function AiPanel(props: AiPanelProps) {
             setText((value) => (gap && value ? `${value}\n\n` : value) + event.text);
             break;
           }
+          case 'file.delta':
+            setDrafts((items) => applyFileDelta(items, event));
+            break;
           case 'tool.started':
             paragraph.current = true;
             setActivities((items) => [
@@ -99,6 +106,8 @@ export function AiPanel(props: AiPanelProps) {
             ]);
             break;
           case 'tool.completed':
+            // The call ran: an accepted change is in the preview now, a rejected one is gone.
+            setDrafts((items) => items.filter((item) => item.toolCallId !== event.toolCallId));
             setActivities((items) =>
               items.map((item) =>
                 item.id === event.toolCallId
@@ -125,6 +134,7 @@ export function AiPanel(props: AiPanelProps) {
             break;
           default:
             if (ENDINGS.has(event.type)) {
+              setDrafts([]);
               setEnding(event as Ending);
               void settle(id).catch((cause: unknown) => {
                 setProblem(cause instanceof Error ? cause.message : String(cause));
@@ -137,6 +147,7 @@ export function AiPanel(props: AiPanelProps) {
         const { generation: current } = JSON.parse(message.data) as { generation: Generation };
         setGeneration(current);
         setActivities([]);
+        setDrafts([]);
         setText('');
         if (current.status !== 'queued' && current.status !== 'running')
           void settle(id).catch(() => undefined);
@@ -168,6 +179,11 @@ export function AiPanel(props: AiPanelProps) {
   useEffect(() => () => source.current?.close(), []);
 
   const running = generation?.status === 'queued' || generation?.status === 'running';
+  const files = session.files;
+  const drafted = useMemo(
+    () => drafts.map((draft) => ({ draft, lines: draftLines(draft, files) })),
+    [drafts, files],
+  );
 
   const start = async () => {
     const request = prompt.trim();
@@ -281,7 +297,9 @@ export function AiPanel(props: AiPanelProps) {
         <section className="studio-ai-run" aria-live="polite" data-status={generation.status}>
           <p className="studio-ai-state">
             {running
-              ? 'The AI is editing the design. The preview updates after every accepted change.'
+              ? drafted.length
+                ? 'The AI is writing a change. It reaches the preview once it is complete and valid.'
+                : 'The AI is editing the design. The preview updates after every accepted change.'
               : generation.status === 'completed'
                 ? ending?.type === 'session.completed' && !ending.changed
                   ? 'Done. Nothing needed to change.'
@@ -299,6 +317,26 @@ export function AiPanel(props: AiPanelProps) {
                 </li>
               ))}
             </ol>
+          ) : null}
+          {drafted.length ? (
+            <div className="studio-diff studio-ai-drafts" aria-label="Changes being written">
+              {drafted.map(({ draft, lines }) => (
+                <details key={draft.key} open>
+                  <summary>
+                    {draft.path} <small>{draft.op === 'write' ? 'writing' : 'replacing'}</small>
+                  </summary>
+                  <pre>
+                    {lines.map((line, index) => (
+                      <span key={String(index)} data-kind={line.kind}>
+                        {line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}
+                        {line.text}
+                        {'\n'}
+                      </span>
+                    ))}
+                  </pre>
+                </details>
+              ))}
+            </div>
           ) : null}
           {text ? <p className="studio-ai-text">{text}</p> : null}
           {keepable ? (

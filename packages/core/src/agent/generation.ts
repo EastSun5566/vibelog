@@ -33,6 +33,7 @@ import {
   runAgentTool,
   type AgentWorkspace,
 } from './tools.js';
+import { createChangeStream, type FileDelta } from './change-stream.js';
 
 export type GenerationStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -54,13 +55,14 @@ export type GenerationErrorCode =
 /**
  * The generation event protocol (spec §16), sent to the Studio over SSE. `seq` increases by one
  * per generation. Fields beyond the spec are additions: `title` (the activity line),
- * `ok`, `changed`, `code` and `recoverable`. `file.delta` is not produced (ADR-022).
+ * `ok`, `changed`, `code` and `recoverable`. `file.delta` carries a file change the model is still
+ * writing; it is shown, never applied (ADR-022).
  */
 export type GenerationEvent =
   | { type: 'session.started'; sessionId: string; seq: number }
   | { type: 'assistant.delta'; text: string; seq: number }
   | { type: 'tool.started'; toolCallId: string; name: string; title: string; seq: number }
-  | { type: 'file.delta'; path: string; delta: string; seq: number }
+  | (FileDelta & { seq: number })
   | { type: 'diagnostics.updated'; diagnostics: Diagnostic[]; seq: number }
   | {
       type: 'preview.updated';
@@ -219,6 +221,11 @@ export interface GenerationServiceOptions {
   inspector?: Inspector;
   /** Default: `tools-and-inspection` with an inspector, `tools` without. */
   strategy?: GenerationStrategy;
+  /**
+   * Offers `apply_changes` in its text form, whose file text streams with every provider
+   * (ADR-031). Default true; false offers the JSON `changes` array.
+   */
+  patchFormat?: boolean;
   /**
    * Hands a started generation to another process (a worker), which runs it with `execute`.
    * Without it, `start` runs the generation in this process.
@@ -485,6 +492,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
     const tools = agentTools({
       inspection: strategy === 'tools-and-inspection',
       singleShot: strategy === 'single-shot',
+      patch: options.patchFormat ?? true,
     });
 
     let text = '';
@@ -493,7 +501,9 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
     const emit = (event: GenerationEventBody) => {
       if (
         metrics.firstActivityMs === null &&
-        (event.type === 'assistant.delta' || event.type === 'tool.started')
+        (event.type === 'assistant.delta' ||
+          event.type === 'file.delta' ||
+          event.type === 'tool.started')
       )
         metrics.firstActivityMs = since();
       if (metrics.firstPreviewMs === null && event.type === 'preview.updated')
@@ -602,15 +612,19 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
         generation.usage.modelCalls += 1;
         const call = model.call({ systemPrompt, messages, tools }, { signal, sessionId: id });
         let response: AssistantMessage;
+        const changes = createChangeStream({ emit: (delta) => void emit(delta) });
         try {
           for await (const event of call.events) {
+            changes.update(event);
             if (event.type !== 'text_delta') continue;
             text += event.delta;
             if (text.length >= TEXT_FLUSH_CHARS) void flushText();
             else textTimer ??= setTimeout(() => void flushText(), TEXT_FLUSH_MS);
           }
           response = await call.events.result();
+          changes.flush();
         } catch (cause) {
+          changes.dispose();
           if (signal.aborted) {
             outcome = (await stopRequested()) ? { kind: 'cancelled' } : budget('time');
           } else
