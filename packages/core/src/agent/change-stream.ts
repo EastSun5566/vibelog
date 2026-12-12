@@ -3,7 +3,7 @@ import { parsePatch } from './patch.js';
 
 /** What is new in one field of one change the model is still writing. */
 export interface ChangePiece {
-  /** The change's index in the call's `changes`. */
+  /** The change's index in the call's patch. */
   change: number;
   path: string;
   op: 'write' | 'replace';
@@ -21,11 +21,6 @@ export interface FileDelta {
   toolCallId: string;
   pieces: ChangePiece[];
 }
-
-const FIELDS = {
-  write: ['content'],
-  replace: ['oldText', 'newText'],
-} as const satisfies Record<ChangePiece['op'], readonly ChangePiece['field'][]>;
 
 /** How often the drafts are sent, at most: every event is a row in the event log. */
 const INTERVAL_MS = 300;
@@ -46,19 +41,6 @@ interface Draft {
   value: string;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/**
- * The changes of a patch being written (ADR-031), shaped like the JSON form's. Its
- * markers count only once their line has ended, so paths are whole; a patch that cannot be read
- * yet shows nothing.
- */
-const patchChanges = (patch: string, ended: boolean): unknown[] | null => {
-  const parsed = parsePatch(patch, { partial: !ended });
-  return parsed.ok ? parsed.changes.map((item) => ({ ...item.change })) : null;
-};
-
 const commonPrefix = (left: string, right: string) => {
   const end = Math.min(left.length, right.length);
   let at = 0;
@@ -67,15 +49,13 @@ const commonPrefix = (left: string, right: string) => {
 };
 
 /**
- * Reads the file changes in an `apply_changes` call while the model streams its arguments, and
- * sends what is new as `file.delta` events, one per call at most every `intervalMs`. Arguments
- * stream as partial JSON: a string is read only once the key after it, or the next change, has
- * started, so a path or a change type is never sent half written. The text being written is
- * sent as it grows.
+ * Reads the file changes in an `apply_changes` call while the model streams its patch, and sends
+ * what is new as `file.delta` events, one per call at most every `intervalMs`. A patch marker
+ * counts only once its line has ended, so a path is never sent half written; file text is sent
+ * line by line as it grows. A patch that cannot be read yet shows nothing.
  *
  * When the call or the stream ends, only the changes the client already shows are completed:
- * the call runs right after, so a change first seen then would only delay the preview. Some
- * providers send nested arguments whole at the end (ADR-030).
+ * the call runs right after, so a change first seen then would only delay the preview.
  * Nothing here is applied: the call still runs, and is validated, once the model has finished it.
  */
 export function createChangeStream(options: {
@@ -95,29 +75,28 @@ export function createChangeStream(options: {
   let events = 0;
 
   const read = (contentIndex: number, call: Partial<ToolCall>, ended: boolean) => {
-    if (call.name !== 'apply_changes' || !call.id || !isRecord(call.arguments)) return false;
-    const { patch } = call.arguments;
-    const changes = typeof patch === 'string' ? patchChanges(patch, ended) : call.arguments.changes;
-    if (!Array.isArray(changes)) return false;
+    const patch: unknown = call.arguments?.patch;
+    if (call.name !== 'apply_changes' || !call.id || typeof patch !== 'string') return false;
+    const parsed = parsePatch(patch, { partial: !ended });
+    if (!parsed.ok) return false;
     let found = false;
-    changes.forEach((change: unknown, index) => {
-      if (!isRecord(change)) return;
-      const keys = Object.keys(change);
-      const done = (key: string) =>
-        ended || index < changes.length - 1 || keys.indexOf(key) < keys.length - 1;
-      const { type, path } = change;
-      if (type !== 'write' && type !== 'replace') return;
-      if (!done('type') || typeof path !== 'string' || !path || !done('path')) return;
-      for (const field of FIELDS[type]) {
-        const value = change[field];
-        const owner = `${String(contentIndex)}:${String(index)}`;
-        if (typeof value !== 'string') continue;
+    parsed.changes.forEach(({ change }, index) => {
+      if (change.type === 'delete') return;
+      const owner = `${String(contentIndex)}:${String(index)}`;
+      const fields: [ChangePiece['field'], string][] =
+        change.type === 'write'
+          ? [['content', change.content]]
+          : [
+              ['oldText', change.oldText],
+              ['newText', change.newText],
+            ];
+      for (const [field, value] of fields) {
         drafts.set(`${owner}:${field}`, {
           owner,
           toolCallId: call.id ?? '',
           change: index,
-          path,
-          op: type,
+          path: change.path,
+          op: change.type,
           field,
           value,
         });

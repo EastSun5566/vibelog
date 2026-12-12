@@ -104,7 +104,7 @@ describe.skipIf(!url)('V3 operations', () => {
       APP_ORIGIN: 'https://vibelog.test',
     });
     const artifacts = new FilesystemArtifactStore(join(directory, 'objects'));
-    const model = () => scriptedAgentModel(editorialRedesignSteps(), { images: false });
+    const model = () => scriptedAgentModel(editorialRedesignSteps());
     // Two processes: the web one starts generations and queues them, the worker runs them.
     web = createV3Runtime({
       database,

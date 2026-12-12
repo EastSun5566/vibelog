@@ -18,11 +18,7 @@ import {
 } from '@earendil-works/pi-ai';
 import { chromium, type Browser, type Frame, type Page } from '@playwright/test';
 import { buildSite, closeSearch, loadBundledDesign, type AgentModel } from '@vibelog/core';
-import {
-  editorialRedesignSteps,
-  responsiveRepairSteps,
-  scriptedAgentModel,
-} from '@vibelog/core/testing';
+import { editorialRedesignSteps, scriptedAgentModel } from '@vibelog/core/testing';
 import { SITE_URL, startStudioHost, type StudioHost } from './studio-host.js';
 
 const { values } = parseArgs({
@@ -574,38 +570,6 @@ try {
     await page.waitForFunction(
       () => document.querySelector('.studio-status')?.textContent === 'Saved',
     );
-  });
-
-  await check('the agent checks its layout in a browser and repairs what overflows', async () => {
-    // Fixed-width columns, then the platform's browser check, then the repair (Phase 6 exit).
-    script = () => scriptedAgentModel(responsiveRepairSteps(), { tokensPerSecond: 1500 });
-    await generate('Show the posts in two columns');
-    await page.waitForSelector('.studio-ai-run[data-status="completed"]', { timeout: 60_000 });
-    const steps = await page.locator('.studio-ai-activity > li').allInnerTexts();
-    assert(
-      /^Updating styles\/theme\.css\|Checking the pages in a browser: \d+ problems? found\|Updating styles\/theme\.css\|Checking the pages in a browser: no problems$/u.test(
-        steps.join('|'),
-      ),
-      `activity: ${steps.join('|')}`,
-    );
-    await page.waitForFunction(
-      () => document.querySelector('.studio-status')?.textContent === 'Saved',
-    );
-    // The saved design fits a phone.
-    await page.getByRole('button', { name: 'Mobile' }).click();
-    for (
-      let attempt = 0;
-      (await studio.preview().evaluate(() => innerWidth)) !== 390;
-      attempt += 1
-    ) {
-      assert(attempt < 50, 'the preview did not resize');
-      await page.waitForTimeout(50);
-    }
-    const overflow = await studio
-      .preview()
-      .evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    assert(overflow <= 0, `the preview scrolls sideways by ${String(overflow)}px`);
-    await page.getByRole('button', { name: 'Desktop' }).click();
   });
 
   await check('an AI redesign updates the preview step by step, then saves it', async () => {

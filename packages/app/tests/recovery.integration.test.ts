@@ -99,10 +99,10 @@ describe.skipIf(!url)('concurrency and crash recovery', () => {
       scheduleGenerations: true,
       rendererIsolation: 'inline',
       model: () =>
-        scriptedAgentModel(editorialRedesignSteps(), {
-          images: false,
-          ...(options.slowModel ? { tokensPerSecond: 40 } : {}),
-        }),
+        scriptedAgentModel(
+          editorialRedesignSteps(),
+          options.slowModel ? { tokensPerSecond: 40 } : {},
+        ),
     });
     runtimes.push(created);
     return created;

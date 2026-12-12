@@ -24,10 +24,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./inspection": {
-      "types": "./dist/inspection/index.d.ts",
-      "import": "./dist/inspection/index.js"
-    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js"
@@ -42,8 +38,6 @@
     "test": "vitest run",
     "site": "tsx scripts/build-fixture-site.ts",
     "benchmark": "tsx scripts/benchmark.ts",
-    "inspection-benchmark": "tsx scripts/inspection-benchmark.ts",
-    "strategy-benchmark": "tsx scripts/strategy-benchmark.ts",
     "smoke": "tsx scripts/browser-smoke.ts"
   },
   "keywords": [
@@ -60,7 +54,6 @@
   "dependencies": {
     "@earendil-works/pi-ai": "1.9.0",
     "@shikijs/rehype": "4.6.1",
-    "axe-core": "4.14.1",
     "css-tree": "3.2.1",
     "github-slugger": "2.0.0",
     "gray-matter": "4.0.3",
@@ -68,7 +61,6 @@
     "mdast-util-from-markdown": "2.0.2",
     "pagefind": "1.5.2",
     "parse5": "8.1.1",
-    "playwright-core": "1.61.0",
     "rehype-pele": "0.1.2",
     "rehype-raw": "7.0.0",
     "rehype-stringify": "10.0.1",

@@ -5,11 +5,8 @@ import { applyFileDelta, draftLines, type ChangeDraft } from './drafts.js';
 
 interface Activity {
   id: string;
-  name: string;
   title: string;
   state: 'running' | 'done' | 'failed';
-  /** What a browser check found. */
-  detail?: string;
 }
 
 type Thinking = Extract<GenerationEvent, { type: 'assistant.thinking' }>;
@@ -117,7 +114,7 @@ export function AiPanel(props: AiPanelProps) {
             paragraph.current = true;
             setActivities((items) => [
               ...items,
-              { id: event.toolCallId, name: event.name, title: event.title, state: 'running' },
+              { id: event.toolCallId, title: event.title, state: 'running' },
             ]);
             break;
           case 'tool.completed':
@@ -134,16 +131,6 @@ export function AiPanel(props: AiPanelProps) {
           case 'diagnostics.updated':
             onDiagnostics(event.diagnostics);
             break;
-          case 'inspection.completed': {
-            const detail = event.errors
-              ? `${String(event.errors)} problem${event.errors === 1 ? '' : 's'} found`
-              : 'no problems';
-            setActivities((items) => {
-              const index = items.map((item) => item.name).lastIndexOf('inspect_preview');
-              return items.map((item, at) => (at === index ? { ...item, detail } : item));
-            });
-            break;
-          }
           case 'preview.updated':
             void refresh().catch(() => undefined);
             break;
@@ -346,7 +333,6 @@ export function AiPanel(props: AiPanelProps) {
               {activities.map((item) => (
                 <li key={item.id} data-state={item.state}>
                   {item.title}
-                  {item.detail ? `: ${item.detail}` : ''}
                 </li>
               ))}
             </ol>

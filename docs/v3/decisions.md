@@ -26,6 +26,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
   The plugin list and Shiki options live in `packages/core/src/markdown/pipeline.ts`, which the
   V2 Astro build and V3 both import.
+
 - **Why**: V3 needs no Astro package at run time. Phase 0 first used `@astrojs/markdown-remark`
   as a library, but that is a thin wrapper with hidden behaviour, for example the environment
   variable `ASTRO_PERFORMANCE_BENCHMARK`, which silently skips GFM and highlighting. Owning the
@@ -61,6 +62,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
   Partials get no parent scope, so `site`, `author`, `nav`, `route`, `tags` and `text` are
   globals. Every context key is always present (null when absent).
+
 - **Why**: `raw` would bypass auto-escaping. `include`/`layout` share scope or read the file
   system. Dynamic partial paths cannot be checked before rendering. Strict variables catch AI
   typos as diagnostics instead of blank output.
@@ -83,6 +85,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   for trusted nodes, so the article HTML is never re-checked as design markup. The page must
   re-parse to the same tree (a stability check). The final document is checked again: only
   platform scripts and stylesheets, no `on*`, safe URLs.
+
 - **Why**: the template engine escapes values, but the template text itself is AI-written. Only
   the parsed tree tells what a browser will do. Stability stops nesting tricks
   (`<p><div>`, `<table>` foster parenting).
@@ -221,6 +224,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
   The final document check (`src/security/document.ts`) requires exactly one policy, with this
   value. It rejects any other `http-equiv`, such as `refresh`.
+
 - **Why**: the validators already keep designs to site-relative URLs and the platform's scripts.
   The policy is the browser's second line for anything they miss, in the platform or in post
   content:
@@ -254,6 +258,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
   The transaction then returns the new state with the next sequence, or diagnostics and the
   unchanged last good state.
+
 - **Conflicts**: the result says `conflict: true` when the changes were written against
   something that is no longer there: another sequence, a missing file, or `replace` text found
   zero or several times (overlapping matches count). The writer should read again and retry.
@@ -436,6 +441,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
   The Studio accepts a message only if `event.source` is its own frame and the origin is
   `"null"`, and it validates every field (`src/client/protocol.ts`).
+
 - **Studio origin**:
   - CSP: `script-src 'self'`; `frame-src` is the preview origin only; `connect-src 'self'`;
     `frame-ancestors 'none'`.
@@ -548,6 +554,9 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
 ## ADR-024: Browser inspection is a port with a Playwright adapter; every request is answered from the preview
 
+- **Status**: removed (2026-12-12). Production never turned inspection on, and keeping it cost
+  a Chromium dependency, a repair loop and their tests. The agent works with `validate` and the
+  transaction's diagnostics only.
 - **Decision**:
   - The engine defines an `Inspector` port (`inspect(source, input, { signal })`, `close()`) with
     no browser dependency. The Playwright and Chromium adapter lives at the subpath
@@ -566,6 +575,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
        request that got past the handler would not leave the machine.
 
     A test counts connections to a local server: zero.
+
   - Isolation and limits:
     - one browser context per page, closed afterwards;
     - no downloads; reduced motion;
@@ -591,6 +601,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
       from the writer's Markdown and the platform, not the design.
 
     Each message ends with the viewport width, e.g. `(390px)`.
+
   - Screenshots: viewport-sized JPEG at quality 70, only as many as asked.
   - `axe-core` 4.14.1 is MPL-2.0. It is used unmodified as a dependency and injected into the
     page from its published file. `playwright-core` 1.61.0 is Apache-2.0.
@@ -612,6 +623,8 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 
 ## ADR-025: The platform inspects layout changes when the agent finishes, within budgets
 
+- **Status**: removed (2026-12-12) with ADR-024. One strategy is left: tools without
+  inspection. The `single-shot` strategy and its benchmark went too.
 - **Decision**:
   - Strategies (`GenerationStrategy`):
     - `single-shot`: one model call with `apply_changes` only; an invalid change fails the run
@@ -635,6 +648,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     the agent as a user message (with the screenshots), and the agent may repair it. This only
     happens while the inspection budget and a model turn remain. A `style` change is finalized
     after validation, with no browser.
+
   - The agent can also call `inspect_preview` (routes, viewports, screenshot) itself, under the
     same budget.
   - The report to the model groups diagnostics by code, route and message, with the widths
@@ -748,7 +762,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
 ## ADR-029: Mermaid diagrams are drawn at build time with pele
 
 - **Decision**:
-  - The Markdown pipeline draws ```` ```mermaid ```` blocks with rehype-pele, which calls pele:
+  - The Markdown pipeline draws ` ```mermaid ` blocks with rehype-pele, which calls pele:
     a Mermaid-compatible renderer that runs in Node with no browser. A diagram is inline SVG in
     the post; readers load no script.
   - It runs after KaTeX and before Shiki. A block pele cannot draw stays a highlighted code
@@ -818,13 +832,11 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
   - A side channel outside the event log: it would not survive the web and worker split
     (ADR-023).
 
-
 ## ADR-031: `apply_changes` takes its changes as one text, so file text streams
 
-- **Status**: accepted. The Studio's generations offer the text form;
-  `GenerationServiceOptions.patchFormat: false` offers the JSON `changes` array, which
-  `scripts/patch-format-benchmark.ts` uses for comparison. The Agent API (ADR-027) is not an
-  agent tool and keeps its JSON `changes`.
+- **Status**: accepted. The text form is the only form of the agent tool; the JSON `changes`
+  form and `scripts/patch-format-benchmark.ts` were removed on 2026-12-12 after the measurement
+  below. The Agent API (ADR-027) is not an agent tool and keeps its JSON `changes`.
 - **Context**: ADR-030 measured that OpenCode Go streams top-level string arguments but sends
   the `changes` array whole when the call ends, so the Studio shows nothing while the model
   writes a change.
@@ -850,20 +862,20 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     a half-written path is never sent. `file.delta` is unchanged.
   - Limitation: a file line that is exactly a marker (`*** new`, `*** write a.css`) cannot be
     written.
+
 - **Measured** (2026-12-11, `scripts/patch-format-benchmark.ts`, OpenCode Go with
   `glm-5.3-flash`, strategy `tools`, memory event store, so without the ~0.3 s Neon append per
   event; 3 rounds, each prompt once per form per round, 30 runs). "First change seen" is the
   first `file.delta` for the patch form and the first preview for JSON, which sent no
   `file.delta` in any run. Medians of 3, JSON → patch:
 
-  | Prompt | First change seen (s) | First preview (s) | Total (s) |
-  | --- | ---: | ---: | ---: |
-  | Calm editorial, serif headings, warm paper | 27.3 → 5.3 | 27.3 → 24.7 | 29.5 → 26.7 |
-  | Warm, earthy palette | 11.1 → 4.3 | 11.1 → 7.4 | 12.7 → 11.8 |
-  | Home page as a two-column card grid | 13.0 → 6.9 | 13.0 → 9.9 | 14.9 → 12.0 |
-  | Horizontal header navigation | 11.2 → 4.6 | 11.2 → 8.0 | 13.2 → 11.9 |
-  | Swiss-style magazine, bold masthead | 168.0 → 95.2 | 168.0 → 142.3 | 172.4 → 148.1 |
-
+  | Prompt                                     | First change seen (s) | First preview (s) |     Total (s) |
+  | ------------------------------------------ | --------------------: | ----------------: | ------------: |
+  | Calm editorial, serif headings, warm paper |            27.3 → 5.3 |       27.3 → 24.7 |   29.5 → 26.7 |
+  | Warm, earthy palette                       |            11.1 → 4.3 |        11.1 → 7.4 |   12.7 → 11.8 |
+  | Home page as a two-column card grid        |            13.0 → 6.9 |        13.0 → 9.9 |   14.9 → 12.0 |
+  | Horizontal header navigation               |            11.2 → 4.6 |        11.2 → 8.0 |   13.2 → 11.9 |
+  | Swiss-style magazine, bold masthead        |          168.0 → 95.2 |     168.0 → 142.3 | 172.4 → 148.1 |
   - All 15 runs per form: first change seen, median 13.6 → 6.5 s, under 15 s in 8 → 12. First
     preview, median 13.6 s in both; earlier with the patch form in 12 of the 15 pairs. Total,
     median 15.8 → 15.6 s.
@@ -877,6 +889,7 @@ Decisions taken in Phase 0, each with the alternatives considered. Later phases 
     first card-grid run the patch result put the "文章" section heading into the grid as its
     first cell (the browser check does not catch this); it did not recur in the other two
     rounds, in either form.
+
 - **Why**: the writer sees changes being written within seconds for every prompt that
   starts writing early, with no more rejected calls, browser errors or total time, and fewer
   output tokens.

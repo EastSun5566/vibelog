@@ -18,7 +18,6 @@ import {
   type AgentModel,
   type GenerationService,
   type GenerationStore,
-  type Inspector,
   type PreviewService,
   type ProcessedPostCache,
   type PublishResult,
@@ -123,8 +122,6 @@ export interface V3RuntimeOptions {
   dispatch?: () => Promise<unknown>;
   /** The design agent's model; by default the configured provider and model. */
   model?: (blogId: string) => AgentModel;
-  /** Browser inspection for the agent; off unless configured (Phase 6, ADR-024). */
-  inspector?: Inspector;
   /**
    * `inline` only for tests: it renders designs in this process, outside the render sandbox.
    * Refused when `NODE_ENV` is `production`. The default renders in sandboxed processes.
@@ -190,7 +187,6 @@ export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
     preview,
     store: generationStore,
     model,
-    inspector: options.inspector,
     ...(options.scheduleGenerations
       ? {
           schedule: async (generation) => {
@@ -287,7 +283,6 @@ export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
     },
     async close() {
       await renderer.close();
-      await options.inspector?.close();
       await closeSearch();
       await rm(scratch, { recursive: true, force: true });
     },

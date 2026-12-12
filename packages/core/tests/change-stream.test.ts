@@ -78,7 +78,7 @@ describe('streaming file changes', () => {
     const events = [
       ...streamCall(
         'apply_changes',
-        { expectedSequence: 0, changes: [{ type: 'write', path: 'styles/theme.css', content }] },
+        { expectedSequence: 0, patch: `*** write styles/theme.css\n${content}` },
         6,
       ),
     ];
@@ -106,15 +106,8 @@ describe('streaming file changes', () => {
       'apply_changes',
       {
         expectedSequence: 2,
-        changes: [
-          { type: 'delete', path: 'old.css' },
-          {
-            type: 'replace',
-            path: 'layouts/base.liquid',
-            oldText: '<main>',
-            newText: '<main id="top">',
-          },
-        ],
+        patch:
+          '*** delete old.css\n*** replace layouts/base.liquid\n*** old\n<main>\n*** new\n<main id="top">\n',
       },
       5,
     )) {
@@ -135,19 +128,19 @@ describe('streaming file changes', () => {
         type: 'toolCall',
         id: 'call-2',
         name: 'apply_changes',
-        arguments: { changes: [{ type: 'write', path: 'a.css', content }] },
+        arguments: { patch: `*** write a.css\n${content}` },
       };
       return ended
         ? { type: 'toolcall_end', contentIndex: 0, toolCall: call, partial: message(call) }
         : { type: 'toolcall_delta', contentIndex: 0, delta: '', partial: message(call) };
     };
-    stream.update(at('a { color: re'));
+    stream.update(at('a { color: red; }\n'));
     vi.advanceTimersByTime(10);
-    stream.update(at('a { color: blue; }', true));
+    stream.update(at('a { color: blue; }\n', true));
     expect(deltas.at(-1)?.pieces).toEqual([
-      expect.objectContaining({ offset: 'a { color: '.length, text: 'blue; }' }),
+      expect.objectContaining({ offset: 'a { color: '.length, text: 'blue; }\n' }),
     ]);
-    expect(replay(deltas)).toEqual({ '0:content': 'a { color: blue; }' });
+    expect(replay(deltas)).toEqual({ '0:content': 'a { color: blue; }\n' });
   });
 
   it('sends the changes that grew together as one event', () => {
@@ -155,12 +148,7 @@ describe('streaming file changes', () => {
     const stream = createChangeStream({ emit: (delta) => deltas.push(delta), intervalMs: 10 });
     for (const event of streamCall(
       'apply_changes',
-      {
-        changes: [
-          { type: 'write', path: 'a.css', content: 'a {}' },
-          { type: 'write', path: 'b.css', content: 'b {}' },
-        ],
-      },
+      { patch: '*** write a.css\na {}\n*** write b.css\nb {}\n' },
       4,
     )) {
       if (event.type === 'toolcall_end') vi.advanceTimersByTime(10);
@@ -171,15 +159,15 @@ describe('streaming file changes', () => {
   });
 
   it('sends nothing for a change that arrives whole when the call ends', () => {
-    // Some providers send nested arguments in one piece at the end (ADR-030): showing them then
-    // would only delay the preview.
+    // A call that arrives in one piece at the end runs at once: showing it would only delay the
+    // preview.
     const deltas: FileDelta[] = [];
     const stream = createChangeStream({ emit: (delta) => deltas.push(delta), intervalMs: 10 });
     const call: ToolCall = { type: 'toolCall', id: 'call-3', name: 'apply_changes', arguments: {} };
     stream.update({ type: 'toolcall_delta', contentIndex: 0, delta: '', partial: message(call) });
     const done: ToolCall = {
       ...call,
-      arguments: { changes: [{ type: 'write', path: 'theme.css', content: 'body {}' }] },
+      arguments: { patch: '*** write theme.css\nbody {}\n' },
     };
     stream.update({
       type: 'toolcall_end',
@@ -193,12 +181,7 @@ describe('streaming file changes', () => {
     // Or in one last delta, with the stream ending before the next send.
     const whole: ToolCall = {
       ...done,
-      arguments: {
-        changes: [
-          { content: 'a {}', path: 'a.css', type: 'write' },
-          { content: 'b {}', path: 'b.css', type: 'write' },
-        ],
-      },
+      arguments: { patch: '*** write a.css\na {}\n*** write b.css\nb {}\n' },
     };
     stream.update({ type: 'toolcall_delta', contentIndex: 0, delta: '', partial: message(whole) });
     stream.flush();
@@ -215,7 +198,7 @@ describe('streaming file changes', () => {
     });
     for (const event of streamCall(
       'apply_changes',
-      { changes: [{ type: 'write', path: 'big.css', content: 'x'.repeat(200) }] },
+      { patch: `*** write big.css\n${'xxx\n'.repeat(60)}` },
       4,
     )) {
       stream.update(event);
@@ -223,7 +206,7 @@ describe('streaming file changes', () => {
     }
     expect(deltas).toHaveLength(3);
   });
-  it('reads the text form of apply_changes as the model writes it', () => {
+  it('sends every change of a patch, each path once its marker line has ended', () => {
     const deltas: FileDelta[] = [];
     const stream = createChangeStream({ emit: (delta) => deltas.push(delta), intervalMs: 10 });
     const css = ':root {\n  --accent: #b91c1c;\n}\n';

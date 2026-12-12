@@ -25,15 +25,6 @@ export type { AgentModel } from './model.js';
 export { contentProfile, routeContext } from './profile.js';
 export type { ContentProfile } from './profile.js';
 export { agentSystemPrompt, agentUserMessage, DEFAULT_AGENT_BUDGETS } from './prompt.js';
-export type { AgentBudgets, GenerationStrategy } from './prompt.js';
-export { changeScope } from './scope.js';
-export type { ChangeScope } from './scope.js';
-export {
-  AGENT_TOOLS,
-  agentTools,
-  describeToolCall,
-  INSPECT_TOOL,
-  inspectionReport,
-  runAgentTool,
-} from './tools.js';
+export type { AgentBudgets } from './prompt.js';
+export { AGENT_TOOLS, describeToolCall, runAgentTool } from './tools.js';
 export type { AgentToolName, AgentWorkspace, ToolOutcome } from './tools.js';

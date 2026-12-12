@@ -67,17 +67,16 @@ copy of every post and a Pagefind search index.
 
 ## What it contains
 
-| Area | Entry points |
-| --- | --- |
-| Content source | `HackMdSource`, `createSourceSnapshot`, `readSourceArtifact` |
-| Content | `createContentSnapshot` (Markdown with HackMD syntax, Shiki, KaTeX as MathML), content storage |
-| Designs | `loadBundledDesign`, design workspaces and revisions, change transactions |
-| Rendering | `createRenderer`: designs run in a pool of render processes with Node's permission model |
-| Publishing | `buildSite`, `publishSite` (validate the whole release, upload, record, compare-and-swap activation), `rollbackRelease` |
-| Preview | `createPreviewService`: editing sessions and capability URLs for a separate preview origin |
-| Design agent | `createGenerationService`, `createAgentModel`, agent tools and budgets |
-| `@vibelog/core/inspection` | `createPlaywrightInspector`: screenshots and accessibility checks (needs Chromium) |
-| `@vibelog/core/testing` | Synthetic content for tests and benchmarks |
+| Area                    | Entry points                                                                                                            |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Content source          | `HackMdSource`, `createSourceSnapshot`, `readSourceArtifact`                                                            |
+| Content                 | `createContentSnapshot` (Markdown with HackMD syntax, Shiki, KaTeX as MathML), content storage                          |
+| Designs                 | `loadBundledDesign`, design workspaces and revisions, change transactions                                               |
+| Rendering               | `createRenderer`: designs run in a pool of render processes with Node's permission model                                |
+| Publishing              | `buildSite`, `publishSite` (validate the whole release, upload, record, compare-and-swap activation), `rollbackRelease` |
+| Preview                 | `createPreviewService`: editing sessions and capability URLs for a separate preview origin                              |
+| Design agent            | `createGenerationService`, `createAgentModel`, agent tools and budgets                                                  |
+| `@vibelog/core/testing` | Synthetic content for tests and benchmarks                                                                              |
 
 Storage, release registries and preview sessions are ports: the package ships memory and
 directory adapters, and the hosted app provides Postgres and S3 ones.

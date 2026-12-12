@@ -231,7 +231,9 @@ describe('agent documentation and read tools', () => {
 
     const bad = await runAgentTool(workspace, 'apply_changes', {
       expectedSequence: 0,
-      changes: [{ type: 'write', path: THEME, content: 'body { background: url(x.png) }' }],
+      patch: formatPatch([
+        { type: 'write', path: THEME, content: 'body { background: url(x.png) }' },
+      ]),
     });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain('css.url-not-allowed');
@@ -239,14 +241,14 @@ describe('agent documentation and read tools', () => {
 
     const good = await runAgentTool(workspace, 'apply_changes', {
       expectedSequence: 0,
-      changes: [
+      patch: formatPatch([
         {
           type: 'replace',
           path: THEME,
           oldText: '--accent: #075985;',
           newText: '--accent: #b91c1c;',
         },
-      ],
+      ]),
     });
     expect(good.accepted?.sequence).toBe(1);
     expect(good.activity).toBe(`Updating ${THEME}`);

@@ -133,7 +133,7 @@ V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisi
 5. Verify while locked: `/health`, ready revisions, worker smoke after unlocking (it is skipped while locked).
 6. `confirmResume` to `normal`. Verify: login, sync of a real HackMD account, opening the Studio, a CSS edit in the preview, publish, the release on the author's host, restore of the previous (V2) release and back, and the agent prompt page if enabled.
 
-**Configuration.** Browser inspection stays off (`VIBELOG_INSPECTION` unset). Do not turn it on until it runs in a worker whose egress is denied at the network level; the image also has no Chromium. The design agent uses the existing `aiProvider`, `aiModel` and `aiApiKey` settings. `VIBELOG_PREVIEW_AI_DAILY_LIMIT` is no longer read.
+**Configuration.** The design agent uses the existing `aiProvider`, `aiModel` and `aiApiKey` settings. `VIBELOG_PREVIEW_AI_DAILY_LIMIT` is no longer read.
 
 **Rolling back.** Before any V3 release goes live, the V2 image still runs on the migrated schema: roll back by deploying the V2 commit through the same window. Blogs created after the V2 cleanup have no V2 theme revision at all, so a V2 image cannot serve their dashboard. After V3 releases exist, a V2 image meets releases without a theme revision and serves V3 releases with the V2 content security policy, which blocks their style attributes. Then prefer fixing forward; to undo the change for a writer, restore their last V2 release from the dashboard (it is still stored). Restoring the database backup loses every write since the window and needs a new window.
 
