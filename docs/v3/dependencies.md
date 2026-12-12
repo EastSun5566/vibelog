@@ -12,11 +12,12 @@ one point in time; run them again before a release.
   the AWS S3 client, Better Auth, Resend, Google Cloud Tasks and `zip-stream`. The Studio client
   (React, CodeMirror) is bundled at build time and is not a runtime dependency.
 - The supply-chain settings in `pnpm-workspace.yaml` (`strictDepBuilds`, an explicit
-  `allowBuilds` list) apply to all of them.
+  `allowBuilds` list) apply to all of them. Its `overrides` pin patched versions of transitive
+  dependencies, such as `protobufjs` 7.6.6 under `pi-ai`'s `@google/genai`.
 
 ## Open advisories
 
-30 (21 high, 8 moderate, 1 low, 0 critical):
+28 (21 high, 7 moderate, 0 critical):
 
 - `tar`, `glob`, `minimatch` (21 high, 6 moderate): only in `@pulumi/pulumi`'s npm toolchain in
   `packages/infra`, which runs in the deployment workflow on the repository's own files. Not in
@@ -24,8 +25,6 @@ one point in time; run them again before a release.
   `pulumi up`.
 - `@hono/node-server` < 2.1.3 (moderate): `serveStatic` decodes the path twice. The app does not
   use `serveStatic`; the fix needs the 2.x major.
-- `protobufjs` ≤ 7.6.5 (1 moderate, 1 low): through `@google/genai`, a provider SDK inside
-  `pi-ai`. Fixed in 7.6.6, not yet taken.
 
 ## Licenses (production dependencies)
 
