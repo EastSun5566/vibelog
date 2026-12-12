@@ -9,9 +9,9 @@ import { cleanPath, contentType } from './object-paths.js';
 const ARTIFACT_ID = /^[0-9a-f-]{36}$/u;
 
 /**
- * Artifacts in a local directory, laid out like the bucket (`artifacts/<id>/<path>`), for
- * development and tests without S3. Content types come from file extensions, as when the S3
- * store uploads a directory. Refused in production by the configuration.
+ * Artifacts in a local directory, laid out like the bucket (`artifacts/<id>/<path>`), for one
+ * machine without S3: development, tests and a self-hosted single node. Content types come from
+ * file extensions, as when the S3 store uploads a directory.
  */
 export class FilesystemArtifactStore implements ArtifactStore {
   private readonly root: string;

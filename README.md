@@ -37,8 +37,32 @@ when you ask and have granted publishing access. See the [CLI guide](packages/cl
 
 ## Self-host VibeLog
 
-[Download a versioned image](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app)
-for `linux/amd64` or `linux/arm64`. The self-host Compose file runs VibeLog with PostgreSQL and MinIO.
+### Try it in one container
+
+The `-aio` image runs PostgreSQL, the app and its worker in one container, with everything kept
+on one volume. Pick a version from the
+[image releases](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app):
+
+```sh
+docker run -d --name vibelog -p 3000:3000 -v vibelog:/data ghcr.io/eastsun5566/vibelog-app:VERSION-aio
+```
+
+Open `http://localhost:3000` and sign in with any email address. With no mail service set up, the
+sign-in link is written to the container log (`docker logs vibelog`): anyone who can read the log
+can sign in, so use this on your own machine only. Published blogs are served at
+`http://<address>.localhost:3000` and previews at `http://preview.localhost:3000`; browsers
+resolve `*.localhost` to your machine. Pass `-e OPENAI_API_KEY=…` (or another provider's key with
+`VIBELOG_AI_PROVIDER` and `VIBELOG_AI_MODEL`) to use the AI designer.
+
+To serve it on a domain, set `-e APP_ORIGIN=https://app.example.com`, put an HTTPS proxy in front
+that routes the app host, `preview.` and `*.` of it to port 3000, and set `RESEND_API_KEY`,
+`EMAIL_FROM` and `EMAIL_REPLY_TO` so sign-in links go by email. Back up the `/data` volume; it
+holds the database, the published sites and the generated secrets.
+
+### Run it with Compose
+
+[`compose.selfhost.yml`](compose.selfhost.yml) runs PostgreSQL, the migrations, the app and the
+worker as separate containers on one machine, sending sign-in links with Resend.
 
 1. Copy [`.env.selfhost.example`](.env.selfhost.example) to `.env.selfhost` and fill in the settings.
    Set `VIBELOG_IMAGE` to a published version tag or digest.

@@ -212,7 +212,7 @@ to these by number, so numbers are never reused.
   and the snapshot against its id, so a damaged store is an error, never trusted HTML.
   `readContentManifest` reads everything except bodies.
 - **Incremental import**: each post's Markdown result is cached under
-  `sha256(MARKDOWN_PIPELINE_VERSION + markdown)`; a re-import processes changed posts only. The
+  `sha256(MARKDOWN_PIPELINE_VERSION + "\n" + markdown)`; a re-import processes changed posts only. The
   snapshot is identical with or without the cache (tested).
 - **`MARKDOWN_PIPELINE_VERSION` is bumped by hand** when a plugin, its options, Shiki or KaTeX
   change. A forgotten bump serves stale HTML for unchanged posts until the cache is cleared.
@@ -480,3 +480,25 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
 - **Why**: the writer sees that the model is working within seconds. The reasoning itself is not
   stored.
 - **Not changed**: how long the model reasons; lowering reasoning effort needs measured runs.
+
+## ADR-033: Self-hosting is one container or one Compose file, with no object store
+
+- **Context**: self-hosting needed PostgreSQL, MinIO, a bucket-init job, a migration job, web
+  and worker, and a mail service before the first sign-in.
+- **Decision**:
+  - `OBJECT_STORE=filesystem` is allowed in production with an absolute path. Web and worker
+    must share the directory, so it serves one machine only.
+  - `EMAIL_PROVIDER=log` writes sign-in links to the log, with a warning at startup.
+  - The image's `aio` target (published as `VERSION-aio`) adds PostgreSQL 17 to the runtime.
+    `dist/aio-main.js` keeps the database, sites and generated secrets (database password,
+    `BETTER_AUTH_SECRET`) under `/data`, runs migrations at each start, then web on `PORT` and
+    worker on loopback, as the non-root `vibelog` user. Email defaults to Resend when
+    `RESEND_API_KEY` is set, otherwise to the log.
+  - `compose.selfhost.yml` drops MinIO and builds the database URLs from `POSTGRES_*`.
+- **Why**: one `docker run` gives a working instance to try; the managed deployment is
+  unchanged.
+- **Trade-offs**: one process tree means one failure domain, and if any process exits the
+  container stops. Backups are of the `/data` volume. Anyone who can read the log of a `log`
+  provider can sign in.
+- **Verified**: `.github/scripts/aio-smoke.mjs` (CI) signs in, connects a HackMD fixture,
+  publishes, restarts the container and checks the session and blog survive.

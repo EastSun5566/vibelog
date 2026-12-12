@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { getAiProviderNames } from '@vibelog/core';
 import type { MaintenanceStage } from './maintenance.js';
 
@@ -9,13 +10,18 @@ export interface S3ObjectStoreConfig {
   secretAccessKey: string;
   forcePathStyle: boolean;
 }
-/** S3-compatible storage, or a local directory for development and tests (never production). */
+/**
+ * S3-compatible storage, or a local directory: for one machine whose web and worker share it
+ * (development, tests, a self-hosted single node), never for several hosts.
+ */
 export type ObjectStoreConfig =
   | ({ kind: 's3' } & S3ObjectStoreConfig)
   | { kind: 'filesystem'; directory: string };
 export type EmailConfig =
   | { provider: 'resend'; apiKey: string }
-  | { provider: 'mailpit'; apiUrl: string };
+  | { provider: 'mailpit'; apiUrl: string }
+  /** Writes sign-in links to the log: for a demo on your own machine, not a public site. */
+  | { provider: 'log' };
 export interface OperationRuntimeConfig {
   appOrigin: string;
   appHostname: string;
@@ -68,9 +74,9 @@ export interface AppConfig extends OperationRuntimeConfig {
 function objectStoreConfig(env: NodeJS.ProcessEnv): ObjectStoreConfig {
   const kind = env.OBJECT_STORE ?? 's3';
   if (kind === 'filesystem') {
-    if (env.NODE_ENV === 'production')
-      throw new Error('OBJECT_STORE=filesystem is for development and tests, not production');
-    return { kind, directory: required(env, 'OBJECT_STORE_DIRECTORY') };
+    const directory = required(env, 'OBJECT_STORE_DIRECTORY');
+    if (!isAbsolute(directory)) throw new Error('OBJECT_STORE_DIRECTORY must be an absolute path');
+    return { kind, directory };
   }
   if (kind !== 's3') throw new Error('OBJECT_STORE must be s3 or filesystem');
   return {
@@ -183,15 +189,21 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (googleAnalyticsMeasurementId && !/^G-[A-Z0-9]+$/u.test(googleAnalyticsMeasurementId))
     throw new Error('GOOGLE_ANALYTICS_MEASUREMENT_ID must be a GA4 measurement ID');
   const emailProvider = env.EMAIL_PROVIDER ?? 'resend';
-  if (!['resend', 'mailpit'].includes(emailProvider))
-    throw new Error('EMAIL_PROVIDER must be resend or mailpit');
+  if (!['resend', 'mailpit', 'log'].includes(emailProvider))
+    throw new Error('EMAIL_PROVIDER must be resend, mailpit or log');
   const email: EmailConfig =
-    emailProvider === 'mailpit'
-      ? {
-          provider: 'mailpit',
-          apiUrl: parseOrigin(required(env, 'MAILPIT_API_URL'), 'MAILPIT_API_URL').origin,
-        }
-      : { provider: 'resend', apiKey: required(env, 'RESEND_API_KEY') };
+    emailProvider === 'log'
+      ? { provider: 'log' }
+      : emailProvider === 'mailpit'
+        ? {
+            provider: 'mailpit',
+            apiUrl: parseOrigin(required(env, 'MAILPIT_API_URL'), 'MAILPIT_API_URL').origin,
+          }
+        : { provider: 'resend', apiKey: required(env, 'RESEND_API_KEY') };
+  if (email.provider === 'log')
+    console.warn('email_provider_log', {
+      message: 'Sign-in links are written to the log. Use this only on your own machine.',
+    });
   return {
     ...runtime,
     previewOrigin,
@@ -207,7 +219,8 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       '',
     ),
     email,
-    emailFrom: required(env, 'EMAIL_FROM'),
+    emailFrom:
+      email.provider === 'log' ? (env.EMAIL_FROM ?? 'VibeLog') : required(env, 'EMAIL_FROM'),
     emailReplyTo: env.EMAIL_REPLY_TO ?? 'support@example.com',
     edgeSharedSecret: optional(env, 'EDGE_SHARED_SECRET'),
     aiUserDailyLimit: positiveInteger(

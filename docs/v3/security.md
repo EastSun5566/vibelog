@@ -89,3 +89,6 @@ Narrower cases sit next to their modules (`templates`, `css`, `render`, `isolati
 - Preview capability URLs are bearer URLs: whoever holds one can view that preview until the
   session closes or expires.
 - Designs may link to any `https:` or `mailto:` address; such links load nothing until clicked.
+- Self-hosting options (ADR-033) trade isolation for simplicity: `EMAIL_PROVIDER=log` lets
+  anyone who can read the log sign in as any address, and the all-in-one image runs
+  PostgreSQL, web and worker as one user in one container.

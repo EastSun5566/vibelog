@@ -60,25 +60,48 @@ describe('pinned agent CLI version', () => {
 });
 
 describe('object store config', () => {
-  it('uses S3 by default and a local directory only outside production', () => {
+  it('uses S3 by default, or a local directory given as an absolute path', () => {
     expect(loadWorkerConfig(baseEnv).objectStore).toMatchObject({ kind: 's3', bucket: 'unused' });
     expect(
       loadWorkerConfig({
         DATABASE_URL: 'postgresql://unused',
+        NODE_ENV: 'production',
         OBJECT_STORE: 'filesystem',
-        OBJECT_STORE_DIRECTORY: '/tmp/vibelog-objects',
+        OBJECT_STORE_DIRECTORY: '/var/lib/vibelog',
       }).objectStore,
-    ).toEqual({ kind: 'filesystem', directory: '/tmp/vibelog-objects' });
+    ).toEqual({ kind: 'filesystem', directory: '/var/lib/vibelog' });
     expect(() =>
       loadWorkerConfig({
         ...baseEnv,
-        NODE_ENV: 'production',
         OBJECT_STORE: 'filesystem',
-        OBJECT_STORE_DIRECTORY: '/tmp/vibelog-objects',
+        OBJECT_STORE_DIRECTORY: 'relative/objects',
       }),
-    ).toThrow('not production');
+    ).toThrow('absolute path');
     expect(() => loadWorkerConfig({ ...baseEnv, OBJECT_STORE: 'ftp' })).toThrow(
       'OBJECT_STORE must be s3 or filesystem',
+    );
+  });
+});
+
+describe('email provider config', () => {
+  const env = {
+    ...baseEnv,
+    BETTER_AUTH_SECRET: 'test-secret-at-least-thirty-two-characters',
+  };
+  it('writes sign-in links to the log without a mail service, and warns', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const config = loadAppConfig({ ...env, EMAIL_PROVIDER: 'log' });
+    expect(config.email).toEqual({ provider: 'log' });
+    expect(config.emailFrom).toBe('VibeLog');
+    expect(warn).toHaveBeenCalledWith('email_provider_log', expect.anything());
+    warn.mockRestore();
+  });
+  it('needs a Resend key by default and rejects unknown providers', () => {
+    expect(() => loadAppConfig({ ...env, EMAIL_FROM: 'login@example.com' })).toThrow(
+      'RESEND_API_KEY is required',
+    );
+    expect(() => loadAppConfig({ ...env, EMAIL_PROVIDER: 'smtp' })).toThrow(
+      'EMAIL_PROVIDER must be resend, mailpit or log',
     );
   });
 });
