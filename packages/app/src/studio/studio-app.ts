@@ -16,7 +16,7 @@ import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { escapeHtml } from './html.js';
 
-/** Who is asking; the app answers from its own session (Phase 7), the dev host with a fixed user. */
+/** Who is asking; the app answers from its own session, the dev host with a fixed user. */
 export interface StudioUser {
   userId: string;
   /** Blogs this user may edit. */

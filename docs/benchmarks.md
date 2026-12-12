@@ -1,4 +1,4 @@
-# V3 benchmarks
+# Benchmarks
 
 Every number here comes from a script run on the machine named in its section; rerun the script to
 compare, do not edit them by hand. Sections:
@@ -146,12 +146,12 @@ run as JSON); not written by the scripts.
   | Stage                                                                                | First sync (ms) | Re-sync, one post changed (ms) |
   | ------------------------------------------------------------------------------------ | --------------: | -----------------------------: |
   | Read notes (in memory here)                                                          |               0 |                              0 |
-  | Source snapshot (core's builder writes the posts as files)                           |             852 |                            861 |
+  | Source snapshot (the posts written as files)                                         |             852 |                            861 |
   | Write the source artifact                                                            |             333 |                            292 |
   | Content snapshot (Markdown to HTML; the post cache skips unchanged posts on re-sync) |            4611 |                           1043 |
   | Commit                                                                               |              25 |                             16 |
   | Whole operation                                                                      |            6252 |                           2600 |
 
-  On a re-sync, two thirds of the time goes to the V2-era source snapshot and its artifact,
+  On a re-sync, two thirds of the time goes to the source snapshot and its artifact,
   which are kept for the HackMD note cache and as the raw import. Writing the posts once, into
   the content snapshot only, is the obvious saving if large blogs sync often.

@@ -20,13 +20,13 @@ Queue modes are intentionally small:
 - `postgres`: durable Compose and self-hosted worker.
 - `cloud-tasks`: managed delivery to the private production worker.
 
-Sites are built by the V3 engine (`@vibelog/core`): design templates render in a pool of sandboxed processes, and a release is validated as a whole before it is uploaded and activated. Sync still fetches posts with the HackMD source of `@vibelog/core`, then imports them as a content snapshot; no Astro build runs. Direct calls can overlap for different blogs. The `postgres` worker runs one operation at a time, so a long design generation delays syncs and publishes queued behind it; run more workers if that matters. Production admits one request per worker instance to bound memory; the existing instance and Cloud Tasks limits still apply.
+Sites are built by `@vibelog/core`: design templates render in a pool of sandboxed processes, and a release is validated as a whole before it is uploaded and activated. Sync fetches posts with core's HackMD source and imports them as a content snapshot. Direct calls can overlap for different blogs. The `postgres` worker runs one operation at a time, so a long design generation delays syncs and publishes queued behind it; run more workers if that matters. Production admits one request per worker instance to bound memory; the existing instance and Cloud Tasks limits still apply.
 
 Every durable mode uses the same operation lease and idempotency rules. See [`.env.example`](../../.env.example) for configuration and the [root README](../../README.md) for commands.
 
 ## Browser authentication
 
-Magic links expire after ten minutes and can be used once. Only a hash of the link token is stored. When deploying the hashed-token change, links issued by the older app become invalid; request a new link after deployment. Existing signed-in sessions remain valid, so no data migration or logout is required.
+Magic links expire after ten minutes and can be used once. Only a hash of the link token is stored.
 
 Browser sessions last twelve hours and become eligible for refresh after one hour. Every session read still checks the database, so logout and revocation take effect immediately. Session refresh cookies are forwarded to the browser. Authentication bodies are limited to 16 KiB, and authentication responses and session-dependent pages/APIs use `private, no-store`. Public blog caching is unchanged. Automatic linking of new Google/GitHub accounts requires verified email addresses on both accounts.
 
@@ -34,7 +34,7 @@ Browser sessions last twelve hours and become eligible for refresh after one hou
 
 The current agent API is `/api/agent/v2` (ADR-027 in [`docs/v3/decisions.md`](../../docs/v3/decisions.md)). It accepts a separate opaque bearer grant, never a browser session. Pairing lasts ten minutes; the human signs in, confirms the code and explicitly approves a twelve-hour grant at `/agent/authorize`, with or without publishing permission. Approval/revocation forms use the normal Origin and CSRF checks. Tokens and private device codes are stored only as hashes; the one-time token response is not logged. `/account/agents` lists active grants and allows owner-only revocation.
 
-The JSON API provides `session`, `context`, paginated `posts`, `design/guide`, `design`, `design/validate`, `connect`, `sync`, `identity`, `selection`, `publish` and owner-scoped `operations/{id}`. Design endpoints read and change the V3 design files: `POST /design/validate` renders `{ baseRevisionId, changes }` without saving, and `POST /design` saves them as a draft revision when `baseRevisionId` is still the draft (409 `state_changed` otherwise). There are no restore, export, deletion or hosted Generate endpoints. See the [CLI JSON inputs](../cli/README.md).
+The JSON API provides `session`, `context`, paginated `posts`, `design/guide`, `design`, `design/validate`, `connect`, `sync`, `identity`, `selection`, `publish` and owner-scoped `operations/{id}`. Design endpoints read and change the design files: `POST /design/validate` renders `{ baseRevisionId, changes }` without saving, and `POST /design` saves them as a draft revision when `baseRevisionId` is still the draft (409 `state_changed` otherwise). There are no restore, export, deletion or hosted Generate endpoints. See the [CLI JSON inputs](../cli/README.md).
 
 Every route of the retired `/api/agent/v1` answers 410 `api_version_retired`, telling a 0.x CLI to update.
 
@@ -42,6 +42,6 @@ Anonymous login requests are limited per client before the shared budgets: ten p
 
 Mutations require `Idempotency-Key`. Sync, identity, selection and publish also require the context's `stateVersion`; design saves are checked against `baseRevisionId` instead. A transaction locks the owner and blog, checks state, claims the request key, admits quota, and inserts the operation/outbox. A replay returns its original result before stale-state checks; different input under the same key is a conflict. No-op details/selection edits do not start builds. User/global build limits are 10/50 per UTC day, separate from hosted AI usage; design saves run no build and have no daily quota.
 
-Daily maintenance removes expired pairings/grants and old usage/request records. Pending operations keep their idempotency records. Account deletion cascades grants and removes user usage. The additive Drizzle migration must run before serving the new endpoints; existing designs and published releases do not change.
+Daily maintenance removes expired pairings/grants and old usage/request records. Pending operations keep their idempotency records. Account deletion cascades grants and removes user usage.
 
-Leave `VIBELOG_AGENT_CLI_VERSION` unset until the independent CLI publish gate and API deployment are complete. A tested, pinned stable 1.x version enables the homepage prompt and `/agent-setup/prompt.md`; it does not automatically install or publish a package. A pinned 0.x version is ignored with a warning, because 0.x CLIs speak the retired v1 API.
+`VIBELOG_AGENT_CLI_VERSION` pins the CLI version that the homepage prompt and `/agent-setup/prompt.md` tell agents to install; unset, both are off. Pin only a published, tested 1.x version; setting it installs or publishes nothing. A pinned 0.x version is ignored with a warning, because 0.x CLIs speak the retired v1 API.

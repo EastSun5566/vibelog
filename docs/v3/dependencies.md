@@ -1,55 +1,46 @@
-# V3 dependency review (Phase 8)
+# Dependencies
 
-Reviewed on 2026-12-08 with `pnpm audit` and `pnpm licenses list --prod` over the published and
-deployed packages (`core`, `cli`, `engine`, `studio`, `app`). Rerun both before a release; this
-records one point in time.
+Checked on 2026-12-12 with `pnpm audit --prod` and `pnpm licenses list --prod -r`. Both describe
+one point in time; run them again before a release.
 
-## Advisories
+## Runtime dependencies
 
-Before this review: 36 advisories (21 high, 13 moderate, 2 low, 0 critical). After: 28
-(21 high, 7 moderate, 0 critical).
+- `@vibelog/core`: `liquidjs`, `parse5`, `css-tree`, `pagefind`, the unified/remark/rehype
+  pipeline with `shiki` and `rehype-pele`, and `@earendil-works/pi-ai` for the design
+  agent's model calls. KaTeX is bundled into `dist` at build time (`scripts/build-math.mjs`).
+- `@vibelog/app`: `hono` with `@hono/node-server` and `@hono/zod-openapi`, Drizzle with `pg`,
+  the AWS S3 client, Better Auth, Resend, Google Cloud Tasks and `zip-stream`. The Studio client
+  (React, CodeMirror) is bundled at build time and is not a runtime dependency.
+- The supply-chain settings in `pnpm-workspace.yaml` (`strictDepBuilds`, an explicit
+  `allowBuilds` list) apply to all of them.
 
-Fixed in this review:
+## Open advisories
 
-| Package                                | Was     | Now                  | Where it runs                          | Advisories                                                                                                                                                                                                                                                                                                                                               |
-| -------------------------------------- | ------- | -------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hono`                                 | 4.13.13 | 4.13.23 (`^4.13.16`) | web and worker (app, Studio, preview)  | Path forwarding past middleware in `mount()`, wildcard middleware skipped by `RegExpRouter` for some route sets, `csrf()` not checking hyperlink-auditing requests, `validator('form')` skipping multipart bodies, `css` helper escaping. The app uses none of `mount`, `csrf`, `validator('form')` or `css`, but every request goes through the router. |
-| `@hono/node-server`                    | 1.19.15 | 1.19.19 (`^1.19.18`) | web and worker                         | A backslash in the request path parsed as a path separator.                                                                                                                                                                                                                                                                                              |
-| `fast-xml-parser` (workspace override) | 5.10.1  | 5.12.1               | `@astrojs/rss` in core's V2 build path | Quadratic-time parsing (two advisories).                                                                                                                                                                                                                                                                                                                 |
+30 (21 high, 8 moderate, 1 low, 0 critical):
 
-Remaining, with the reason they stay:
-
-- `@hono/node-server` < 2.1.3: `serveStatic` decodes the path twice. Neither the app nor the
-  Studio imports `serveStatic` (they use `serve` and `conninfo` only); the fix needs the 2.x major.
-- `tar` < 8, `glob`, `minimatch` (21 high, 6 moderate): only in `@pulumi/pulumi`'s npm toolchain
-  under `packages/infra`, which runs in the deployment workflow on the repository's own files.
-  They are not in the web or worker image. The fixes need majors that Pulumi has not adopted; a
-  forced override could break `pulumi up`, so they wait for a Pulumi release.
+- `tar`, `glob`, `minimatch` (21 high, 6 moderate): only in `@pulumi/pulumi`'s npm toolchain in
+  `packages/infra`, which runs in the deployment workflow on the repository's own files. Not in
+  the web or worker image. The fixes need majors Pulumi has not adopted; forcing them could break
+  `pulumi up`.
+- `@hono/node-server` < 2.1.3 (moderate): `serveStatic` decodes the path twice. The app does not
+  use `serveStatic`; the fix needs the 2.x major.
+- `protobufjs` ≤ 7.6.5 (1 moderate, 1 low): through `@google/genai`, a provider SDK inside
+  `pi-ai`. Fixed in 7.6.6, not yet taken.
 
 ## Licenses (production dependencies)
 
-| License                                            |                                      Packages |
-| -------------------------------------------------- | --------------------------------------------: |
-| MIT                                                |                                           430 |
-| Apache-2.0                                         |                                            51 |
-| ISC                                                |                                            18 |
-| BSD-3-Clause                                       |                                            17 |
-| BSD-2-Clause                                       |                                             9 |
-| MPL-2.0                                            | 3 (`axe-core`, `lightningcss` and its binary) |
-| BlueOak-1.0.0                                      |                                             3 |
-| LGPL-3.0-or-later                                  |            1 (`@img/sharp-libvips-linux-x64`) |
-| MIT OR Apache-2.0, Unlicense, CC0-1.0, MIT-0, 0BSD |                                        1 each |
+| License                                                                      | Packages |
+| ---------------------------------------------------------------------------- | -------: |
+| MIT                                                                          |      337 |
+| Apache-2.0                                                                   |       80 |
+| ISC                                                                          |       68 |
+| BSD-3-Clause                                                                 |       15 |
+| BlueOak-1.0.0                                                                |       11 |
+| BSD-2-Clause                                                                 |        5 |
+| CC0-1.0                                                                      |        2 |
+| Unlicense, Python-2.0, MIT-0, MIT OR Apache-2.0, CC-BY-3.0, 0BSD, BSD+Apache |   1 each |
 
-No GPL or AGPL dependency. The copyleft licenses are weak and used unmodified: MPL-2.0 covers
-changes to those files only, and libvips is a separately loaded shared library, which LGPL
-allows. `@vibelog/core` already ships third-party notices for the code it bundles
-(`dist/THIRD_PARTY_NOTICES.txt`). This is an engineering review, not legal advice.
-
-## New runtime dependencies in V3
-
-The engine adds `liquidjs`, `parse5`, `css-tree`, `pagefind`, the unified/remark/rehype
-pipeline with `shiki`, and `@earendil-works/pi-ai` for the design agent's model calls. The
-Studio adds `hono`; its React client is bundled at build time
-and is not a runtime dependency. The supply-chain
-settings in `pnpm-workspace.yaml` (`strictDepBuilds`, an explicit `allowBuilds` list) apply to
-all of them.
+No GPL, LGPL, AGPL or MPL dependency. One package reports no license: `@pulumi/neon`, the
+locally generated Pulumi SDK in `packages/infra/sdks/neon`. `@vibelog/core` ships notices for
+the code it bundles (`dist/THIRD_PARTY_NOTICES.txt`). This is an engineering review, not legal
+advice.

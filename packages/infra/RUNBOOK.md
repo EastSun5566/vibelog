@@ -118,44 +118,22 @@ Use the same **Deploy production** workflow and exact main commit for each stage
 
 Do not unlock simply because the deployment succeeded. Before an irreversible data conversion, test a database backup restore on an isolated copy and record its recovery point. After conversion commits, do not roll back only the runtime image to a version that cannot read the new data.
 
-### V3 engine cutover
+### Capacity
 
-V3 replaces the V2 design pipeline in the web and worker images (`docs/v3/decisions.md`, ADR-028). This cutover is done: V3 is live in production. The section is kept as a record; since `0012` the V2 operation types no longer exist and a V2 image cannot run against the database (see "Retiring V2 data" below).
-
-**What changes in the data.** Migrations `0009`–`0011` only add or widen: new tables for content snapshots, design revisions, Studio sessions and generations; nullable columns on `published_releases`; check constraints dropped and re-added with more allowed values. No row is rewritten or removed. V2 drafts are not converted; a blog's first V3 action builds its content snapshot from its existing source artifact and starts from the default design. Existing live releases keep serving and stay restorable.
-
-**Why a maintenance window.** The V3 worker refuses the V2 operation types (`generate_design`, `apply_design`, `activate_design`) with a message asking the writer to retry in the Studio, and a V2 web revision still serving during a rolling update would queue them. Drain first:
-
-1. Publish `@vibelog/cli` 1.0.0 (agent API v2) and verify anonymous installation, or plan to remove `vibelog:agentCliVersion` for the window. The stack pins `0.6.0`, which calls agent API v1; V3 answers its routes with `410 api_version_retired`. Publishing needs separate approval.
-2. `normal → draining → locked` with the V2 commit, as above. Confirm no queued or running operations and no Cloud Tasks tasks.
-3. Take and record a restorable database backup.
-4. Deploy the V3 commit while locked; the migration gate applies `0009`–`0011`. Set `agentCliVersion` to the new CLI version (or leave it out) in the same change. Confirm `PREVIEW_ORIGIN` (`https://preview.<root domain>`) resolves through the wildcard record and the edge Worker.
-5. Verify while locked: `/health`, ready revisions, worker smoke after unlocking (it is skipped while locked).
-6. `confirmResume` to `normal`. Verify: login, sync of a real HackMD account, opening the Studio, a CSS edit in the preview, publish, the release on the author's host, restore of the previous (V2) release and back, and the agent prompt page if enabled.
-
-**Configuration.** The design agent uses the existing `aiProvider`, `aiModel` and `aiApiKey` settings. `VIBELOG_PREVIEW_AI_DAILY_LIMIT` is no longer read.
-
-**Rolling back.** Before any V3 release goes live, the V2 image still runs on the migrated schema: roll back by deploying the V2 commit through the same window. Blogs created after the V2 cleanup have no V2 theme revision at all, so a V2 image cannot serve their dashboard. After V3 releases exist, a V2 image meets releases without a theme revision and serves V3 releases with the V2 content security policy, which blocks their style attributes. Then prefer fixing forward; to undo the change for a writer, restore their last V2 release from the dashboard (it is still stored). Restoring the database backup loses every write since the window and needs a new window.
-
-**Capacity.** `docs/benchmarks.md` (application section) has the measured cost of sync, Studio edits and publish at 10, 100 and 1,000 posts on one development machine, with a local disk in place of R2. Measure again on staging before relying on them.
+`docs/benchmarks.md` (application section) has the measured cost of sync, Studio edits and publish at 10, 100 and 1,000 posts on one development machine, with a local disk in place of R2. Measure again on staging before relying on them.
 
 ### Retiring V2 data
 
-V3 is live, so the V2 data goes in two deployments. Neither needs a maintenance window: each migration only removes what the release still running during the rollout no longer reads.
+V2 design data was removed by `0012_retire_v2_design` (applied 2026-12-11) and `0013_drop_v2_design`; a V2 image cannot run against the database since `0012`, so fix forward. The app serves, lists and restores only V3 releases: a blog whose live release is still a V2 one answers 404 on its host until the writer publishes again, and that publish replaces it.
 
-1. **`0012_retire_v2_design`** (with the code that stops reading V2 data; applied in production on 2026-12-11, without a backup). It deletes the operations queued by the V2 editor (`generate_design`, `apply_design`, `activate_design`) and allows only `sync`, `publish` and `design_generation`. It expires `/@name` previews built by V2 past the prune window, so the next daily maintenance run deletes them with their stored builds (a visit before that rebuilds the preview with V3). It marks V2 draft artifacts for cleanup and clears `blogs.draft_artifact_id` and `draft_design_revision_id`. Releases from before V3 stop naming their theme (the foreign key is dropped); they keep serving and stay restorable.
-2. **`0013_drop_v2_design`**, a later deployment, once the first is live everywhere (no running revision older than `0012`). It drops `theme_revisions`, the V2 `preview_sessions`, `published_releases.theme_revision_id`, `profile_previews.design` and `design_source`, and the two V2 columns of `blogs`. Take and record a restorable database backup first: nothing it drops can be rebuilt.
-
-3. **No migration** (2026-12-12): the app stops serving, listing and restoring releases from before V3. A blog whose live release is still a V2 one shows as unpublished and answers 404 on its host until the writer publishes again; the next publish replaces it. What is left in the database: those `published_releases` rows (with their release artifacts until pruning removes them), `published_releases.content_version`, and the nullable V3 columns with the check constraint that allows rows without them. Removing them needs a migration and its own approval.
-
-After `0012` a V2 image cannot run against the database at all. Fix forward.
+Still in the database: the `published_releases` rows from before V3 (with their release artifacts until pruning removes them), `published_releases.content_version`, and the nullable V3 columns with the check constraint that allows rows without them. Removing them needs a migration, a recorded backup and its own approval.
 
 ### Staging release
 
-There is no staging stack yet. A staging release of V3 needs, with approval for each:
+There is no staging stack yet. A staging release needs, with approval for each:
 
 - A `staging` Pulumi stack and ESC environment: its own GCP project or service names, Neon project, R2 bucket, Resend domain and a root domain separate from production (`vibelog:environment: staging`).
 - Credentials scoped to the staging resources only; nothing shared with production.
-- The V3 commit deployed with the steps above, then the verification list in step 6, the worker smoke, the S3 integration tests against the staging bucket, and the application benchmark against a copy of real-sized data.
+- A deployment of the main commit, then: login, sync of a real HackMD account, opening the Studio, a CSS edit in the preview, publish, the release on the author's host, restore of an earlier release, the worker smoke, the S3 integration tests against the staging bucket, and the application benchmark against a copy of real-sized data.
 
 Production is deployed only after staging is verified and the production deployment is approved separately.

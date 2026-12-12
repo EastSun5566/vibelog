@@ -129,7 +129,7 @@ export interface Generation {
   executions: number;
 }
 
-/** Where generations and their events live: memory here, database tables in Phase 7. */
+/** Where generations and their events live: memory here, database tables in the app. */
 export interface GenerationStore {
   /** Stores a new generation unless the blog has a queued or running one; false then. */
   create(generation: Generation): Promise<boolean>;

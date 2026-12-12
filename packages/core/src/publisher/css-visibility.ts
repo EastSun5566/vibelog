@@ -111,8 +111,7 @@ function onlyForPrint(atrule: csstree.Atrule | null | undefined): boolean {
 
 /**
  * Rules of a stylesheet that would hide an element of `chain` (from `<html>` to the element that
- * must stay visible, e.g. the article). A static approximation of the browser check in Phase 6:
- * it ignores the cascade, so a hiding rule is reported even if a later rule overrides it, and it
+ * must stay visible, e.g. the article). A static approximation of what a browser shows: it ignores the cascade, so a hiding rule is reported even if a later rule overrides it, and it
  * only reports selectors it can match with certainty.
  */
 export function findHidingRules(css: string, chain: readonly ElementInfo[]): HidingRule[] {

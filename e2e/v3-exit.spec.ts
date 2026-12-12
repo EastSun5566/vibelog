@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Frame, type Page } from '@playwright/test';
 
-// The Phase 7 exit criterion, end to end through the web and worker processes: a writer imports
+// The main writer flow, end to end through the web and worker processes: a writer imports
 // their HackMD notes, designs the blog in the Studio, previews it, publishes it, publishes a
 // change and restores the first release. No AI provider is involved.
 test.describe.configure({ retries: 0 });
