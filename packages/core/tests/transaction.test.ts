@@ -222,6 +222,42 @@ describe('workspace transactions', () => {
     );
   });
 
+  it('refuses code blocks a change makes unreadable, and keeps the ones a design already has', async () => {
+    const theme = design.files['styles/theme.css'] ?? '';
+    const dark = `${theme}\n.vibe-code { background: #0f172a; }\n`;
+    const made = await apply([{ type: 'write', path: 'styles/theme.css', content: dark }]);
+    expect(made).toMatchObject({ ok: false, conflict: false });
+    expect(made.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'css.code-block-contrast',
+        severity: 'error',
+        path: 'styles/theme.css',
+      }),
+    );
+
+    const fixed = await apply([
+      {
+        type: 'write',
+        path: 'styles/theme.css',
+        content: dark.replace('#0f172a;', '#0f172a; color-scheme: dark;'),
+      },
+    ]);
+    expect(fixed).toMatchObject({ ok: true, diagnostics: [] });
+
+    const saved = initialWorkspaceState({
+      ...design,
+      files: { ...design.files, 'styles/theme.css': dark },
+    });
+    const other = await apply(
+      [{ type: 'write', path: 'components/footer.liquid', content: '<footer>ok</footer>' }],
+      saved,
+    );
+    expect(other.ok).toBe(true);
+    expect(other.diagnostics).toEqual([
+      expect.objectContaining({ code: 'css.code-block-contrast', severity: 'warning' }),
+    ]);
+  });
+
   it('keeps the last good workspace after a failure', async () => {
     const failed = await apply([{ type: 'write', path: 'layout.liquid', content: '{% if %}' }]);
     expect(failed.ok).toBe(false);

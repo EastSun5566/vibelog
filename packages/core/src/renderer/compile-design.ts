@@ -1,5 +1,6 @@
 import { GLOBAL_NAMES, SCOPE_NAMES } from './context.js';
 import type { RouteKind } from '../routes/manifest.js';
+import { checkCodeBlockContrast } from '../security/code-blocks.js';
 import { checkStylesheet } from '../security/css.js';
 import { error, hasErrors, type Diagnostic } from '../shared/diagnostics.js';
 import { sha256 } from '../shared/hash.js';
@@ -100,6 +101,11 @@ export function compileDesign(workspace: DesignWorkspace): CompileResult {
     if (checked.css !== null) css.push(checked.css);
   }
   if (!compiled.templates || hasErrors(diagnostics)) return { design: null, diagnostics };
+  diagnostics.push(
+    ...checkCodeBlockContrast(
+      manifest.styles.map((path) => ({ path, css: workspace.files[path] ?? '' })),
+    ),
+  );
 
   diagnostics.push(...checkBindings(compiled.templates, manifest.layout, new Set(GLOBAL_NAMES)));
   for (const kind of ROUTE_KINDS)
