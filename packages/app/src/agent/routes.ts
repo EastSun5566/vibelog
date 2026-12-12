@@ -144,8 +144,7 @@ const Publication = z.object({
   status: z.enum(['not_published', 'current', 'changes_pending']),
   publicUrl: z.string().nullable(),
   changes: PublicationChanges.optional().openapi({
-    description:
-      'Present with changes_pending when the live release records its articles. Absent for an older release: the draft differs, but the changes are not itemized.',
+    description: 'Present with changes_pending: what publishing the saved draft would change.',
   }),
 });
 function publicationChanges(diff: PublicationDiff): z.infer<typeof PublicationChanges> {

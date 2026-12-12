@@ -1,6 +1,6 @@
-// A local Studio: the Studio and the preview on two origins, with in-memory stores and the
-// engine's fixture blog (or synthetic posts). For development, the browser smoke test and
-// benchmarks; the application mounts the same two apps in Phase 7.
+// A local Studio: the Studio and the preview on two origins, with in-memory stores and core's
+// fixture blog (or synthetic posts). For development, the browser smoke test and benchmarks; the
+// web process mounts the same two apps.
 import { mkdtemp, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';

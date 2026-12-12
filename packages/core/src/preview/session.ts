@@ -54,7 +54,7 @@ export interface PreviewSession {
   version: number;
 }
 
-/** Where sessions live: memory for one process, a database table for several (Phase 7). */
+/** Where sessions live: memory for one process, a database table for several. */
 export interface PreviewSessionStore {
   create(session: PreviewSession): Promise<void>;
   get(id: string): Promise<PreviewSession | null>;

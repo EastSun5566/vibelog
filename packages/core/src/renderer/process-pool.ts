@@ -104,7 +104,7 @@ function failure(code: string, message: string): DesignJobResult {
  * carry on.
  *
  * Processes rather than worker threads: Node 26 does not enforce `resourceLimits` heap limits on
- * worker threads (measured in Phase 2), and a process gets the permission model and its own
+ * worker threads (measured, ADR-010), and a process gets the permission model and its own
  * address space.
  */
 export class RenderProcessPool {
