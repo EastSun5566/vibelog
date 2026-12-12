@@ -113,7 +113,7 @@ to these by number, so numbers are never reused.
   `Access-Control-Allow-Origin: *`.
 - **Why CORS**: from an opaque origin, module scripts and Pagefind's fetches are cross-origin
   requests, even to the host that served the page; without the header search never loads
-  (checked by `packages/core/scripts/browser-smoke.ts`). `*` without credentials exposes nothing
+  (the header is tested in `packages/app/tests/studio-server.test.ts`). `*` without credentials exposes nothing
   beyond what the capability URL grants.
 
 ## ADR-010: Untrusted design work runs in a pool of sandboxed render processes
