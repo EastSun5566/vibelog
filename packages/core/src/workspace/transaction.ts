@@ -3,6 +3,7 @@ import { applyWorkspaceChanges, type ApplyChangesInput } from '../design/changes
 import { checkWorkspace, workspaceHash, type DesignWorkspace } from '../design/workspace.js';
 import type { Renderer } from '../renderer/renderer.js';
 import type { RouteKind, SiteRoute } from '../routes/manifest.js';
+import { CODE_BLOCK_CONTRAST } from '../security/code-blocks.js';
 import {
   DiagnosticError,
   error,
@@ -141,8 +142,38 @@ export async function checkDesign({
       }
     }),
   );
-  for (const items of rendered) diagnostics.push(...items);
+  // Every page repeats its design's compile warnings, with its route: keep them once.
+  const designWide = new Set(compiled.diagnostics.map(diagnosticKey));
+  for (const item of rendered.flat())
+    if (!designWide.has(diagnosticKey(item))) diagnostics.push(item);
   return diagnostics;
+}
+
+const diagnosticKey = (item: Diagnostic) =>
+  [item.severity, item.code, item.path ?? '', item.line ?? '', item.message].join('\n');
+
+/**
+ * Code blocks whose syntax colors cannot be read are a warning in a design (so designs saved
+ * before the check keep rendering) and an error in a change that makes them: the workspace before
+ * it is compiled again (a cache hit in the render process) to tell the two apart.
+ */
+async function rejectNewUnreadableCode(
+  diagnostics: Diagnostic[],
+  before: DesignWorkspace,
+  renderer: Renderer,
+): Promise<Diagnostic[]> {
+  const key = (item: Diagnostic) => `${item.path ?? ''}\n${item.message}`;
+  if (!diagnostics.some((item) => item.code === CODE_BLOCK_CONTRAST)) return diagnostics;
+  const known = new Set(
+    (await renderer.compile(before)).diagnostics
+      .filter((item) => item.code === CODE_BLOCK_CONTRAST)
+      .map(key),
+  );
+  return diagnostics.map((item) =>
+    item.code === CODE_BLOCK_CONTRAST && !known.has(key(item))
+      ? { ...item, severity: 'error' }
+      : item,
+  );
 }
 
 /**
@@ -153,7 +184,8 @@ export async function checkDesign({
  * 3. paths, limits and the manifest are checked;
  * 4. templates and CSS are checked, with every referenced file (in a render process);
  * 5. one route of each kind is rendered, which also checks the structural rules
- *    (one `vibe-outlet`, one `vibe-post-content` on posts, the final document checks);
+ *    (one `vibe-outlet`, one `vibe-post-content` on posts, the final document checks), and code
+ *    blocks the change makes unreadable are refused;
  * 6. the new state is accepted with the next sequence, or nothing changes.
  *
  * Templates and CSS can change together, so a design never passes through a broken half-step.
@@ -188,7 +220,8 @@ export async function applyTransaction({
   const shape = checkWorkspace(workspace);
   if (hasErrors(shape.diagnostics)) return reject(false, shape.diagnostics);
 
-  const diagnostics = await checkDesign({ workspace, renderer, content, siteUrl });
+  const checked = await checkDesign({ workspace, renderer, content, siteUrl });
+  const diagnostics = await rejectNewUnreadableCode(checked, state.workspace, renderer);
   if (hasErrors(diagnostics)) return reject(false, diagnostics);
 
   return {
