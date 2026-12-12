@@ -104,7 +104,7 @@ Extra attributes on a component: only \`class\` (added to the rendered element).
 - Functions: ${list(ALLOWED_FUNCTIONS)}. No url() or anything that loads a resource.
 - Custom properties are encouraged (define the palette and type scale on :root).
 - Platform CSS comes first and styles code blocks (.vibe-code with --shiki-* variables), math and a skip link; override freely.
-- Code blocks: the syntax colors and the block's background follow its color-scheme. For dark code blocks, set color-scheme: dark on .vibe-code (the dark syntax theme then comes with its background); a background of your own needs the matching color-scheme in the same rule, or the code cannot be read. Never darken only the background.
+- Code blocks: the syntax colors and the block's background follow its color-scheme. For dark code blocks, set color-scheme: dark on .vibe-code and keep its background: the dark syntax theme comes with one, and older browsers fall back to the light theme on a light one. A background of your own needs the matching color-scheme in the same rule, or the code cannot be read. Never darken only the background.
 - Never hide the article (.vibe-post-content) or the search UI; publishing refuses designs that do.
 - Pages must work from 320px wide up: no fixed widths that overflow, wrap long words in titles and code.
 

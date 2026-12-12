@@ -23,6 +23,27 @@ describe('code block contrast', () => {
     expect(check('pre { background-color: #111; } .vibe-code { color-scheme: dark; }')).toEqual([]);
   });
 
+  it('applies a color-scheme only to the code blocks it is set for', () => {
+    // Pinned for one part of the page: other backgrounds keep the page's scheme.
+    expect(
+      check('.post .vibe-code { color-scheme: dark; } .sidebar pre { background: #000; }'),
+    ).toHaveLength(1);
+    expect(check('.post pre { background: #000; } .post pre { color-scheme: dark; }')).toEqual([]);
+    expect(
+      check('@media (min-width: 40em) { pre { color-scheme: dark; } } pre { background: #000; }'),
+    ).toHaveLength(1);
+    // Pinned for every code block.
+    expect(check('pre.vibe-code { color-scheme: dark; } .post pre { background: #000; }')).toEqual(
+      [],
+    );
+  });
+
+  it('reads hues outside 0 to 360', () => {
+    // hsl(-120) is hsl(240): blue, too dark for the light syntax colors.
+    expect(check('pre { background: hsl(-120 100% 20%); }')).toHaveLength(1);
+    expect(check('pre { background: hsl(-120 100% 95%); }')).toEqual([]);
+  });
+
   it('accepts light backgrounds, and reports them under the dark syntax colors', () => {
     expect(check('.vibe-code { background: #fffaf0; }')).toEqual([]);
     expect(check('pre { background: rgb(246 241 231); }')).toEqual([]);

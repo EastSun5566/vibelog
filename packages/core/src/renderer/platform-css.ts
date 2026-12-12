@@ -5,14 +5,20 @@
  * A code block's syntax colors and background follow its `color-scheme`: light, or dark when the
  * page is dark. The scheme rules have no specificity, so `.vibe-code { color-scheme: dark }` in a
  * design gives code blocks the dark syntax theme on any page.
+ *
+ * Browsers without `light-dark()` (before Chrome 123, Firefox 120, Safari 17.5) get the plain
+ * light colors and the page-scheme rules instead, so a design's `color-scheme` on code blocks does
+ * not reach them. Both sets sit behind `@supports`: with `var()` inside, an unsupported
+ * `light-dark()` would not be dropped but computed to `unset`, over the plain declarations.
  */
 export const PLATFORM_CSS = `
 .vibe-skip-link{position:absolute;inset-inline-start:-9999px}
 .vibe-skip-link:focus{inset-inline-start:1rem;inset-block-start:1rem;z-index:100}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 :where(.vibe-code){color-scheme:light}
-.vibe-code{color:light-dark(var(--shiki-light),var(--shiki-dark));background-color:light-dark(var(--shiki-light-bg),var(--shiki-dark-bg));overflow-x:auto}
-.vibe-code span{color:light-dark(var(--shiki-light),var(--shiki-dark))}
+.vibe-code{overflow-x:auto}
+@supports (color:light-dark(#fff,#000)){.vibe-code{color:light-dark(var(--shiki-light),var(--shiki-dark));background-color:light-dark(var(--shiki-light-bg),var(--shiki-dark-bg))}.vibe-code span{color:light-dark(var(--shiki-light),var(--shiki-dark))}}
+@supports not (color:light-dark(#fff,#000)){.vibe-code{color:var(--shiki-light);background-color:var(--shiki-light-bg)}.vibe-code span{color:var(--shiki-light)}@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .vibe-code{color:var(--shiki-dark);background-color:var(--shiki-dark-bg)}:root:not([data-theme=light]) .vibe-code span{color:var(--shiki-dark)}}:root[data-theme=dark] .vibe-code{color:var(--shiki-dark);background-color:var(--shiki-dark-bg)}:root[data-theme=dark] .vibe-code span{color:var(--shiki-dark)}}
 .vibe-code.wrap-code{white-space:pre-wrap;overflow-wrap:anywhere}
 .vibe-code .line.highlighted{background:color-mix(in srgb,currentColor 12%,transparent)}
 .vibe-code.has-line-numbers .line::before{content:attr(data-line-number);display:inline-block;width:2.5em;margin-inline-end:1em;text-align:end;opacity:.6;user-select:none}

@@ -79,7 +79,8 @@ function rgbFunction(values: number[]): Rgb {
 function hslFunction([hue = 0, saturation = 0, lightness = 0]: number[]): Rgb {
   const s = Math.abs(saturation) / 100;
   const l = Math.abs(lightness) / 100;
-  const k = (n: number) => (n + hue / 30) % 12;
+  const turn = ((hue % 360) + 360) % 360;
+  const k = (n: number) => (n + turn / 30) % 12;
   const a = s * Math.min(l, 1 - l);
   return [0, 8, 4].map(
     (n) => 255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))),
@@ -218,6 +219,20 @@ interface Background {
   column?: number;
   /** Custom properties set in the same rule. */
   local: Variables;
+  /** The rule's at-rule and selector, to find a `color-scheme` set for the same blocks. */
+  scope: string;
+  /** A `color-scheme` set in the same rule. */
+  pin: Scheme | null;
+}
+
+/** A selector that matches every code block: `pre`, `.vibe-code`, `pre.vibe-code`. */
+function everyCodeBlock(selector: csstree.Selector): boolean {
+  const nodes = selector.children.toArray();
+  return (
+    nodes.length > 0 &&
+    nodes.some(isCodeBlock) &&
+    nodes.every((node) => node.type === 'TypeSelector' || node.type === 'ClassSelector')
+  );
 }
 
 /** Diagnostics for the design's stylesheets, given in cascade order. */
@@ -226,7 +241,9 @@ export function checkCodeBlockContrast(
 ): Diagnostic[] {
   const variables: Variables = new Map();
   const backgrounds: Background[] = [];
+  // A color-scheme for every code block, and those for the blocks of one selector.
   let pinned: Scheme | null = null;
+  const pins = new Map<string, Scheme>();
   let tokensStyled = false;
   for (const { path, css } of stylesheets) {
     let ast: csstree.CssNode;
@@ -258,13 +275,28 @@ export function checkCodeBlockContrast(
           tokensStyled = true;
         const blocks = selectors.filter(targetsCodeBlock);
         if (!blocks.length) return;
+        const at = this.atrule?.prelude
+          ? `@${this.atrule.name} ${csstree.generate(this.atrule.prelude)}`
+          : '';
+        const schemes = declarations
+          .filter((node) => node.property.toLowerCase() === 'color-scheme')
+          .map((node) => schemeOf(valueOf(node)));
+        const pin = schemes.length ? (schemes.at(-1) ?? null) : undefined;
+        if (pin !== undefined)
+          for (const selector of blocks) {
+            const scope = `${at}\n${csstree.generate(selector)}`;
+            if (pin) pins.set(scope, pin);
+            else pins.delete(scope);
+            if (!at && everyCodeBlock(selector)) pinned = pin;
+          }
         for (const node of declarations) {
           const property = node.property.toLowerCase();
-          if (property === 'color-scheme') pinned = schemeOf(valueOf(node)) ?? pinned;
           if (property !== 'background' && property !== 'background-color') continue;
           for (const selector of blocks) {
             const text = csstree.generate(selector);
             backgrounds.push({
+              scope: `${at}\n${text}`,
+              pin: pin ?? null,
               path,
               selector: text,
               value: valueOf(node),
@@ -283,7 +315,11 @@ export function checkCodeBlockContrast(
   for (const background of backgrounds) {
     const color = colorOf(background.value, new Map([...variables, ...background.local]));
     if (!color) continue;
-    const scheme: Scheme = pinned ?? (background.dark ? 'dark' : 'light');
+    const scheme: Scheme =
+      background.pin ??
+      pins.get(background.scope) ??
+      pinned ??
+      (background.dark ? 'dark' : 'light');
     const ratio = contrast(color, THEME_TEXT[scheme]);
     if (ratio >= MIN_CONTRAST) continue;
     const other: Scheme = scheme === 'light' ? 'dark' : 'light';
