@@ -1,4 +1,5 @@
 import { CloudTasksOperationQueue, DirectOperationQueue } from './adapters/cloud-tasks-queue.js';
+import { LogTransactionalEmailSender } from './adapters/log-email.js';
 import { MailpitTransactionalEmailSender } from './adapters/mailpit-email.js';
 import { ResendTransactionalEmailSender } from './adapters/resend-email.js';
 import { createArtifactStore } from './adapters/artifact-store.js';
@@ -44,17 +45,19 @@ export function createWebRuntimeDependencies(config: AppConfig) {
     () => queued.dispatcher?.dispatch() ?? Promise.resolve(),
   );
   const emailSender =
-    config.email.provider === 'mailpit'
-      ? new MailpitTransactionalEmailSender(
-          config.email.apiUrl,
-          config.emailFrom,
-          config.emailReplyTo,
-        )
-      : new ResendTransactionalEmailSender(
-          config.email.apiKey,
-          config.emailFrom,
-          config.emailReplyTo,
-        );
+    config.email.provider === 'log'
+      ? new LogTransactionalEmailSender()
+      : config.email.provider === 'mailpit'
+        ? new MailpitTransactionalEmailSender(
+            config.email.apiUrl,
+            config.emailFrom,
+            config.emailReplyTo,
+          )
+        : new ResendTransactionalEmailSender(
+            config.email.apiKey,
+            config.emailFrom,
+            config.emailReplyTo,
+          );
   // With PostgreSQL polling the worker picks up queued previews itself.
   if (config.queueMode === 'postgres')
     return {

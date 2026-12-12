@@ -7,12 +7,13 @@ This package builds the management app and its background worker from one image.
 - `dist/web-main.js`: authentication, the blog dashboard, the Studio (`/studio/`), previews, and published sites.
 - `dist/worker-main.js`: operations (sync, publish, design generations), outbox delivery, and maintenance.
 - `dist/migrate.js`: checked-in PostgreSQL migrations.
+- `dist/aio-main.js`: the all-in-one image (`-aio` tag) only. It starts PostgreSQL on a volume, runs the migrations, then the web and worker processes, and stops all of them when one exits.
 
-The containers keep no durable state on disk. Runtime queries use pooled `DATABASE_URL`; migrations use the direct `DATABASE_MIGRATION_URL`. PostgreSQL stores application state and S3-compatible storage holds generated sites.
+Runtime queries use pooled `DATABASE_URL`; migrations use the direct `DATABASE_MIGRATION_URL`. PostgreSQL stores application state; generated sites go to S3-compatible storage (`OBJECT_STORE=s3`) or to a directory shared by the web and worker processes on one machine (`OBJECT_STORE=filesystem`, an absolute `OBJECT_STORE_DIRECTORY`). Sign-in links go by Resend, Mailpit, or `EMAIL_PROVIDER=log`, which writes them to the log for a single-user machine.
 
 ## Boundaries
 
-Provider-neutral interfaces live in `src/ports`; integrations live in `src/adapters`; `src/runtime-dependencies.ts` connects them. Production uses R2, Cloud Tasks, and Resend. Local Compose substitutes an S3 mock, a PostgreSQL outbox worker, and Mailpit.
+Provider-neutral interfaces live in `src/ports`; integrations live in `src/adapters`; `src/runtime-dependencies.ts` connects them. Production uses R2, Cloud Tasks, and Resend. Local Compose substitutes an S3 mock, a PostgreSQL outbox worker, and Mailpit. Self-hosting uses the PostgreSQL worker and filesystem storage.
 
 Queue modes are intentionally small:
 
