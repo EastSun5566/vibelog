@@ -34,6 +34,7 @@ import {
   type AgentWorkspace,
 } from './tools.js';
 import { createChangeStream, type FileDelta } from './change-stream.js';
+import { createThinkingStream, type ThinkingProgress } from './thinking-stream.js';
 
 export type GenerationStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -61,6 +62,8 @@ export type GenerationErrorCode =
 export type GenerationEvent =
   | { type: 'session.started'; sessionId: string; seq: number }
   | { type: 'assistant.delta'; text: string; seq: number }
+  /** The model is reasoning before it answers: progress and an excerpt, not the reasoning. */
+  | (ThinkingProgress & { seq: number })
   | { type: 'tool.started'; toolCallId: string; name: string; title: string; seq: number }
   | (FileDelta & { seq: number })
   | { type: 'diagnostics.updated'; diagnostics: Diagnostic[]; seq: number }
@@ -613,8 +616,10 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
         const call = model.call({ systemPrompt, messages, tools }, { signal, sessionId: id });
         let response: AssistantMessage;
         const changes = createChangeStream({ emit: (delta) => void emit(delta) });
+        const thinking = createThinkingStream({ emit: (progress) => void emit(progress) });
         try {
           for await (const event of call.events) {
+            thinking.update(event);
             changes.update(event);
             if (event.type !== 'text_delta') continue;
             text += event.delta;
@@ -622,8 +627,10 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
             else textTimer ??= setTimeout(() => void flushText(), TEXT_FLUSH_MS);
           }
           response = await call.events.result();
+          thinking.dispose();
           changes.flush();
         } catch (cause) {
+          thinking.dispose();
           changes.dispose();
           if (signal.aborted) {
             outcome = (await stopRequested()) ? { kind: 'cancelled' } : budget('time');

@@ -10,7 +10,12 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import { fauxAssistantMessage, type FauxResponseStep } from '@earendil-works/pi-ai';
+import {
+  fauxAssistantMessage,
+  fauxText,
+  fauxThinking,
+  type FauxResponseStep,
+} from '@earendil-works/pi-ai';
 import { chromium, type Browser, type Frame, type Page } from '@playwright/test';
 import { buildSite, closeSearch, loadBundledDesign, type AgentModel } from '@vibelog/core';
 import {
@@ -506,6 +511,49 @@ try {
     await page.getByRole('button', { name: 'Generate' }).click();
   };
   const runStatus = () => page.locator('.studio-ai-run').getAttribute('data-status');
+
+  await check('the AI panel shows that the model is thinking, until it writes', async () => {
+    await studio.go('/');
+    // About two seconds of reasoning before a short answer.
+    const reasoning = 'The writer asks for a calmer page. The current palette is fine. '.repeat(6);
+    script = () =>
+      scriptedAgentModel(
+        [fauxAssistantMessage([fauxThinking(reasoning), fauxText('Nothing needs to change.')])],
+        { tokensPerSecond: 50 },
+      );
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      Object.assign(window, { thinkingSeen: seen });
+      new MutationObserver(() => {
+        const excerpt = document.querySelector('.studio-ai-thinking')?.textContent;
+        if (excerpt && seen.at(-1) !== excerpt) seen.push(excerpt);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await generate('Make it calmer');
+    await page.waitForSelector('.studio-ai-thinking', { timeout: 10_000 });
+    const state = await page.locator('.studio-ai-state').first().innerText();
+    assert(
+      /^The AI is thinking before it changes the design\. \d+ s$/u.test(state),
+      `state: ${state}`,
+    );
+    await page.waitForSelector('.studio-ai-run[data-status="completed"]', { timeout: 30_000 });
+    const seen = await page.evaluate(
+      () => (window as unknown as { thinkingSeen: string[] }).thinkingSeen,
+    );
+    assert(seen.length >= 2, `thinking updates: ${String(seen.length)}`);
+    assert(
+      seen.every((excerpt) => excerpt.startsWith('…') && excerpt.length <= 201),
+      'excerpt',
+    );
+    assert(
+      (await page.locator('.studio-ai-thinking').count()) === 0,
+      'thinking left after the run',
+    );
+    assert(
+      (await page.locator('.studio-ai-text').innerText()) === 'Nothing needs to change.',
+      'answer',
+    );
+  });
 
   await check('a stopped AI run keeps its last valid design to keep or discard', async () => {
     await studio.go('/');
