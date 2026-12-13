@@ -1,5 +1,5 @@
-// Model providers for the design agent, through @earendil-works/pi-ai: VibeLog's provider names
-// (the legacy Azure name, keyless local Ollama), request options and safe error classification.
+// Model providers for the design agent, through @earendil-works/pi-ai: pi-ai's providers plus
+// keyless local Ollama, request options and safe error classification.
 import {
   createModels,
   createProvider,
@@ -7,7 +7,6 @@ import {
   type Model,
   type Models,
   type MutableModels,
-  type ProviderEnv,
   type ProviderStreams,
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
@@ -18,7 +17,6 @@ const OLLAMA_PROVIDER = 'ollama';
 const OLLAMA_BASE_URL = 'http://localhost:11434/v1';
 const KEYLESS_OLLAMA_TRANSPORT_KEY = 'ollama-local';
 const OPENCODE_PROVIDERS = new Set(['opencode', 'opencode-go']);
-const LEGACY_AZURE_PROVIDER = 'azure-openai-responses';
 const VIBELOG_USER_AGENT = 'VibeLog';
 function keylessOpenAICompletionsApi(): ProviderStreams {
   const api = openAICompletionsApi();
@@ -58,19 +56,10 @@ function createOllamaProvider(modelId: string) {
     api: keylessOpenAICompletionsApi(),
   });
 }
-function providerId(provider: string): string {
-  return provider === LEGACY_AZURE_PROVIDER ? 'azure' : provider;
-}
 function defaultModels(provider: string, modelId: string): MutableModels {
   const models = provider === OLLAMA_PROVIDER ? createModels() : builtinModels();
   if (provider === OLLAMA_PROVIDER) models.setProvider(createOllamaProvider(modelId));
   return models;
-}
-function requestEnv(provider: string): ProviderEnv | undefined {
-  const legacy = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  return provider === 'google' && !process.env.GEMINI_API_KEY && legacy
-    ? { GEMINI_API_KEY: legacy }
-    : undefined;
 }
 function safeProviderError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -113,7 +102,7 @@ class AiProviderTimeoutError extends AiProviderRequestError {
   }
 }
 export function getAiProviderNames(): string[] {
-  return [...getBuiltinProviders(), LEGACY_AZURE_PROVIDER, OLLAMA_PROVIDER];
+  return [...getBuiltinProviders(), OLLAMA_PROVIDER];
 }
 
 interface ProviderRequestMetadata {
@@ -199,8 +188,8 @@ function providerRequestError(
 }
 
 /**
- * The provider's model collection and model, with VibeLog's provider names (legacy Azure name,
- * keyless local Ollama). Throws for an unsupported provider or unknown model.
+ * The provider's model collection and model, including keyless local Ollama. Throws for an
+ * unsupported provider or unknown model.
  */
 export function resolveAiModel(
   name: string,
@@ -209,7 +198,7 @@ export function resolveAiModel(
 ): { models: Models; model: Model<Api> } {
   if (!getAiProviderNames().includes(name) && !models.getProvider(name))
     throw new Error(`Unsupported AI provider: ${name}`);
-  const model = models.getModel(providerId(name), modelId);
+  const model = models.getModel(name, modelId);
   if (!model) throw new Error(`Unknown AI model: ${name}@${modelId}`);
   return { models, model };
 }
@@ -232,7 +221,6 @@ export function aiRequest(
     options: {
       temperature: 0.2,
       signal,
-      env: requestEnv(name),
       ...(openCode
         ? {
             fetch: requestMetadataFetch(metadata),
