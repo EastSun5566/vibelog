@@ -1,4 +1,3 @@
-import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentModel } from '../src/agent/model.js';
 import {
@@ -41,26 +40,18 @@ function requestOf(input: Parameters<typeof fetch>[0], init?: RequestInit) {
 }
 
 describe('AI providers', () => {
-  it('lists the built-in providers, the legacy Azure name and Ollama', () => {
+  it('lists the built-in providers and Ollama', () => {
     const names = getAiProviderNames();
     expect(names).toContain('opencode-go');
-    expect(names).toContain('azure-openai-responses');
+    expect(names).toContain('azure');
     expect(names).toContain('ollama');
+    expect(names).not.toContain('azure-openai-responses');
   });
 
   it('refuses an unsupported provider or an unknown model', () => {
     expect(() => resolveAiModel('nope', 'model')).toThrow('Unsupported AI provider: nope');
     expect(() => resolveAiModel('opencode-go', 'no-such-model')).toThrow(
       'Unknown AI model: opencode-go@no-such-model',
-    );
-  });
-
-  it('keeps the legacy Azure provider name mapped to the current catalog', () => {
-    const [model] = getBuiltinModels('azure');
-    expect(model).toBeDefined();
-    if (!model) return;
-    expect(resolveAiModel('azure-openai-responses', model.id).model).toEqual(
-      resolveAiModel('azure', model.id).model,
     );
   });
 
