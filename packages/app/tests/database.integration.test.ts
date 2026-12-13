@@ -34,6 +34,8 @@ import {
   blogV3State,
   contentSnapshots,
   blogs,
+  designRevisionsV3,
+  designWorkspaces,
   operationOutbox,
   operations,
   publishedReleases,
@@ -1301,14 +1303,43 @@ describe.skipIf(!url)('Agent grants and atomic draft admission', () => {
       .update(blogs)
       .set({ state: 'failed', contentVersion: 0, sourceArtifactId: null })
       .where(eq(blogs.id, blog.id));
+    // Any release, even an inactive one, locks the source.
     const artifact = await database.createArtifact(blog.id, 'release');
-    // A release from before V3 still locks the source.
+    const contentArtifact = await database.createArtifact(blog.id, 'content');
+    const hash = 'b'.repeat(64);
+    const contentSnapshotId = randomUUID();
+    const designRevisionV3Id = randomUUID();
+    await database.db.insert(contentSnapshots).values({
+      id: contentSnapshotId,
+      blogId: blog.id,
+      snapshotHash: hash,
+      artifactId: contentArtifact.id,
+      schemaVersion: 1,
+      postCount: 0,
+    });
+    await database.db
+      .insert(designWorkspaces)
+      .values({ hash, files: {}, bytes: 0 })
+      .onConflictDoNothing();
+    await database.db.insert(designRevisionsV3).values({
+      id: designRevisionV3Id,
+      blogId: blog.id,
+      workspaceHash: hash,
+      engineVersion: '3.0',
+      source: 'system',
+    });
     await database.db.insert(publishedReleases).values({
       id: randomUUID(),
       blogId: blog.id,
-      contentVersion: 0,
+      snapshot: {},
       artifactId: artifact.id,
       active: false,
+      engineVersion: '3.0',
+      contentSnapshotId,
+      designRevisionV3Id,
+      manifestHash: hash,
+      fileCount: 0,
+      totalBytes: 0,
     });
     const current = await database.getBlog(blog.id);
     if (!current) throw new Error('Missing blog');

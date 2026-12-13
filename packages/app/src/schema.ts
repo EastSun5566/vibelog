@@ -207,24 +207,20 @@ export const publishedReleases = pgTable(
     blogId: uuid('blog_id')
       .notNull()
       .references(() => blogs.id, { onDelete: 'cascade' }),
-    contentVersion: integer('content_version').notNull().default(0),
-    snapshot: jsonb('snapshot').$type<Record<string, unknown> | null>(),
+    snapshot: jsonb('snapshot').$type<Record<string, unknown>>().notNull(),
     artifactId: uuid('artifact_id')
       .notNull()
       .references(() => artifacts.id),
     active: boolean('active').notNull().default(false),
-    /**
-     * The exact engine, content and design a release was built from. Null only on rows from
-     * before V3, which the app ignores.
-     */
-    engineVersion: text('engine_version'),
-    contentSnapshotId: uuid('content_snapshot_id'),
-    designRevisionV3Id: uuid('design_revision_v3_id'),
-    /** V3 releases: the hash of the validated release manifest the uploaded files match. */
-    manifestHash: text('manifest_hash'),
-    /** V3 releases: how many files the release has and their total size. */
-    fileCount: integer('file_count'),
-    totalBytes: bigint('total_bytes', { mode: 'number' }),
+    /** The exact engine, content and design a release was built from. */
+    engineVersion: text('engine_version').notNull(),
+    contentSnapshotId: uuid('content_snapshot_id').notNull(),
+    designRevisionV3Id: uuid('design_revision_v3_id').notNull(),
+    /** The hash of the validated release manifest the uploaded files match. */
+    manifestHash: text('manifest_hash').notNull(),
+    /** How many files the release has and their total size. */
+    fileCount: integer('file_count').notNull(),
+    totalBytes: bigint('total_bytes', { mode: 'number' }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -239,11 +235,7 @@ export const publishedReleases = pgTable(
       columns: [table.blogId, table.designRevisionV3Id],
       foreignColumns: [designRevisionsV3.blogId, designRevisionsV3.id],
     }),
-    // A release from before V3 names nothing of V3; a V3 release names everything of V3.
-    check(
-      'published_releases_v3_check',
-      sql`case when ${table.engineVersion} is null then ${table.contentSnapshotId} is null and ${table.designRevisionV3Id} is null and ${table.manifestHash} is null else ${table.contentSnapshotId} is not null and ${table.designRevisionV3Id} is not null and ${table.manifestHash} is not null and ${table.manifestHash} ~ '^[0-9a-f]{64}$' end`,
-    ),
+    check('published_releases_manifest_hash_check', sql`${table.manifestHash} ~ '^[0-9a-f]{64}$'`),
     uniqueIndex('published_releases_one_active')
       .on(table.blogId)
       .where(sql`${table.active}`),

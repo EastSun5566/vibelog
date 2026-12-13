@@ -36,6 +36,7 @@ async function violation(promise: Promise<unknown>): Promise<string> {
 }
 const FOREIGN_KEY = '23503';
 const CHECK = '23514';
+const NOT_NULL = '23502';
 
 describe.skipIf(!url)('V3 schema', () => {
   const database = new AppDatabase(url ?? 'postgresql://unused');
@@ -171,32 +172,29 @@ describe.skipIf(!url)('V3 schema', () => {
     ).toBe('accepted');
   });
 
-  it('records V3 releases completely and leaves releases from before V3 as they are', async () => {
+  it('records V3 releases completely', async () => {
     const snapshot = await addSnapshot(blogA);
     const revision = await addRevision(blogA);
-    const release = (values: Partial<typeof publishedReleases.$inferInsert>) =>
-      db.insert(publishedReleases).values({
-        id: randomUUID(),
-        blogId: blogA,
-        artifactId: snapshot.artifactId,
-        ...values,
-      });
     const v3 = {
+      id: randomUUID(),
+      blogId: blogA,
+      artifactId: snapshot.artifactId,
+      snapshot: {},
       engineVersion: '3.0',
       contentSnapshotId: snapshot.id,
       designRevisionV3Id: revision,
       manifestHash: hash('manifest'),
+      fileCount: 1,
+      totalBytes: 1,
     };
-    // A release from before V3 names nothing of V3.
+    const release = (values: Partial<typeof publishedReleases.$inferInsert>) =>
+      db.insert(publishedReleases).values({ ...v3, id: randomUUID(), ...values });
     expect(await violation(release({}))).toBe('accepted');
-    expect(await violation(release({ manifestHash: hash('x') }))).toBe(CHECK);
-    // A V3 release needs all of V3.
-    expect(await violation(release({ engineVersion: '3.0' }))).toBe(CHECK);
-    expect(await violation(release(v3))).toBe('accepted');
-    expect(await violation(release({ ...v3, manifestHash: null }))).toBe(CHECK);
-    expect(await violation(release({ ...v3, manifestHash: 'not-a-hash' }))).toBe(CHECK);
+    // Every V3 field is required: a release without them is one from before V3.
+    expect(await violation(release({ engineVersion: null as unknown as string }))).toBe(NOT_NULL);
+    expect(await violation(release({ manifestHash: 'not-a-hash' }))).toBe(CHECK);
     const foreign = await addSnapshot(blogB);
-    expect(await violation(release({ ...v3, contentSnapshotId: foreign.id }))).toBe(FOREIGN_KEY);
+    expect(await violation(release({ contentSnapshotId: foreign.id }))).toBe(FOREIGN_KEY);
   });
 
   describe('V3 release activation', () => {
@@ -279,33 +277,6 @@ describe.skipIf(!url)('V3 schema', () => {
       await expect(database.activateReleaseIfLive(randomUUID(), blogId, first.id)).rejects.toThrow(
         /Release not found/u,
       );
-      await db.delete(blogs).where(eq(blogs.id, blogId));
-      await db.delete(user).where(eq(user.id, owner));
-    });
-
-    it('ignores a live release from before V3, and the next publish replaces it', async () => {
-      const blogId = randomUUID();
-      const owner = randomUUID();
-      await db.insert(user).values({ id: owner, name: 'Old', email: `${owner}@example.com` });
-      await addBlog(blogId, `v3old-${blogId.slice(0, 8)}`, owner);
-      const artifactId = randomUUID();
-      await db.insert(artifacts).values({
-        id: artifactId,
-        blogId,
-        kind: 'release',
-        keyPrefix: `test/${artifactId}`,
-        state: 'ready',
-      });
-      const old = randomUUID();
-      await db.insert(publishedReleases).values({ id: old, blogId, artifactId, active: true });
-      expect(await live(blogId)).toBeNull();
-      expect(await database.listReleases(blogId)).toEqual([]);
-      expect(await database.getRelease(old, blogId)).toBeNull();
-      const next = await readyRelease(blogId);
-      expect(await database.activateReleaseIfLive(next.id, blogId, null)).toBe(true);
-      expect(await live(blogId)).toBe(next.id);
-      const [row] = await db.select().from(publishedReleases).where(eq(publishedReleases.id, old));
-      expect(row?.active).toBe(false);
       await db.delete(blogs).where(eq(blogs.id, blogId));
       await db.delete(user).where(eq(user.id, owner));
     });

@@ -99,6 +99,13 @@
       "when": 1796973042459,
       "tag": "0013_drop_v2_design",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797161411390,
+      "tag": "0014_drop_pre_v3_releases",
+      "breakpoints": true
     }
   ]
 }

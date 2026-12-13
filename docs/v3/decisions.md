@@ -261,10 +261,9 @@ to these by number, so numbers are never reused.
   active release, so it also serializes a blog's first publish.
 - **`recordV3Release`** inserts the row inactive, only for a ready `release` artifact of the same
   blog.
-- **Rows from before V3**: the table still holds V2 rows (no V3 columns) and V2-only columns.
-  Every query ignores them (`knownRelease` in `database.ts`); a blog whose live release is one of
-  them is not served until it publishes again, and that publish replaces it. A migration can
-  remove them (`packages/infra/RUNBOOK.md`, "Retiring V2 data").
+- **Every column is required** (`0014_drop_pre_v3_releases`), and the manifest hash is checked
+  as 64 hex characters. That migration deleted the releases from before V3 and handed their files
+  to artifact cleanup; a blog whose live release was one of them has none until it publishes.
 
 ## ADR-020: The Studio and the preview are two apps on two origins
 
