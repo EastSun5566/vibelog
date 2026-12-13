@@ -126,7 +126,7 @@ Do not unlock simply because the deployment succeeded. Before an irreversible da
 
 V2 design data was removed by `0012_retire_v2_design` (applied 2026-12-11) and `0013_drop_v2_design`; a V2 image cannot run against the database since `0012`, so fix forward. The app serves, lists and restores only V3 releases: a blog whose live release is still a V2 one answers 404 on its host until the writer publishes again, and that publish replaces it.
 
-`0014_drop_pre_v3_releases` deletes the `published_releases` rows from before V3, marks their release artifacts `cleanup_pending` (maintenance then deletes the files), and makes every V3 column required. The rows cannot be rebuilt: record a backup recovery point before deploying it. `published_releases.content_version`, which no code reads since `0014`, is dropped by the next migration.
+`0014_drop_pre_v3_releases` deletes the `published_releases` rows from before V3, marks their release artifacts `cleanup_pending` (maintenance then deletes the files), and makes every V3 column required. The rows cannot be rebuilt: record a backup recovery point before deploying it. `0015_drop_release_content_version` then drops `published_releases.content_version`, which no code reads since `0014`.
 
 ### Staging release
 

@@ -181,7 +181,7 @@ describe.skipIf(!url)('0012_retire_v2_design and 0013_drop_v2_design', () => {
   });
 });
 
-describe.skipIf(!url)('0014_drop_pre_v3_releases', () => {
+describe.skipIf(!url)('0014_drop_pre_v3_releases and 0015_drop_release_content_version', () => {
   const name = `vibelog_pre_v3_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   const admin = new Pool({ connectionString: url, max: 1 });
   let pool: Pool;
@@ -295,12 +295,12 @@ describe.skipIf(!url)('0014_drop_pre_v3_releases', () => {
     ).rejects.toMatchObject({ code: '23514' });
   });
 
-  it('leaves content_version for the next migration to drop', async () => {
+  it('drops the release content_version', async () => {
     expect(
       await query(
         `SELECT column_name FROM information_schema.columns
          WHERE table_name = 'published_releases' AND column_name = 'content_version'`,
       ),
-    ).toEqual([{ column_name: 'content_version' }]);
+    ).toEqual([]);
   });
 });
