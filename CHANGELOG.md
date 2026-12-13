@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [0.14.0](https://github.com/EastSun5566/vibelog/compare/v0.13.0...v0.14.0) (2026-12-13)
+
+### Studio and publishing
+
+* Design blogs with Liquid templates and stylesheets in the new Studio. Edit files directly or watch the AI agent write changes while you preview the draft. V3 publishing validates and builds the site from a versioned design and content snapshot ([#90](https://github.com/EastSun5566/vibelog/pull/90), [#102](https://github.com/EastSun5566/vibelog/pull/102), [#104](https://github.com/EastSun5566/vibelog/pull/104)).
+* Render Mermaid diagrams at build time and keep syntax highlighting readable against custom design backgrounds ([#100](https://github.com/EastSun5566/vibelog/pull/100), [#105](https://github.com/EastSun5566/vibelog/pull/105)).
+
+### Self-hosting
+
+* Run PostgreSQL 17, the app and its worker in one container with `ghcr.io/eastsun5566/vibelog-app:0.14.0-aio`. The `/data` volume holds the database, published sites and generated secrets. The Compose setup can use a shared filesystem for published sites ([#110](https://github.com/EastSun5566/vibelog/pull/110), [#111](https://github.com/EastSun5566/vibelog/pull/111)).
+* The release publishes both `0.14.0` and `0.14.0-aio` under `ghcr.io/eastsun5566/vibelog-app` for Linux amd64 and arm64.
+
+### Upgrading from 0.13.0
+
+* Back up PostgreSQL and the published-site storage before running migrations. This release removes V2 design data and pre-V3 release records, and queues their unreferenced artifacts for cleanup. A blog still pointing to a pre-V3 release returns 404 until it is published again. Restoring the old image alone cannot undo the schema and data changes ([upgrade runbook](https://github.com/EastSun5566/vibelog/blob/v0.14.0/packages/infra/RUNBOOK.md#retiring-v2-data), [#108](https://github.com/EastSun5566/vibelog/pull/108), [#114](https://github.com/EastSun5566/vibelog/pull/114), [#116](https://github.com/EastSun5566/vibelog/pull/116)).
+* Existing Compose installs that store published sites in MinIO should retain their object store and data when upgrading. The filesystem example uses a new storage location ([#110](https://github.com/EastSun5566/vibelog/pull/110)).
+
 ## [0.13.0](https://github.com/EastSun5566/vibelog/compare/v0.12.0...v0.13.0) (2026-12-01)
 
 ### Features
