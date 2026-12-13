@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const url = process.env.TEST_DATABASE_URL;
 const migrations = fileURLToPath(new URL('../src/drizzle', import.meta.url));
 const RETIREMENT = 12;
+const PRE_V3_RELEASES = 14;
 
 /** A copy of the migrations up to, but not including, the one at `index`. */
 async function migrationsBefore(directory: string, index: number): Promise<void> {
@@ -152,8 +153,11 @@ describe.skipIf(!url)('0012_retire_v2_design and 0013_drop_v2_design', () => {
     expect(await query(`SELECT count(*)::int AS n FROM published_releases`)).toEqual([{ n: 2 }]);
   });
 
-  it('drops the V2 tables and columns, and the releases from before V3 keep serving', async () => {
-    await migrate(drizzle(pool), { migrationsFolder: migrations });
+  it('drops the V2 tables and columns, and keeps the releases from before V3', async () => {
+    const throughDrop = await mkdtemp(join(tmpdir(), 'vibelog-migrations-'));
+    await migrationsBefore(throughDrop, PRE_V3_RELEASES);
+    await migrate(drizzle(pool), { migrationsFolder: throughDrop });
+    await rm(throughDrop, { recursive: true, force: true });
 
     const tables = await query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
@@ -174,5 +178,129 @@ describe.skipIf(!url)('0012_retire_v2_design and 0013_drop_v2_design', () => {
     expect(
       await query(`SELECT draft_artifact_id FROM profile_previews WHERE id = $1`, [id.v3Preview]),
     ).toEqual([{ draft_artifact_id: id.v3Preview }]);
+  });
+});
+
+describe.skipIf(!url)('0014_drop_pre_v3_releases', () => {
+  const name = `vibelog_pre_v3_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  const admin = new Pool({ connectionString: url, max: 1 });
+  let pool: Pool;
+  let work: string;
+  const hash = 'a'.repeat(64);
+  const id = {
+    user: randomUUID(),
+    blog: randomUUID(),
+    v2Artifact: randomUUID(),
+    v3Artifact: randomUUID(),
+    contentArtifact: randomUUID(),
+    snapshot: randomUUID(),
+    design: randomUUID(),
+    v2Release: randomUUID(),
+    v3Release: randomUUID(),
+  };
+  const query = async <T>(text: string, values: unknown[] = []) =>
+    (await pool.query(text, values)).rows as T[];
+  const insertRelease = (values: Record<string, unknown>) => {
+    const columns = Object.keys(values);
+    return query(
+      `INSERT INTO published_releases (${columns.join(', ')})
+       VALUES (${columns.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
+      Object.values(values),
+    );
+  };
+  const v3Release = (releaseId: string) => ({
+    id: releaseId,
+    blog_id: id.blog,
+    artifact_id: id.v3Artifact,
+    snapshot: '{}',
+    engine_version: '1.0.0',
+    content_snapshot_id: id.snapshot,
+    design_revision_v3_id: id.design,
+    manifest_hash: hash,
+  });
+
+  beforeAll(async () => {
+    await admin.query(`CREATE DATABASE ${name}`);
+    const target = new URL(url ?? '');
+    target.pathname = `/${name}`;
+    pool = new Pool({ connectionString: target.href, max: 2 });
+    work = await mkdtemp(join(tmpdir(), 'vibelog-migrations-'));
+    await migrationsBefore(work, PRE_V3_RELEASES);
+    await migrate(drizzle(pool), { migrationsFolder: work });
+
+    await query(
+      `INSERT INTO "user" (id, name, email) VALUES ($1, 'Writer', 'writer@example.com')`,
+      [id.user],
+    );
+    await query(
+      `INSERT INTO blogs (id, user_id, username, hackmd_username, state)
+       VALUES ($1, $2, 'writer', 'writer', 'ready')`,
+      [id.blog, id.user],
+    );
+    await query(
+      `INSERT INTO artifacts (id, blog_id, kind, key_prefix, state) VALUES
+        ($1, $4, 'release', 'test/v2', 'ready'), ($2, $4, 'release', 'test/v3', 'ready'),
+        ($3, $4, 'content', 'test/content', 'ready')`,
+      [id.v2Artifact, id.v3Artifact, id.contentArtifact, id.blog],
+    );
+    await query(`INSERT INTO design_workspaces (hash, files, bytes) VALUES ($1, '{}', 0)`, [hash]);
+    await query(
+      `INSERT INTO design_revisions_v3 (id, blog_id, workspace_hash, engine_version, source)
+       VALUES ($1, $2, $3, '1.0.0', 'system')`,
+      [id.design, id.blog, hash],
+    );
+    await query(
+      `INSERT INTO content_snapshots (id, blog_id, snapshot_hash, artifact_id, schema_version, post_count)
+       VALUES ($1, $2, $3, $4, 1, 0)`,
+      [id.snapshot, id.blog, hash, id.contentArtifact],
+    );
+    // A release from before V3, and a V3 release recorded before sizes were (0010).
+    await insertRelease({ id: id.v2Release, blog_id: id.blog, artifact_id: id.v2Artifact });
+    await insertRelease({ ...v3Release(id.v3Release), active: true });
+
+    await migrate(drizzle(pool), { migrationsFolder: migrations });
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+    await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+    await admin.end();
+    if (work) await rm(work, { recursive: true, force: true });
+  });
+
+  it('deletes the releases from before V3 and hands their files to cleanup', async () => {
+    expect(
+      await query(`SELECT id, active, file_count, total_bytes FROM published_releases`),
+    ).toEqual([{ id: id.v3Release, active: true, file_count: 0, total_bytes: '0' }]);
+    const artifacts = await query<{ id: string; state: string }>(
+      `SELECT id, state FROM artifacts WHERE kind = 'release'`,
+    );
+    expect(Object.fromEntries(artifacts.map((row) => [row.id, row.state]))).toEqual({
+      [id.v2Artifact]: 'cleanup_pending',
+      [id.v3Artifact]: 'ready',
+    });
+  });
+
+  it('requires every V3 field on a release', async () => {
+    await expect(
+      insertRelease({ id: randomUUID(), blog_id: id.blog, artifact_id: id.v3Artifact }),
+    ).rejects.toMatchObject({ code: '23502' });
+    await expect(
+      insertRelease({
+        ...v3Release(randomUUID()),
+        file_count: 1,
+        total_bytes: 1,
+        manifest_hash: 'x',
+      }),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('leaves content_version for the next migration to drop', async () => {
+    expect(
+      await query(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_name = 'published_releases' AND column_name = 'content_version'`,
+      ),
+    ).toEqual([{ column_name: 'content_version' }]);
   });
 });
