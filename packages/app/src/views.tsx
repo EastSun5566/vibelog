@@ -160,11 +160,6 @@ export function agentPromptEntry(prompt: string, placement: 'guide' | 'editor' |
       </div>
       <div class="agent-prompt-footer">
         <output data-agent-copy-status aria-live="polite"></output>
-        {placement === 'guide' ? (
-          <a class="btn" data-variant="ghost" data-size="compact" href="/auth/login">
-            Use the editor
-          </a>
-        ) : null}
       </div>
     </>
   );
@@ -188,19 +183,23 @@ export function agentPromptEntry(prompt: string, placement: 'guide' | 'editor' |
   );
 }
 
-export function landingPage(appHostname: string, analytics?: AnalyticsDocumentConfig) {
+export function landingPage(appHost: string, analytics?: AnalyticsDocumentConfig) {
   return document(
     'Publish your HackMD as a blog',
     <section class="landing">
-      <header class="landing-hero">
+      <header>
         <h1>
           Keep writing in HackMD.
           <br />
           <em>Publish a real blog.</em>
         </h1>
-        <p class="landing-swap">
-          Go to <code>hackmd.io/@you</code>, change <code>hackmd.io</code> to{' '}
-          <code>{appHostname}</code>, and see the magic.
+        <p class="landing-intro">
+          To preview your blog, replace <code>hackmd.io</code> with <code>{appHost}</code> in your
+          public HackMD profile URL.
+        </p>
+        <p class="landing-example">
+          <code>hackmd.io/@you</code> <span aria-hidden="true">→</span>
+          <span class="visually-hidden">becomes</span> <code>{appHost}/@you</code>
         </p>
       </header>
     </section>,
@@ -316,7 +315,7 @@ export function loginPage(
 }
 
 export function guidePage(
-  appHostname: string,
+  appHost: string,
   session?: AppSession,
   analytics?: AnalyticsDocumentConfig,
   agentPrompt?: string,
@@ -325,57 +324,62 @@ export function guidePage(
     'Guide',
     <article class="guide">
       <header>
-        <h1>From HackMD to your own blog</h1>
-        <a class="btn" href={session ? '/dashboard' : '/auth/login'}>
-          {session ? 'Open your editor' : 'Start publishing'}
-        </a>
+        <h1>Publish a blog from HackMD</h1>
+        <p>Preview your public HackMD notes, then claim the blog to edit and publish it.</p>
+        {session ? <a href="/dashboard">Open dashboard</a> : null}
       </header>
       <section aria-labelledby="first-release">
-        <h2 id="first-release">Get started</h2>
+        <h2 id="first-release">Publish your first blog</h2>
         <ol>
           <li>
-            Open <code>{appHostname}/@you</code> to see your blog.
+            Replace <code>hackmd.io</code> with <code>{appHost}</code> in your public profile URL.
+            For example, <code>hackmd.io/@you</code> becomes <code>{appHost}/@you</code>.
           </li>
           <li>
-            Select <strong>Make it yours</strong>, sign in and confirm your HackMD account with a
-            temporary API token.
+            Select <strong>Claim this blog</strong> and sign in. Use a HackMD API token to verify
+            ownership and create a private draft.
           </li>
-          <li>Choose articles and set the blog details.</li>
           <li>
-            Design it in the Studio: edit the templates and styles, or ask the AI for a new look,
-            and preview every page. Publish when the draft is ready.
+            Choose which articles to include on the dashboard. Select <strong>Open Studio</strong>{' '}
+            to edit the design or ask AI to change it. Preview and save your changes.
+          </li>
+          <li>
+            Return to the dashboard and select <strong>Publish first release</strong> to make the
+            blog public.
           </li>
         </ol>
         <p>VibeLog imports only public, published HackMD notes.</p>
-        {agentPrompt ? (
-          <>
-            <p>To use a coding agent instead, give it this prompt.</p>
-            {agentPromptEntry(agentPrompt, 'guide')}
-          </>
-        ) : null}
       </section>
       <section aria-labelledby="updates">
-        <h2 id="updates">Update and publish</h2>
+        <h2 id="updates">Update or restore your blog</h2>
         <p>
-          Select <strong>Sync now</strong> to refresh articles in your private draft, then publish
-          from the editor. If a sync fails, your draft and live site stay as they were.{' '}
-          <strong>Release history</strong> restores an earlier live version without changing the
-          draft.
+          On the dashboard, select <strong>Sync now</strong> to update articles in your private
+          draft. Review the draft, then select <strong>Publish changes</strong> to update the public
+          site.
+        </p>
+        <p>
+          To restore an earlier live version, open <strong>Release history</strong> and select{' '}
+          <strong>Restore live</strong> next to that version. This keeps your current draft.
         </p>
       </section>
       <section aria-labelledby="blog-features">
-        <h2 id="blog-features">Design and built-in features</h2>
-        <p>Every blog includes search, RSS, a sitemap, llms.txt, and per-post Markdown.</p>
+        <h2 id="blog-features">Design and blog features</h2>
         <p>
-          AI chooses the layout, typography, colors and spacing. VibeLog checks the design and
-          builds the pages, search and feeds itself.
+          Public previews use the default design. After you claim the blog, use the Studio to edit
+          the templates and styles or ask AI to change the design.
         </p>
         <p>
-          AI sees your blog details, content statistics, saved design and prompt, not full articles.
-          For a <code>/@you</code> preview, it also reads the titles, tags and first 300 characters
-          of your 12 newest public notes.
+          Every published blog includes search, RSS, a sitemap, <code>llms.txt</code>, and a
+          Markdown copy of each post.
         </p>
       </section>
+      {agentPrompt ? (
+        <section aria-labelledby="coding-agent">
+          <h2 id="coding-agent">Use a coding agent</h2>
+          <p>Give your coding agent this prompt to set up or update your blog.</p>
+          {agentPromptEntry(agentPrompt, 'guide')}
+        </section>
+      ) : null}
     </article>,
     session,
     Boolean(agentPrompt),
@@ -556,7 +560,7 @@ export function onboardingPage(
   session: AppSession,
   blog: BlogRecord | null,
   operation: OperationRecord | null,
-  appHostname: string,
+  appOrigin: URL,
   options: { deleted?: boolean; deletionError?: DeletionError } = {},
 ) {
   const failed = blog?.state === 'failed' ? blog.lastError : null;
@@ -614,8 +618,8 @@ export function onboardingPage(
                 hidden
               ></span>
               <p class="field-preview" id="blog-address-preview">
-                <span data-blog-hostname data-host-suffix={appHostname}>
-                  {blog.username}.{appHostname}
+                <span data-blog-hostname data-host-suffix={appOrigin.host}>
+                  {blog.username}.{appOrigin.host}
                 </span>
               </p>
             </div>
@@ -669,7 +673,7 @@ export function onboardingPage(
                 aria-describedby="hackmd-claim-hint"
               />
               <p class="field-preview" id="hackmd-claim-hint">
-                hackmd.io/@you becomes {appHostname}/@you
+                hackmd.io/@you becomes {appOrigin.host}/@you
               </p>
             </div>
             <button class="btn" type="submit">
@@ -689,7 +693,7 @@ export function onboardingPage(
             <DeletionForms
               session={session}
               blog={blog}
-              appHostname={appHostname}
+              appHostname={appOrigin.hostname}
               error={options.deletionError}
             />
           </div>
@@ -708,7 +712,7 @@ interface DashboardPageInput {
   published: PublishedReleaseRecord | null;
   releases: PublishedReleaseRecord[];
   publicUrl: string;
-  appHostname: string;
+  appOrigin: URL;
   operation?: OperationRecord | null;
   deletionError?: DeletionError;
   agentPrompt?: string;
@@ -876,7 +880,7 @@ export function dashboardPage(input: DashboardPageInput) {
               {publication.label}
             </span>
             <span class="preview-address">
-              {blog.username}.{input.appHostname}
+              {blog.username}.{input.appOrigin.host}
             </span>
           </div>
           {published ? (
@@ -1219,7 +1223,7 @@ export function dashboardPage(input: DashboardPageInput) {
             <DeletionForms
               session={input.session}
               blog={blog}
-              appHostname={input.appHostname}
+              appHostname={input.appOrigin.hostname}
               error={input.deletionError}
             />
           </div>
@@ -1321,11 +1325,11 @@ export function profilePreviewPage(view: ProfilePreviewView, analytics?: Analyti
     >
       <header class="profile-preview-bar">
         <p>
-          A preview built from <a href={`https://hackmd.io/${handle}`}>{handle}</a>&rsquo;s public
-          HackMD notes. Not published by the author.
+          Preview of <a href={`https://hackmd.io/${handle}`}>{handle}</a>&rsquo;s public HackMD
+          notes. The author hasn’t published this blog.
         </p>
         <a class="btn" data-size="compact" href={view.claimUrl} data-analytics-event="claim_start">
-          Make it yours
+          Claim this blog
         </a>
       </header>
       {view.state === 'ready' && view.frameUrl ? (
@@ -1335,7 +1339,7 @@ export function profilePreviewPage(view: ProfilePreviewView, analytics?: Analyti
           title={`Blog preview for ${handle}`}
         ></iframe>
       ) : (
-        <section class="profile-preview-status card" aria-live="polite">
+        <section class="profile-preview-status" aria-live="polite">
           <h1>
             {pending
               ? `Building ${handle}`
@@ -1346,13 +1350,14 @@ export function profilePreviewPage(view: ProfilePreviewView, analytics?: Analyti
           {pending ? (
             <>
               <progress aria-label="Building the preview"></progress>
-              <p>{view.stage ?? 'Waiting to start'}</p>
+              <p>{view.stage ?? 'Waiting to start'}. This page updates automatically.</p>
             </>
           ) : (
             <p>
               {view.state === 'limited'
-                ? 'Try again in a few minutes.'
-                : (view.message ?? 'Try again later.')}
+                ? 'Try opening this preview again later.'
+                : (view.message ??
+                  'Check that the HackMD profile has public, published notes and try again later.')}
             </p>
           )}
         </section>
@@ -1371,7 +1376,7 @@ export interface ClaimView {
   state: 'verify' | 'confirm' | 'other-blog' | 'claimed';
   /** The viewer already has a blog, for example one connected to this name before verification. */
   hasBlog?: boolean;
-  appHostname: string;
+  appHost: string;
   handle?: string;
   language?: string;
   error?: string;
@@ -1382,12 +1387,12 @@ export function claimPage(session: AppSession, view: ClaimView) {
   const handle = `@${view.name}`;
   const action = `/@${encodeURIComponent(view.name)}/edit`;
   return document(
-    `Make ${handle} yours`,
-    <section class="auth-shell card">
+    `Claim ${handle}`,
+    <section class="auth-shell claim-shell">
       <header>
         <h1>
           {view.state === 'verify'
-            ? `Make ${handle} yours`
+            ? `Claim ${handle}`
             : view.state === 'confirm'
               ? `Confirm ${handle} is yours`
               : view.state === 'claimed'
@@ -1425,17 +1430,6 @@ export function claimPage(session: AppSession, view: ClaimView) {
                 <section>{view.error}</section>
               </div>
             ) : null}
-            <ol class="claim-steps">
-              <li>
-                In HackMD, open{' '}
-                <a href="https://hackmd.io/settings#api" target="_blank" rel="noreferrer">
-                  Settings → API
-                </a>{' '}
-                and create a token. For a team, the team owner creates it.
-              </li>
-              <li>Paste it below. VibeLog uses it once and never stores it.</li>
-              <li>Delete the token in HackMD afterwards.</li>
-            </ol>
             <form class="stack" method="post" action={action}>
               <input type="hidden" name="csrfToken" value={session.csrfToken} />
               <div class="field">
@@ -1449,8 +1443,19 @@ export function claimPage(session: AppSession, view: ClaimView) {
                   maxlength={512}
                   autocomplete="off"
                   spellcheck={false}
-                  aria-describedby={view.error ? 'claim-error' : undefined}
+                  aria-describedby={
+                    view.error ? 'hackmd-token-help claim-error' : 'hackmd-token-help'
+                  }
                 />
+                <p id="hackmd-token-help">
+                  Create a token in{' '}
+                  <a href="https://hackmd.io/settings#api" target="_blank" rel="noreferrer">
+                    HackMD API settings
+                  </a>{' '}
+                  and paste it here. For a team, ask its owner to claim the blog. VibeLog uses the
+                  token to verify ownership without storing it. Delete it in HackMD after
+                  verification.
+                </p>
               </div>
               {view.state === 'verify' ? (
                 <>
@@ -1471,8 +1476,8 @@ export function claimPage(session: AppSession, view: ClaimView) {
                       aria-describedby="blog-address-preview"
                     />
                     <p class="field-preview" id="blog-address-preview">
-                      <span data-blog-hostname data-host-suffix={view.appHostname}>
-                        {view.handle ?? 'your-name'}.{view.appHostname}
+                      <span data-blog-hostname data-host-suffix={view.appHost}>
+                        {view.handle ?? 'your-name'}.{view.appHost}
                       </span>
                     </p>
                   </div>
@@ -1484,7 +1489,7 @@ export function claimPage(session: AppSession, view: ClaimView) {
                 </>
               ) : null}
               <button class="btn" type="submit">
-                {view.state === 'verify' ? 'Verify and open the editor' : 'Confirm and continue'}
+                {view.state === 'verify' ? 'Verify and create a draft' : 'Verify HackMD account'}
               </button>
             </form>
           </>

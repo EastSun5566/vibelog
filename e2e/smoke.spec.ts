@@ -102,11 +102,11 @@ async function requestMagicLink(
 /** Claims a HackMD profile through /@name/edit; the fixture accepts the token "token-for-<name>". */
 async function claimBlog(page: Page, hackmd: string, handle: string, language = 'en') {
   await page.goto(`/@${hackmd}/edit`);
-  await expect(page.getByRole('heading', { name: `Make @${hackmd} yours` })).toBeVisible();
+  await expect(page.getByRole('heading', { name: `Claim @${hackmd}` })).toBeVisible();
   await page.getByLabel(`HackMD API token for @${hackmd}`).fill(`token-for-${hackmd}`);
   await page.getByLabel('Blog address').fill(handle);
   await page.getByLabel('Blog language').fill(language);
-  await page.getByRole('button', { name: 'Verify and open the editor' }).click();
+  await page.getByRole('button', { name: 'Verify and create a draft' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
 }
 
@@ -184,7 +184,7 @@ async function openDisclosure(page: Page, key: string): Promise<void> {
 test('publishes a fixture HackMD blog through the complete local stack', async ({
   page,
   request,
-}) => {
+}, testInfo) => {
   test.setTimeout(480_000);
   const browserErrors: string[] = [];
   const searchErrors: string[] = [];
@@ -215,14 +215,20 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   expect(logoResponse.headers()['content-type']).toContain('image/svg+xml');
 
   const landingResponse = await page.goto('/');
+  const appUrl = new URL(page.url());
   expect(landingResponse?.headers()['content-security-policy']).toContain("script-src 'nonce-");
   expect(landingResponse?.headers()['content-security-policy']).toContain("'strict-dynamic'");
   expect(landingResponse?.headers()['content-security-policy']).toContain(
     'https://*.google-analytics.com',
   );
-  await expect(page.getByRole('heading', { name: /Keep writing in HackMD/ })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Keep writing in HackMD. Publish a real blog.' }),
+  ).toBeVisible();
   await expect(page.locator('.app-brand img')).toHaveAttribute('src', '/assets/logo.svg');
-  await expect(page.getByText('and see the magic')).toBeVisible();
+  await expect(page.locator('.landing-example code')).toHaveText([
+    'hackmd.io/@you',
+    `${appUrl.host}/@you`,
+  ]);
   await expect(page.getByRole('button', { name: 'Copy agent prompt' })).toHaveCount(0);
   // Agent discovery documents are public, typed and cacheable on the app origin.
   const discovery = {
@@ -255,7 +261,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(sourceLink).toHaveAttribute('href', 'https://github.com/EastSun5566/vibelog');
   await expect(sourceLink).toHaveAttribute('target', '_blank');
   await expect(sourceLink).toHaveAttribute('rel', 'noreferrer');
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 320, height: 820 });
   await expectNoHorizontalOverflow(page);
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
@@ -272,6 +278,18 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.getByRole('button', { name: 'Analytics settings' }).click();
   await analyticsConsent.getByRole('button', { name: 'Allow', exact: true }).click();
   await expect.poll(() => analyticsScriptRequests).toBe(1);
+  await page.screenshot({ path: testInfo.outputPath('landing-desktop.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('landing-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = '2';
+  });
+  await expectNoHorizontalOverflow(page);
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = '';
+  });
   // gtag.js ignores array commands, so a page view is only sent for Arguments objects.
   expect(
     await page.evaluate(() =>
@@ -290,13 +308,16 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect.poll(() => analyticsScriptRequests).toBe(2);
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
-  await expect(page.getByText('Design it in the Studio', { exact: false })).toBeVisible();
+  await expect(page.locator('#first-release')).toHaveText('Publish your first blog');
   await page.setViewportSize({ width: 1280, height: 720 });
 
   const magicLink = await requestMagicLink(page, request, mailpitUrl, 'writer@example.com');
   const analyticsRequestsBeforeSignIn = analyticsScriptRequests;
   await page.goto(magicLink);
   await expect(page).toHaveURL(/\/onboarding$/u);
+  await expect(page.locator('#hackmd-claim-hint')).toHaveText(
+    `hackmd.io/@you becomes ${appUrl.host}/@you`,
+  );
   await expect(page.locator('[data-analytics-loader]')).toHaveCount(0);
   expect(analyticsScriptRequests).toBe(analyticsRequestsBeforeSignIn);
   // A new writer starts from their HackMD username and confirms it on /@name/edit.
@@ -306,18 +327,27 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
   await expect(page.getByLabel('Blog address')).toHaveCSS('font-size', '16px');
+  await page.screenshot({ path: testInfo.outputPath('claim-mobile.png'), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = '2';
+  });
+  await expectNoHorizontalOverflow(page);
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = '';
+  });
   await expect(page.getByLabel('Blog address')).toHaveValue('alice-hackmd');
   await page.getByLabel('Blog address').fill('alice');
-  await expect(page.locator('[data-blog-hostname]')).toHaveText(/alice\./u);
+  await expect(page.locator('[data-blog-hostname]')).toHaveText(`alice.${appUrl.host}`);
   await expect(page.locator('#language-suggestions option')).toHaveCount(12);
   await page.getByLabel('Blog language').fill('en-US');
   await page.getByLabel('HackMD API token for @alice-hackmd').fill('token-for-alice-hackmd');
-  await page.getByRole('button', { name: 'Verify and open the editor' }).click();
+  await page.getByRole('button', { name: 'Verify and create a draft' }).click();
 
   // The dashboard: design, content and publishing, with the first sync running or done.
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('heading', { name: "Alice Writer's blog" })).toBeVisible();
+  await expect(page.locator('.preview-address')).toHaveText(`alice.${appUrl.host}`);
   for (const [id, name] of [
     ['design-title', 'Design'],
     ['content-title', 'Content'],
@@ -336,7 +366,6 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
   await page.setViewportSize({ width: 1280, height: 720 });
-  const appUrl = new URL(page.url());
   const publicSiteUrl = `${appUrl.protocol}//alice.${appUrl.host}`;
   const publishDestination = page.locator('#publish .publish-destination');
   await expect(publishDestination).toHaveText(publicSiteUrl);
@@ -363,6 +392,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
 
   // Publish, then read the live blog on its own host.
   await publishFromDashboard(page, 'Publish first release');
+  await expect(page.locator('.preview-address')).toHaveText(`alice.${appUrl.host}`);
   await expect(publishDestination.getByRole('link')).toHaveAttribute('href', publicSiteUrl);
   const exported = await page.request.get('/api/export');
   expect(exported.status()).toBe(200);
@@ -456,7 +486,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.goto('/@alice-zh-hackmd/edit');
   await page.getByLabel('HackMD API token for @alice-zh-hackmd').fill('token-for-alice-zh-hackmd');
   await page.getByLabel('Blog address').fill('alice');
-  await page.getByRole('button', { name: 'Verify and open the editor' }).click();
+  await page.getByRole('button', { name: 'Verify and create a draft' }).click();
   await expect(page.getByRole('alert')).toContainText('That blog address is taken.');
   await expect(page).toHaveURL(/\/@alice-zh-hackmd\/edit$/u);
   await claimBlog(page, 'alice-zh-hackmd', 'alice-zh', 'zh-Hant');
@@ -472,12 +502,12 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
 
   await page.goto(`${appUrl.origin}/dashboard`);
   await openDisclosure(page, 'danger-zone');
-  const deleteBlogConfirmation = page.getByLabel(/Type alice-zh\..+ to confirm/u);
-  await deleteBlogConfirmation.fill('wrong.example.com');
+  const deleteBlogConfirmation = page.getByLabel(`Type ${secondPublicUrl.hostname} to confirm`);
+  await deleteBlogConfirmation.fill(secondPublicUrl.host);
   await page.getByRole('button', { name: 'Delete blog' }).click();
   await expect(page.getByText('Confirmation did not match. Nothing was deleted.')).toBeVisible();
   await openDisclosure(page, 'danger-zone');
-  await page.getByLabel(/Type alice-zh\..+ to confirm/u).fill(`alice-zh.${appUrl.hostname}`);
+  await deleteBlogConfirmation.fill(secondPublicUrl.hostname);
   await page.getByRole('button', { name: 'Delete blog' }).click();
   await expect(page).toHaveURL(/\/onboarding\?deleted=1$/u);
   await expect(page.getByText('Your previous blog was deleted.')).toBeVisible();
@@ -514,7 +544,7 @@ test('agent primary entry supports copy, fallback, keyboard and no JavaScript', 
   await page.goto('/guide');
   const prompt = page.getByLabel('Agent prompt');
   const button = page.getByRole('button', { name: 'Copy agent prompt' });
-  const editorLink = page.getByRole('link', { name: 'Use the editor' });
+  const agentSection = page.getByRole('region', { name: 'Use a coding agent' });
   await expect(prompt).toBeVisible();
   await expect(prompt).toHaveJSProperty('readOnly', true);
   await expect(button).toBeVisible();
@@ -523,7 +553,7 @@ test('agent primary entry supports copy, fallback, keyboard and no JavaScript', 
   await page.screenshot({ path: testInfo.outputPath('agent-entry-desktop.png'), fullPage: true });
   // The prompt sits below the fold in the guide and focus may scroll it, so compare page offsets.
   const pageBox = () =>
-    editorLink.evaluate((node) => {
+    agentSection.evaluate((node) => {
       const box = node.getBoundingClientRect();
       return { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height };
     });
@@ -567,10 +597,12 @@ test('agent primary entry supports copy, fallback, keyboard and no JavaScript', 
   await expect(button).toBeVisible();
   await page.goto('/guide');
   await expect(page.locator('.guide h2')).toHaveText([
-    'Get started',
-    'Update and publish',
-    'Design and built-in features',
+    'Publish your first blog',
+    'Update or restore your blog',
+    'Design and blog features',
+    'Use a coding agent',
   ]);
+  await page.setViewportSize({ width: 320, height: 820 });
   await expectNoHorizontalOverflow(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
@@ -590,10 +622,22 @@ test('agent primary entry supports copy, fallback, keyboard and no JavaScript', 
   });
   try {
     const native = await noJs.newPage();
-    await native.goto('/guide');
-    await expect(native.getByLabel('Agent prompt')).toBeVisible();
-    await expect(native.getByLabel('Agent prompt')).toContainText(`@vibelog/cli@${CLI_VERSION}`);
-    await native.getByRole('link', { name: 'Use the editor' }).click();
+    await native.goto('/');
+    await expect(
+      native.getByRole('heading', { name: 'Keep writing in HackMD. Publish a real blog.' }),
+    ).toBeVisible();
+    await native.getByRole('link', { name: 'Guide' }).click();
+    const nativePrompt = native.getByLabel('Agent prompt');
+    await expect(nativePrompt).toBeVisible();
+    await expect(nativePrompt).toContainText(`@vibelog/cli@${CLI_VERSION}`);
+    await nativePrompt.click();
+    await nativePrompt.press('ControlOrMeta+a');
+    expect(
+      await nativePrompt.evaluate(
+        (node: HTMLTextAreaElement) => node.selectionEnd - node.selectionStart,
+      ),
+    ).toBe((await nativePrompt.inputValue()).length);
+    await native.getByRole('link', { name: 'Sign in' }).click();
     await expect(native.getByLabel('Email')).toBeVisible();
   } finally {
     await noJs.close();
@@ -1169,6 +1213,7 @@ test('browser-approved agent publishes its first release through the CLI', async
 });
 
 test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog', async ({
+  browser,
   page,
   request,
 }) => {
@@ -1184,7 +1229,20 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   await expect(frame).toBeVisible({ timeout: 200_000 });
   const src = await frame.getAttribute('src');
   expect(src).toMatch(/^http:\/\/try-[0-9a-f]{12}\./u);
-  await expect(page.getByRole('link', { name: 'Make it yours' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Claim this blog' })).toBeVisible();
+  await expect(page.locator('.profile-preview-bar')).toContainText(
+    'The author hasn’t published this blog.',
+  );
+  await page.setViewportSize({ width: 320, height: 820 });
+  await expectNoHorizontalOverflow(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = '2';
+  });
+  await expectNoHorizontalOverflow(page);
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = '';
+  });
   await expect(
     page.frameLocator('iframe.profile-preview-frame').getByRole('link').first(),
   ).toBeVisible();
@@ -1195,7 +1253,7 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   expect(site?.headers()['x-robots-tag']).toBe('noindex, nofollow');
   expect(site?.headers()['content-security-policy']).toContain('frame-ancestors');
 
-  // Make it yours: a visitor who signs in through the button is asked to prove the HackMD account.
+  // A visitor who signs in through the claim link is asked to prove the HackMD account.
   const mailpitUrl = process.env.E2E_MAILPIT_URL;
   if (!mailpitUrl) throw new Error('E2E_MAILPIT_URL is required');
   await page.route('https://www.googletagmanager.com/gtag/js**', (route) =>
@@ -1217,7 +1275,7 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   expect((await gaCommands()).join()).toContain('/@name');
   expect((await gaCommands()).join()).toContain('"page_title":"@name on VibeLog');
   expect((await gaCommands()).join()).not.toContain('preview-hackmd');
-  const claim = page.getByRole('link', { name: 'Make it yours' });
+  const claim = page.getByRole('link', { name: 'Claim this blog' });
   await claim.evaluate((link) => {
     link.addEventListener(
       'click',
@@ -1241,4 +1299,40 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   await page.goto(magicLink);
   await expect(page).toHaveURL(/\/@preview-hackmd\/edit$/u);
   await expect(page.getByLabel('HackMD API token for @preview-hackmd')).toBeVisible();
+
+  const noJs = await browser.newContext({
+    javaScriptEnabled: false,
+    baseURL: process.env.E2E_APP_ORIGIN,
+    storageState: await page.context().storageState(),
+    viewport: { width: 320, height: 820 },
+  });
+  try {
+    const native = await noJs.newPage();
+    await native.goto('/@preview-hackmd/edit');
+    await expectNoHorizontalOverflow(native);
+    await expect(native.locator('[data-blog-hostname]')).toHaveText(
+      `preview-hackmd.${new URL(native.url()).host}`,
+    );
+    const token = native.getByLabel('HackMD API token for @preview-hackmd');
+    await expect(token).toHaveAccessibleDescription(/Delete it in HackMD after verification/u);
+    await token.focus();
+    await native.keyboard.press('Tab');
+    await expect(native.getByRole('link', { name: 'HackMD API settings' })).toBeFocused();
+    await token.fill('token-for-preview-hackmd');
+    await native.getByRole('button', { name: 'Verify and create a draft' }).click();
+    await expect(native).toHaveURL(/\/operations\/[\da-f-]+$/u);
+    await expect
+      .poll(
+        async () => {
+          await native.reload();
+          return native.locator('[data-operation-feedback]').getAttribute('data-state');
+        },
+        { timeout: 120_000 },
+      )
+      .toBe('succeeded');
+    await native.getByRole('link', { name: 'Back to editor' }).click();
+    await expect(native).toHaveURL(/\/dashboard(?:\?|$)/u);
+  } finally {
+    await noJs.close();
+  }
 });

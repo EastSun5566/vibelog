@@ -62,7 +62,7 @@ async function designBackground(page: Page, color: string): Promise<void> {
   await page.getByRole('tab', { name: 'Source' }).click();
   await page.getByRole('button', { name: 'styles/theme.css', exact: true }).click();
   await page.locator('.studio-editor .cm-content').click();
-  await page.keyboard.press('Control+End');
+  await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.insertText(`\nbody { background: ${color}; }\n`);
   // The preview session renders the unsaved buffer: the design is visible before it is saved.
   await expect.poll(() => previewBackground(page), { timeout: 30_000 }).toBe(color);
@@ -109,7 +109,7 @@ test('imports, designs, previews, publishes and restores a blog', async ({ page,
   await page.getByLabel(`HackMD API token for @${handle}`).fill(`token-for-${handle}`);
   await page.getByLabel('Blog address').fill(handle);
   await page.getByLabel('Blog language').fill('en');
-  await page.getByRole('button', { name: 'Verify and open the editor' }).click();
+  await page.getByRole('button', { name: 'Verify and create a draft' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('button', { name: 'Publish first release' })).toBeEnabled({
     timeout: 120_000,
