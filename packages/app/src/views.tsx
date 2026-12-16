@@ -560,7 +560,7 @@ export function onboardingPage(
   session: AppSession,
   blog: BlogRecord | null,
   operation: OperationRecord | null,
-  appHostname: string,
+  appOrigin: URL,
   options: { deleted?: boolean; deletionError?: DeletionError } = {},
 ) {
   const failed = blog?.state === 'failed' ? blog.lastError : null;
@@ -618,8 +618,8 @@ export function onboardingPage(
                 hidden
               ></span>
               <p class="field-preview" id="blog-address-preview">
-                <span data-blog-hostname data-host-suffix={appHostname}>
-                  {blog.username}.{appHostname}
+                <span data-blog-hostname data-host-suffix={appOrigin.host}>
+                  {blog.username}.{appOrigin.host}
                 </span>
               </p>
             </div>
@@ -673,7 +673,7 @@ export function onboardingPage(
                 aria-describedby="hackmd-claim-hint"
               />
               <p class="field-preview" id="hackmd-claim-hint">
-                hackmd.io/@you becomes {appHostname}/@you
+                hackmd.io/@you becomes {appOrigin.host}/@you
               </p>
             </div>
             <button class="btn" type="submit">
@@ -693,7 +693,7 @@ export function onboardingPage(
             <DeletionForms
               session={session}
               blog={blog}
-              appHostname={appHostname}
+              appHostname={appOrigin.hostname}
               error={options.deletionError}
             />
           </div>
@@ -712,7 +712,7 @@ interface DashboardPageInput {
   published: PublishedReleaseRecord | null;
   releases: PublishedReleaseRecord[];
   publicUrl: string;
-  appHostname: string;
+  appOrigin: URL;
   operation?: OperationRecord | null;
   deletionError?: DeletionError;
   agentPrompt?: string;
@@ -880,7 +880,7 @@ export function dashboardPage(input: DashboardPageInput) {
               {publication.label}
             </span>
             <span class="preview-address">
-              {blog.username}.{input.appHostname}
+              {blog.username}.{input.appOrigin.host}
             </span>
           </div>
           {published ? (
@@ -1223,7 +1223,7 @@ export function dashboardPage(input: DashboardPageInput) {
             <DeletionForms
               session={input.session}
               blog={blog}
-              appHostname={input.appHostname}
+              appHostname={input.appOrigin.hostname}
               error={input.deletionError}
             />
           </div>
@@ -1376,7 +1376,7 @@ export interface ClaimView {
   state: 'verify' | 'confirm' | 'other-blog' | 'claimed';
   /** The viewer already has a blog, for example one connected to this name before verification. */
   hasBlog?: boolean;
-  appHostname: string;
+  appHost: string;
   handle?: string;
   language?: string;
   error?: string;
@@ -1476,8 +1476,8 @@ export function claimPage(session: AppSession, view: ClaimView) {
                       aria-describedby="blog-address-preview"
                     />
                     <p class="field-preview" id="blog-address-preview">
-                      <span data-blog-hostname data-host-suffix={view.appHostname}>
-                        {view.handle ?? 'your-name'}.{view.appHostname}
+                      <span data-blog-hostname data-host-suffix={view.appHost}>
+                        {view.handle ?? 'your-name'}.{view.appHost}
                       </span>
                     </p>
                   </div>

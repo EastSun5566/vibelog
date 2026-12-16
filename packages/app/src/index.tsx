@@ -206,6 +206,7 @@ async function artifactResponse(
 }
 export function createApp(options: CreateAppOptions) {
   const config = options.config ?? loadAppConfig();
+  const appOrigin = new URL(config.appOrigin);
   const database = options.database ?? new AppDatabase(config.databaseUrl);
   const auth = createAuth(database, config, options.emailSender);
   const app = new Hono<AppEnv>();
@@ -529,7 +530,7 @@ export function createApp(options: CreateAppOptions) {
   app.get('/', async (c) =>
     (await readSession(c, auth, config))
       ? c.redirect('/dashboard')
-      : c.html(landingPage(new URL(config.appOrigin).host, analyticsDocument(c))),
+      : c.html(landingPage(appOrigin.host, analyticsDocument(c))),
   );
   const enqueuePreview = async (preview: ProfilePreviewRecord) => {
     if (!options.previewQueue) return;
@@ -660,7 +661,7 @@ export function createApp(options: CreateAppOptions) {
         name: preview?.hackmdUsername ?? name,
         state,
         hasBlog: Boolean(blog),
-        appHostname: config.appHostname,
+        appHost: appOrigin.host,
         handle: suggestedHandle(name),
         language: preview?.language ?? undefined,
       }),
@@ -692,7 +693,7 @@ export function createApp(options: CreateAppOptions) {
       name: preview?.hackmdUsername ?? name,
       state,
       hasBlog: Boolean(blog),
-      appHostname: config.appHostname,
+      appHost: appOrigin.host,
       handle: formValue(body, 'username')?.trim()
         ? formValue(body, 'username')
         : suggestedHandle(name),
@@ -877,7 +878,7 @@ export function createApp(options: CreateAppOptions) {
     const session = (await readSession(c, auth, config)) ?? undefined;
     return c.html(
       guidePage(
-        new URL(config.appOrigin).host,
+        appOrigin.host,
         session,
         session ? undefined : analyticsDocument(c),
         config.agentCliVersion
@@ -897,7 +898,7 @@ export function createApp(options: CreateAppOptions) {
     if (!blog && claim.success) return c.redirect(`/@${encodeURIComponent(claim.data)}/edit`);
     const operation = blog ? await database.getActiveOperation(blog.id, blog.userId) : null;
     return c.html(
-      onboardingPage(c.get('session'), blog, operation, config.appHostname, {
+      onboardingPage(c.get('session'), blog, operation, appOrigin, {
         deleted: c.req.query('deleted') === '1',
         deletionError: deletionError(c.req.query('deleteError')),
       }),
@@ -1254,7 +1255,7 @@ export function createApp(options: CreateAppOptions) {
         published,
         releases,
         publicUrl: siteUrl(config, blog.username),
-        appHostname: config.appHostname,
+        appOrigin,
         operation,
         deletionError: deletionError(c.req.query('deleteError')),
         agentPrompt: config.agentCliVersion

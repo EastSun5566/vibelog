@@ -168,6 +168,7 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     expect(page).toContain('Verify and create a draft');
     expect(page).toContain(`value="${previewNameKey(name)}"`);
     expect(page).toContain('value="zh-Hant"');
+    expect(page).toContain('data-host-suffix="localhost:3000"');
 
     const handle = previewNameKey(name);
     const wrongOwner = await claim(name, writer, {
@@ -175,7 +176,9 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
       username: handle,
     });
     expect(wrongOwner.status).toBe(403);
-    expect(await wrongOwner.text()).toContain('This token belongs to @someone');
+    const claimErrorPage = await wrongOwner.text();
+    expect(claimErrorPage).toContain('This token belongs to @someone');
+    expect(claimErrorPage).toContain(`${handle}.localhost:3000`);
     const rejected = await claim(name, writer, {
       hackmdToken: 'not-a-real-token',
       username: handle,
@@ -297,6 +300,10 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
       .set({ status: 'failed' })
       .where(eq(operations.id, operation.id));
     await database.db.update(blogs).set({ state: 'failed' }).where(eq(blogs.id, blog.id));
+    const retryPage = await (await app.request('/onboarding', { headers: cookie })).text();
+    expect(retryPage).toContain('data-host-suffix="localhost:3000"');
+    expect(retryPage).toContain(`${blog.username}.localhost:3000`);
+    expect(retryPage).toContain(`<strong>${blog.username}.localhost</strong> to confirm`);
     await expect(
       database.retryInitialSync(writer.userId, {
         username: previewNameKey(name),

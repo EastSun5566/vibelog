@@ -215,6 +215,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   expect(logoResponse.headers()['content-type']).toContain('image/svg+xml');
 
   const landingResponse = await page.goto('/');
+  const appUrl = new URL(page.url());
   expect(landingResponse?.headers()['content-security-policy']).toContain("script-src 'nonce-");
   expect(landingResponse?.headers()['content-security-policy']).toContain("'strict-dynamic'");
   expect(landingResponse?.headers()['content-security-policy']).toContain(
@@ -226,7 +227,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page.locator('.app-brand img')).toHaveAttribute('src', '/assets/logo.svg');
   await expect(page.locator('.landing-example code')).toHaveText([
     'hackmd.io/@you',
-    `${new URL(page.url()).host}/@you`,
+    `${appUrl.host}/@you`,
   ]);
   await expect(page.getByRole('button', { name: 'Copy agent prompt' })).toHaveCount(0);
   // Agent discovery documents are public, typed and cacheable on the app origin.
@@ -314,6 +315,9 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   const analyticsRequestsBeforeSignIn = analyticsScriptRequests;
   await page.goto(magicLink);
   await expect(page).toHaveURL(/\/onboarding$/u);
+  await expect(page.locator('#hackmd-claim-hint')).toHaveText(
+    `hackmd.io/@you becomes ${appUrl.host}/@you`,
+  );
   await expect(page.locator('[data-analytics-loader]')).toHaveCount(0);
   expect(analyticsScriptRequests).toBe(analyticsRequestsBeforeSignIn);
   // A new writer starts from their HackMD username and confirms it on /@name/edit.
@@ -334,7 +338,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   });
   await expect(page.getByLabel('Blog address')).toHaveValue('alice-hackmd');
   await page.getByLabel('Blog address').fill('alice');
-  await expect(page.locator('[data-blog-hostname]')).toHaveText(/alice\./u);
+  await expect(page.locator('[data-blog-hostname]')).toHaveText(`alice.${appUrl.host}`);
   await expect(page.locator('#language-suggestions option')).toHaveCount(12);
   await page.getByLabel('Blog language').fill('en-US');
   await page.getByLabel('HackMD API token for @alice-hackmd').fill('token-for-alice-hackmd');
@@ -343,6 +347,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   // The dashboard: design, content and publishing, with the first sync running or done.
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('heading', { name: "Alice Writer's blog" })).toBeVisible();
+  await expect(page.locator('.preview-address')).toHaveText(`alice.${appUrl.host}`);
   for (const [id, name] of [
     ['design-title', 'Design'],
     ['content-title', 'Content'],
@@ -361,7 +366,6 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
   await page.setViewportSize({ width: 1280, height: 720 });
-  const appUrl = new URL(page.url());
   const publicSiteUrl = `${appUrl.protocol}//alice.${appUrl.host}`;
   const publishDestination = page.locator('#publish .publish-destination');
   await expect(publishDestination).toHaveText(publicSiteUrl);
@@ -388,6 +392,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
 
   // Publish, then read the live blog on its own host.
   await publishFromDashboard(page, 'Publish first release');
+  await expect(page.locator('.preview-address')).toHaveText(`alice.${appUrl.host}`);
   await expect(publishDestination.getByRole('link')).toHaveAttribute('href', publicSiteUrl);
   const exported = await page.request.get('/api/export');
   expect(exported.status()).toBe(200);
@@ -497,12 +502,12 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
 
   await page.goto(`${appUrl.origin}/dashboard`);
   await openDisclosure(page, 'danger-zone');
-  const deleteBlogConfirmation = page.getByLabel(/Type alice-zh\..+ to confirm/u);
-  await deleteBlogConfirmation.fill('wrong.example.com');
+  const deleteBlogConfirmation = page.getByLabel(`Type ${secondPublicUrl.hostname} to confirm`);
+  await deleteBlogConfirmation.fill(secondPublicUrl.host);
   await page.getByRole('button', { name: 'Delete blog' }).click();
   await expect(page.getByText('Confirmation did not match. Nothing was deleted.')).toBeVisible();
   await openDisclosure(page, 'danger-zone');
-  await page.getByLabel(/Type alice-zh\..+ to confirm/u).fill(`alice-zh.${appUrl.hostname}`);
+  await deleteBlogConfirmation.fill(secondPublicUrl.hostname);
   await page.getByRole('button', { name: 'Delete blog' }).click();
   await expect(page).toHaveURL(/\/onboarding\?deleted=1$/u);
   await expect(page.getByText('Your previous blog was deleted.')).toBeVisible();
@@ -1305,6 +1310,9 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
     const native = await noJs.newPage();
     await native.goto('/@preview-hackmd/edit');
     await expectNoHorizontalOverflow(native);
+    await expect(native.locator('[data-blog-hostname]')).toHaveText(
+      `preview-hackmd.${new URL(native.url()).host}`,
+    );
     const token = native.getByLabel('HackMD API token for @preview-hackmd');
     await expect(token).toHaveAccessibleDescription(/Delete it in HackMD after verification/u);
     await token.focus();
