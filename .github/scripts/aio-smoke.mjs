@@ -76,7 +76,7 @@ try {
   await page.getByLabel(`HackMD API token for @${handle}`).fill(`token-for-${handle}`);
   await page.getByLabel('Blog address').fill(handle);
   await page.getByLabel('Blog language').fill('en');
-  await page.getByRole('button', { name: 'Verify and open the editor' }).click();
+  await page.getByRole('button', { name: 'Verify and create a draft' }).click();
   await page.waitForURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
   const publish = page.getByRole('button', { name: 'Publish first release' });
   await publish.waitFor({ timeout: 120_000 });
