@@ -164,7 +164,8 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     const page = await (
       await app.request(`/@${name}/edit`, { headers: { ...headers, Cookie: writer.cookie } })
     ).text();
-    expect(page).toContain(`Make @${name} yours`);
+    expect(page).toContain(`Claim @${name}`);
+    expect(page).toContain('Verify and create a draft');
     expect(page).toContain(`value="${previewNameKey(name)}"`);
     expect(page).toContain('value="zh-Hant"');
 

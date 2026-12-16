@@ -258,17 +258,20 @@ describe('agent design contract', () => {
     expect(html).toContain('<script type="module" src="/assets/client.js" nonce="test-csp-nonce">');
     expect(html).toContain('nonce="test-csp-nonce" data-analytics-loader');
   });
-  it('lands on the domain swap, with only the headline and one line of text', async () => {
+  it('keeps the slogan and shows a domain swap example for the configured host', async () => {
     const html = await htmlOf(landingPage('vibelog.org'));
     expect(html).toContain('Keep writing in HackMD.');
     expect(html).toContain('Publish a real blog.');
-    expect(html).toContain(
-      'Go to <code>hackmd.io/@you</code>, change <code>hackmd.io</code> to <code>vibelog.org</code>, and see the magic.',
+    expect(html).toContain('<code>hackmd.io/@you</code>');
+    expect(html).toContain('<code>vibelog.org/@you</code>');
+    expect(await htmlOf(landingPage('localhost:3000'))).toContain(
+      '<code>localhost:3000/@you</code>',
     );
     expect(html).not.toContain('data-copy-agent-prompt');
     expect(html).not.toContain('/assets/client.js');
     expect(html).toContain('aria-label="VibeLog source code on GitHub"');
-    expect(html).not.toContain('Start publishing');
+    expect(html).toContain('href="/guide"');
+    expect(html).toContain('href="/auth/login"');
   });
   it('keeps the agent prompt as a direct entry in the guide, with manual login and no-JS access', async () => {
     const html = await htmlOf(
@@ -280,8 +283,8 @@ describe('agent design contract', () => {
       ),
     );
     expect(html).toContain('Copy<span class="visually-hidden"> agent prompt</span>');
-    expect(html).toContain('Use the editor');
     expect(html).toContain('href="/auth/login"');
+    expect(html).toMatch(/id="blog-features"[\s\S]*id="coding-agent"[\s\S]*id="agent-prompt"/u);
     expect(html).toContain('readonly');
     expect(html).toContain('@vibelog/cli@1.0.0');
     expect(html).toContain('<textarea id="agent-prompt" readonly');
@@ -293,29 +296,30 @@ describe('agent design contract', () => {
     expect(html).not.toContain('auth-kicker');
     expect(html.match(/data-copy-agent-prompt/gu) ?? []).toHaveLength(1);
   });
-  it('keeps the guide concise without removing publishing or hosted AI boundaries', async () => {
+  it('explains first publish, updates and the default public preview', async () => {
     const html = await htmlOf(guidePage('vibelog.org'));
     expect(html.match(/<h2 /gu) ?? []).toHaveLength(3);
     for (const text of [
-      'Get started',
-      'Update and publish',
-      'Design and built-in features',
+      'id="first-release"',
+      'id="updates"',
+      'id="blog-features"',
       '<code>vibelog.org/@you</code>',
-      'Make it yours',
-      'temporary API token',
+      'Claim this blog',
+      'HackMD API token',
       'VibeLog imports only public, published HackMD notes',
-      'from the editor',
-      'restores an earlier live version',
-      'checks the design and',
-      'not full',
-      'first 300',
+      'Publish first release',
+      'Sync now',
+      'Publish changes',
+      'Restore live',
+      'Public previews use the default design',
       'RSS',
       'sitemap',
       'llms.txt',
-      'per-post Markdown',
+      'Markdown copy of each post',
     ]) {
       expect(html).toContain(text);
     }
+    expect(html).not.toContain('id="coding-agent"');
     expect(await htmlOf(guidePage('vibelog.org', session))).toContain('href="/dashboard"');
   });
   it('keeps the onboarding entry disabled unless an explicit stable CLI version is configured', async () => {

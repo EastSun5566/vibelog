@@ -529,7 +529,7 @@ export function createApp(options: CreateAppOptions) {
   app.get('/', async (c) =>
     (await readSession(c, auth, config))
       ? c.redirect('/dashboard')
-      : c.html(landingPage(config.appHostname, analyticsDocument(c))),
+      : c.html(landingPage(new URL(config.appOrigin).host, analyticsDocument(c))),
   );
   const enqueuePreview = async (preview: ProfilePreviewRecord) => {
     if (!options.previewQueue) return;
@@ -877,7 +877,7 @@ export function createApp(options: CreateAppOptions) {
     const session = (await readSession(c, auth, config)) ?? undefined;
     return c.html(
       guidePage(
-        config.appHostname,
+        new URL(config.appOrigin).host,
         session,
         session ? undefined : analyticsDocument(c),
         config.agentCliVersion

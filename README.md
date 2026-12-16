@@ -6,8 +6,6 @@
 
 [![CI](https://github.com/EastSun5566/vibelog/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/EastSun5566/vibelog/actions/workflows/ci.yml?query=branch%3Amain)
 [![GHCR image release](https://img.shields.io/github/v/release/EastSun5566/vibelog?label=GHCR%20image&logo=docker)](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app)
-[![npm CLI version](https://img.shields.io/npm/v/%40vibelog/cli?label=npm%20CLI&logo=npm)](https://www.npmjs.com/package/@vibelog/cli)
-[![MIT license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
 Keep writing in HackMD. Publish a real blog.
 
@@ -16,51 +14,40 @@ a sitemap, `llms.txt`, and a Markdown copy of each post.
 
 ## Publish a blog
 
-1. Open [VibeLog](https://vibelog.org) and enter your public HackMD username to preview a blog.
-2. Sign in and verify ownership to claim the blog. Choose which notes to include.
-3. Open the Studio to design your blog and preview every page, then select **Publish** on the
-   dashboard to make it public.
+1. Replace `hackmd.io` with `vibelog.org` in your public HackMD profile URL. For example,
+   `hackmd.io/@you` becomes `vibelog.org/@you`.
+2. Select **Claim this blog**, sign in, and verify ownership with a HackMD API token.
+3. Choose your articles on the dashboard and design your blog in the Studio. Return to the
+   dashboard and select **Publish first release** when your draft is ready.
 
-Sync to bring in changes from HackMD. Your live blog updates when you publish, and you can
-restore any earlier release from the dashboard.
-See the [writer guide](https://vibelog.org/guide) for more on drafts, design, and publishing.
-
-A design is a small set of templates and stylesheets. Edit them in the Studio, or ask the AI for
-a new look: it changes the files on your draft, and you see the result in the preview before you
-save. VibeLog checks every page and builds the pages, search index, and feeds when you publish.
-
-### Use a coding agent
-
-Select **Copy agent prompt** on [VibeLog](https://vibelog.org) and paste it into your coding agent.
-Approve the requested access in your browser. Your agent updates your draft and publishes only
-when you ask and have granted publishing access. See the [CLI guide](packages/cli/README.md).
+See the [writer guide](https://vibelog.org/guide) to update or restore your blog, or
+[set up a coding agent](https://vibelog.org/guide#coding-agent).
 
 ## Self-host VibeLog
 
 ### Try it in one container
 
-The `-aio` image runs PostgreSQL, the app and its worker in one container, with everything kept
-on one volume. Pick a version from the
-[image releases](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app):
+Run PostgreSQL, the app, and its worker in one container. This example uses the published
+`0.14.0-aio` tag. See the [image releases](https://github.com/EastSun5566/vibelog/pkgs/container/vibelog-app)
+for other versions.
 
 ```sh
 docker run -d --name vibelog --stop-timeout 30 -p 3000:3000 -v vibelog:/data \
-  ghcr.io/eastsun5566/vibelog-app:VERSION-aio
+  ghcr.io/eastsun5566/vibelog-app:0.14.0-aio
 ```
 
-Open `http://localhost:3000` and sign in with any email address. With no mail service set up, the
-sign-in link is written to the container log (`docker logs vibelog`): anyone who can read the log
-can sign in, so use this on your own machine only. Published blogs are served at
-`http://<address>.localhost:3000` and previews at `http://preview.localhost:3000`; browsers
-resolve `*.localhost` to your machine. Pass `-e OPENAI_API_KEY=…` (or another provider's key with
-`VIBELOG_AI_PROVIDER` and `VIBELOG_AI_MODEL`) to use the AI designer.
+Open `http://localhost:3000` and sign in with any email address. For local use, get the sign-in
+link with `docker logs vibelog`. Anyone with access to the log can use the link. Published blogs
+use `http://<address>.localhost:3000`, and Studio previews use `http://preview.localhost:3000`.
 
-To serve it on a domain, set `-e APP_ORIGIN=https://app.example.com`, put an HTTPS proxy in front
-that routes the app host, `preview.` and `*.` of it to port 3000, and set `RESEND_API_KEY`,
-`EMAIL_FROM` and `EMAIL_REPLY_TO` so sign-in links go by email. Back up the `/data` volume; it
-holds the database, the published sites and the generated secrets. `--stop-timeout 30` gives
-the processes time to stop cleanly; with Docker's default of 10 seconds, PostgreSQL may be killed
-and recover its log at the next start.
+For a public deployment, set `APP_ORIGIN=https://app.example.com`. Route `app.example.com`,
+`preview.app.example.com`, and `*.app.example.com` to port 3000 through an HTTPS proxy.
+Set `RESEND_API_KEY`, `EMAIL_FROM`, and `EMAIL_REPLY_TO` to send sign-in links by email.
+
+Back up the volume mounted at `/data`. It holds the database, published sites, and generated
+secrets. Keep `--stop-timeout 30` to give PostgreSQL time to stop cleanly. To enable the AI
+designer, pass `-e OPENAI_API_KEY=…` or configure another provider with `VIBELOG_AI_PROVIDER`,
+`VIBELOG_AI_MODEL`, and its API key.
 
 ### Run it with Compose
 
