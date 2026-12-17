@@ -83,6 +83,8 @@ describe('agent design contract', () => {
     ])
       expect(instructions).toContain(text);
     expect(instructions).not.toContain('/api/agent/v1');
+    // A changes_pending publication always itemizes its changes.
+    expect(instructions).not.toContain('Without `changes`');
     expect(instructions).not.toContain('IR');
     expect(onboardingPrompt('https://vibelog.org', '1.0.0')).toContain(
       'if I have no blog, ask only for my public HackMD username and send me to https://vibelog.org/@<username>/edit',
