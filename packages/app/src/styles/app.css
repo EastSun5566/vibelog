@@ -261,6 +261,9 @@ time { font-variant-numeric: tabular-nums; }
 .dashboard-more .agent-prompt-body { padding: 0 1rem 1rem; }
 
 [data-tab-panel][hidden] { display: none; }
+/* On the onboarding card the danger zone lines up with the card's own content. */
+.auth-shell .editor-disclosure.danger-zone > summary { padding-inline: 0; }
+.auth-shell .editor-disclosure.danger-zone > .disclosure-body { padding-inline: 0; }
 .deletion-actions { display: grid; gap: 1.5rem; }
 .deletion-action { display: grid; gap: 0.9rem; }
 .deletion-action p { margin: 0.25rem 0 0; }
