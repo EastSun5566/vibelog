@@ -56,7 +56,12 @@ export function document(
         <div class="app-shell">
           <header class="app-header">
             <a class="app-brand" href={session ? '/dashboard' : '/'}>
-              <img src="/assets/logo.svg" width="28" height="28" alt="" aria-hidden="true" />
+              <svg viewBox="0 0 128 128" width="28" height="28" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M64 34c-8 12-16 28-12 40 2 6 8 8 12 8s10-2 12-8c4-12-4-28-12-40Z"
+                />
+              </svg>
               <span>VibeLog</span>
             </a>
             <nav class="account-nav" aria-label={session ? 'Account' : 'Site'}>
@@ -358,8 +363,8 @@ export function guidePage(
           site.
         </p>
         <p>
-          To restore an earlier live version, open <strong>Release history</strong> and select{' '}
-          <strong>Restore live</strong> next to that version. This keeps your current draft.
+          To restore an earlier live version, open <strong>Releases</strong> on the dashboard and
+          select <strong>Restore live</strong> next to that version. This keeps your current draft.
         </p>
       </section>
       <section aria-labelledby="blog-features">
@@ -726,108 +731,75 @@ function isUpdatedOnAnotherUtcDate(publishedAt: string, updatedAt?: string): upd
   );
 }
 
-function PublicationArticles({
-  label,
-  posts,
-  variant,
-}: {
-  label: string;
-  posts: SyncedPostSummary[];
-  variant: 'added' | 'updated' | 'removed';
-}) {
-  if (posts.length === 0) return null;
+/** "3 min ago", "yesterday", "Mar 4": the dashboard says when, the tooltip says exactly when. */
+function RelativeTime({ value, now = Date.now() }: { value: string; now?: number }) {
+  const minutes = Math.round((now - Date.parse(value)) / 60_000);
+  const hours = Math.round(minutes / 60);
+  const days = Math.round(hours / 24);
+  const text =
+    minutes < 1
+      ? 'just now'
+      : minutes < 60
+        ? `${String(minutes)} min ago`
+        : hours < 24
+          ? `${String(hours)} ${hours === 1 ? 'hour' : 'hours'} ago`
+          : days === 1
+            ? 'yesterday'
+            : days < 14
+              ? `${String(days)} days ago`
+              : new Date(value).toLocaleDateString('en', {
+                  month: 'short',
+                  day: 'numeric',
+                  year: days > 300 ? 'numeric' : undefined,
+                });
   return (
-    <section class="publication-change-group">
-      <h4>
-        <span class="badge" data-variant={variant}>
-          {label} {posts.length}
-        </span>
-      </h4>
-      <ul>
-        {posts.map((post) => (
-          <li>{post.title}</li>
-        ))}
-      </ul>
-    </section>
+    <time datetime={value} title={new Date(value).toLocaleString('en')}>
+      {text}
+    </time>
   );
 }
 
-function PublicationSummary({
+function titlesOf(posts: SyncedPostSummary[]): string {
+  const shown = posts.slice(0, 2).map((post) => post.title);
+  const more = posts.length - shown.length;
+  return more > 0 ? `${shown.join(', ')} and ${String(more)} more` : shown.join(', ');
+}
+
+/** What publishing would change on the live site, in a few plain lines. */
+function ChangeSummary({
   blog,
   draft,
   published,
-  hasChanges,
 }: {
   blog: BlogRecord;
   draft: V3DraftRecord | null;
-  published: PublishedReleaseRecord | null;
-  hasChanges: boolean;
+  published: PublishedReleaseRecord;
 }) {
-  const designLabel = draftDesignLabel(draft);
   const diff = calculatePublicationDiff(blog, draft, published);
-  const articleChangeCount = diff.added.length + diff.updated.length + diff.removed.length;
-  if (diff.mode === 'tracked' && !hasChanges) return null;
-
+  const lines: { label: string; detail?: string }[] = [];
+  if (diff.added.length)
+    lines.push({ label: `${String(diff.added.length)} new`, detail: titlesOf(diff.added) });
+  if (diff.updated.length)
+    lines.push({ label: `${String(diff.updated.length)} updated`, detail: titlesOf(diff.updated) });
+  if (diff.removed.length)
+    lines.push({ label: `${String(diff.removed.length)} removed`, detail: titlesOf(diff.removed) });
+  if (diff.identityChanges.length)
+    lines.push({ label: 'Blog details', detail: diff.identityChanges.join(', ') });
+  if (diff.themeChanged) lines.push({ label: 'Design', detail: draftDesignLabel(draft) });
+  if (diff.rebuilt) lines.push({ label: 'Rebuilt', detail: 'imported again from HackMD' });
+  if (lines.length === 0) return <p>Your draft differs from the live site.</p>;
   return (
-    <section class="publication-summary" aria-label="Release changes">
-      {diff.mode === 'first' ? (
-        <>
-          <div class="publication-badges">
-            <span class="badge" data-variant="added">
-              {diff.includedCount} articles
-            </span>
-          </div>
-          <p>Design: {designLabel}</p>
-        </>
-      ) : null}
-      {diff.mode === 'tracked' ? (
-        <>
-          <div class="publication-badges" aria-label="Release change types">
-            {diff.added.length ? (
-              <span class="badge" data-variant="added">
-                Added {diff.added.length}
-              </span>
-            ) : null}
-            {diff.updated.length ? (
-              <span class="badge" data-variant="updated">
-                Updated {diff.updated.length}
-              </span>
-            ) : null}
-            {diff.removed.length ? (
-              <span class="badge" data-variant="removed">
-                Removed {diff.removed.length}
-              </span>
-            ) : null}
-            {diff.identityChanges.length ? (
-              <span class="badge" data-variant="neutral">
-                Blog details
-              </span>
-            ) : null}
-            {diff.themeChanged ? (
-              <span class="badge" data-variant="neutral">
-                Design
-              </span>
-            ) : null}
-            {diff.rebuilt ? (
-              <span class="badge" data-variant="neutral">
-                Draft rebuilt
-              </span>
-            ) : null}
-          </div>
-          {diff.themeChanged ? <p>Design: {designLabel}</p> : null}
-          {articleChangeCount ? (
-            <details class="publication-details">
-              <summary>Article changes ({articleChangeCount})</summary>
-              <div class="publication-change-list">
-                <PublicationArticles label="Added" posts={diff.added} variant="added" />
-                <PublicationArticles label="Updated" posts={diff.updated} variant="updated" />
-                <PublicationArticles label="Removed" posts={diff.removed} variant="removed" />
-              </div>
-            </details>
-          ) : null}
-        </>
-      ) : null}
-    </section>
+    <>
+      <p>Since you last published:</p>
+      <ul class="change-list">
+        {lines.map((line) => (
+          <li>
+            <strong>{line.label}</strong>
+            {line.detail ? <span> · {line.detail}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -842,16 +814,8 @@ export function dashboardPage(input: DashboardPageInput) {
     !published ||
     published.contentSnapshotId !== (draft?.contentSnapshotId ?? null) ||
     published.designRevisionV3Id !== (draft?.designRevisionId ?? null);
-  const publication = !published
-    ? { label: 'Not published', variant: 'pending' }
-    : hasChanges
-      ? { label: 'Unpublished changes', variant: 'pending' }
-      : { label: 'Live version is current', variant: 'live' };
-  const publishLabel = !published
-    ? 'Publish first release'
-    : hasChanges
-      ? 'Publish changes'
-      : 'Already current';
+  const state = !published ? 'draft' : hasChanges ? 'changes' : 'live';
+  const stateLabel = { draft: 'Draft', changes: 'Unpublished changes', live: 'Live' }[state];
   const identityOperation =
     input.operation?.type === 'sync' && syncOperationIntent(input.operation.payload) === 'identity'
       ? input.operation
@@ -866,82 +830,144 @@ export function dashboardPage(input: DashboardPageInput) {
       : undefined;
   const generationOperation =
     input.operation?.type === 'design_generation' ? input.operation : undefined;
+  const publishOperation = input.operation?.type === 'publish' ? input.operation : undefined;
   const includedPosts = blog.contentManifest?.filter((post) => post.included).length ?? 0;
+  const title = blog.title ?? blog.username;
+  const address = `${blog.username}.${input.appOrigin.host}`;
+  const liveLink = published ? (
+    <a
+      class="btn"
+      data-variant={hasChanges ? 'outline' : undefined}
+      href={input.publicUrl}
+      target="_blank"
+      rel="noreferrer"
+      data-focus-key={hasChanges ? undefined : 'publish'}
+    >
+      View live site <span aria-hidden="true">↗</span>
+    </a>
+  ) : null;
 
   return document(
     'Your blog',
     <>
       <p class="visually-hidden" aria-live="polite" data-page-status></p>
       <div class="dashboard" data-editor-root>
-        <header class="dashboard-header">
-          <div class="workspace-title-row">
-            <h1 class="workspace-title">{blog.title ?? blog.username}</h1>
-            <span class="badge" data-variant={publication.variant}>
-              {publication.label}
-            </span>
-            <span class="preview-address">
-              {blog.username}.{input.appOrigin.host}
-            </span>
-          </div>
-          {published ? (
-            <a
-              class="btn"
-              data-variant="outline"
-              data-size="compact"
-              href={input.publicUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              View live site <span aria-hidden="true">↗</span>
-            </a>
-          ) : null}
-          {blog.lastError ? (
-            <div class="alert" data-variant="destructive" role="alert">
-              <section>{blog.lastError}</section>
+        <section
+          class="workflow-section card dashboard-hero"
+          id="publish"
+          aria-labelledby="publish-title"
+          data-publication-state={state}
+        >
+          <span class="blog-mark" aria-hidden="true">
+            {Array.from(title)[0]?.toUpperCase()}
+          </span>
+          <div class="hero-body">
+            <div class="hero-title-row">
+              <h1 class="workspace-title">{title}</h1>
+              <span class="status-chip" data-state={state}>
+                {stateLabel}
+              </span>
             </div>
-          ) : null}
-        </header>
-
-        <section class="workflow-section" id="design" aria-labelledby="design-title">
-          <header class="workflow-heading">
-            <div>
-              <h2 id="design-title">Design</h2>
-            </div>
-          </header>
-          <div class="card workflow-card">
-            <section class="action-row">
-              <div>
-                <strong>{draftDesignLabel(draft)}</strong>
-                {draft?.design ? (
-                  <p class="muted">
-                    Saved{' '}
-                    <time datetime={draft.design.createdAt}>
-                      {new Date(draft.design.createdAt).toLocaleString('en')}
-                    </time>
-                  </p>
-                ) : null}
-                <p class="muted">
-                  Edit the templates and styles, preview every page, and ask the AI for a new look
-                  in the Studio.
+            <h2 id="publish-title" class="visually-hidden">
+              Publishing
+            </h2>
+            <p class="publish-destination">
+              {published ? (
+                <a href={input.publicUrl} target="_blank" rel="noreferrer">
+                  {address}
+                </a>
+              ) : (
+                address
+              )}
+            </p>
+            <div class="hero-summary">
+              {state === 'draft' ? (
+                <p>
+                  {draftReady
+                    ? 'Your blog is ready. Nobody can see it until you publish.'
+                    : 'Sync your HackMD articles to build the first draft.'}
                 </p>
+              ) : null}
+              {state === 'changes' && published ? (
+                <ChangeSummary blog={blog} draft={draft} published={published} />
+              ) : null}
+              {state === 'live' && published ? (
+                <p>
+                  Everything you see here is live. Published{' '}
+                  <RelativeTime value={published.createdAt} />.
+                </p>
+              ) : null}
+            </div>
+            {blog.lastError ? (
+              <div class="alert" data-variant="destructive" role="alert">
+                <section>{blog.lastError}</section>
               </div>
-              <a class="btn" href="/studio/" data-focus-key="studio">
-                Open Studio
-              </a>
-            </section>
-            {generationOperation ? <OperationOutput operation={generationOperation} /> : null}
+            ) : null}
+            {blog.hackmdVerifiedAt || !hasChanges ? null : (
+              <div class="alert" role="status">
+                <section>
+                  Confirm your HackMD account to publish.{' '}
+                  <a href={`/@${encodeURIComponent(blog.hackmdUsername)}/edit`}>
+                    Confirm @{blog.hackmdUsername}
+                  </a>
+                </section>
+              </div>
+            )}
+            {hasChanges ? (
+              <form class="hero-actions" method="post" action="/actions/publish" data-operation>
+                <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
+                <input type="hidden" name="expectedLiveId" value={published?.id ?? ''} />
+                <button
+                  class="btn"
+                  data-variant="publish"
+                  type="submit"
+                  data-publish-button
+                  data-focus-key="publish"
+                  disabled={!blog.hackmdVerifiedAt || !draftReady || busy}
+                >
+                  {published ? 'Publish changes' : 'Publish first release'}
+                </button>
+                {liveLink}
+                <OperationOutput operation={publishOperation} />
+              </form>
+            ) : (
+              <div class="hero-actions">{liveLink}</div>
+            )}
           </div>
         </section>
 
-        <section class="workflow-section" id="content" aria-labelledby="content-title">
-          <header class="workflow-heading">
-            <div>
-              <h2 id="content-title">Content</h2>
+        <div class="dashboard-grid">
+          <section class="workflow-section card panel" id="design" aria-labelledby="design-title">
+            <h2 id="design-title">Look &amp; feel</h2>
+            <div class="panel-body">
+              <strong>{draftDesignLabel(draft)}</strong>
+              <p class="muted">
+                {draft?.design ? (
+                  <>
+                    Saved <RelativeTime value={draft.design.createdAt} />.{' '}
+                  </>
+                ) : null}
+                Change templates and styles, or ask AI for a new look.
+              </p>
             </div>
-          </header>
-          <div class="card workflow-card">
-            <section class="action-row">
-              <div>
+            <div class="panel-actions">
+              <a class="btn" data-variant="outline" href="/studio/" data-focus-key="studio">
+                Open Studio
+              </a>
+            </div>
+            {generationOperation ? <OperationOutput operation={generationOperation} /> : null}
+          </section>
+
+          <section class="workflow-section card panel" id="content" aria-labelledby="content-title">
+            <h2 id="content-title">Articles</h2>
+            <div class="panel-body">
+              <strong>
+                {blog.contentManifest
+                  ? `${String(includedPosts)} of ${String(blog.contentManifest.length)} included`
+                  : 'Not synced yet'}
+              </strong>
+              <p class="muted">
+                From{' '}
                 <a
                   href={`https://hackmd.io/@${encodeURIComponent(blog.hackmdUsername)}`}
                   target="_blank"
@@ -950,41 +976,36 @@ export function dashboardPage(input: DashboardPageInput) {
                   @{blog.hackmdUsername} on HackMD
                 </a>
                 {blog.lastSyncedAt ? (
-                  <p class="muted">
-                    <time datetime={blog.lastSyncedAt}>
-                      {new Date(blog.lastSyncedAt).toLocaleString('en')}
-                    </time>
-                  </p>
+                  <>
+                    {' '}
+                    · synced <RelativeTime value={blog.lastSyncedAt} />
+                  </>
                 ) : null}
-              </div>
-              <form
-                class="compact-stack action-form"
-                method="post"
-                action="/actions/blog/sync"
-                data-operation
-                aria-busy={contentOperation ? 'true' : undefined}
+              </p>
+            </div>
+            <form
+              class="panel-actions"
+              method="post"
+              action="/actions/blog/sync"
+              data-operation
+              aria-busy={contentOperation ? 'true' : undefined}
+            >
+              <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
+              <button
+                class="btn"
+                data-variant="outline"
+                type="submit"
+                disabled={busy}
+                data-focus-key="sync"
               >
-                <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                <button
-                  class="btn"
-                  data-variant="outline"
-                  type="submit"
-                  disabled={busy}
-                  data-focus-key="sync"
-                >
-                  Sync now
-                </button>
-                <OperationOutput operation={contentOperation} />
-              </form>
-            </section>
-
+                Sync now
+              </button>
+              <OperationOutput operation={contentOperation} />
+            </form>
             {blog.contentManifest ? (
               <details class="editor-disclosure" data-disclosure-key="articles">
                 <summary>
-                  <span>Articles</span>
-                  <small>
-                    {includedPosts} of {blog.contentManifest.length} included
-                  </small>
+                  <span>Choose articles</span>
                 </summary>
                 <div class="disclosure-body">
                   <form
@@ -1050,126 +1071,65 @@ export function dashboardPage(input: DashboardPageInput) {
                 </div>
               </details>
             ) : null}
+          </section>
+        </div>
 
-            <details class="editor-disclosure" data-disclosure-key="blog-details">
+        <div class="card dashboard-more">
+          <details class="editor-disclosure" data-disclosure-key="blog-details">
+            <summary>
+              <span>Blog details</span>
+              <small>Title, description, language</small>
+            </summary>
+            <div class="disclosure-body">
+              <form
+                method="post"
+                action="/actions/blog/identity"
+                data-operation
+                aria-busy={identityOperation ? 'true' : undefined}
+              >
+                <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
+                <div class="field">
+                  <label for="blogTitle">Blog title</label>
+                  <input
+                    id="blogTitle"
+                    name="title"
+                    required
+                    minlength={1}
+                    maxlength={80}
+                    value={blog.title ?? ''}
+                    aria-errormessage="blog-title-error"
+                  />
+                  <span id="blog-title-error" class="validation-error">
+                    <span aria-hidden="true">!</span> Enter a title between 1 and 80 characters.
+                  </span>
+                </div>
+                <div class="field">
+                  <label for="blogDescription">Blog description</label>
+                  <textarea id="blogDescription" name="description" maxlength={240}>
+                    {blog.description ?? ''}
+                  </textarea>
+                </div>
+                <BlogLanguageField
+                  id="editorBlogLanguage"
+                  listId="editor-language-suggestions"
+                  value={blog.language}
+                />
+                <button class="btn" type="submit" disabled={busy} data-focus-key="identity">
+                  Save blog details
+                </button>
+                <OperationOutput operation={identityOperation} />
+              </form>
+            </div>
+          </details>
+
+          {published ? (
+            <details class="editor-disclosure" data-disclosure-key="release-history">
               <summary>
-                <span>Blog details</span>
+                <span>Releases</span>
+                <small>History, restore, download</small>
               </summary>
               <div class="disclosure-body">
-                <form
-                  method="post"
-                  action="/actions/blog/identity"
-                  data-operation
-                  aria-busy={identityOperation ? 'true' : undefined}
-                >
-                  <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                  <div class="field">
-                    <label for="blogTitle">Blog title</label>
-                    <input
-                      id="blogTitle"
-                      name="title"
-                      required
-                      minlength={1}
-                      maxlength={80}
-                      value={blog.title ?? ''}
-                      aria-errormessage="blog-title-error"
-                    />
-                    <span id="blog-title-error" class="validation-error">
-                      <span aria-hidden="true">!</span> Enter a title between 1 and 80 characters.
-                    </span>
-                  </div>
-                  <div class="field">
-                    <label for="blogDescription">Blog description</label>
-                    <textarea id="blogDescription" name="description" maxlength={240}>
-                      {blog.description ?? ''}
-                    </textarea>
-                  </div>
-                  <BlogLanguageField
-                    id="editorBlogLanguage"
-                    listId="editor-language-suggestions"
-                    value={blog.language}
-                  />
-                  <button class="btn" type="submit" disabled={busy} data-focus-key="identity">
-                    Save blog details
-                  </button>
-                  <OperationOutput operation={identityOperation} />
-                </form>
-              </div>
-            </details>
-          </div>
-        </section>
-
-        <section class="workflow-section" id="publish" aria-labelledby="publish-title">
-          <header class="workflow-heading">
-            <div>
-              <h2 id="publish-title">Publish</h2>
-            </div>
-          </header>
-          <div class="card workflow-card publish-card">
-            <section>
-              <PublicationSummary
-                blog={blog}
-                draft={draft}
-                published={published}
-                hasChanges={hasChanges}
-              />
-              {blog.hackmdVerifiedAt ? null : (
-                <div class="alert" role="status">
-                  <section>
-                    Confirm your HackMD account to publish.{' '}
-                    <a href={`/@${encodeURIComponent(blog.hackmdUsername)}/edit`}>
-                      Confirm @{blog.hackmdUsername}
-                    </a>
-                  </section>
-                </div>
-              )}
-              <form class="stack" method="post" action="/actions/publish" data-operation>
-                <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                <input type="hidden" name="expectedLiveId" value={published?.id ?? ''} />
-                <button
-                  class="btn"
-                  data-variant="publish"
-                  type="submit"
-                  data-publish-button
-                  data-focus-key="publish"
-                  disabled={!blog.hackmdVerifiedAt || !draftReady || !hasChanges || busy}
-                >
-                  {publishLabel}
-                </button>
-                <p class="publish-destination">
-                  {published ? (
-                    <a href={input.publicUrl} target="_blank" rel="noreferrer">
-                      {input.publicUrl}
-                    </a>
-                  ) : (
-                    input.publicUrl
-                  )}
-                </p>
-                {published ? (
-                  <a
-                    class="btn export-link"
-                    data-variant="outline"
-                    data-size="compact"
-                    href="/api/export"
-                  >
-                    Download site ZIP
-                  </a>
-                ) : null}
-                <OperationOutput
-                  operation={input.operation?.type === 'publish' ? input.operation : undefined}
-                />
-              </form>
-            </section>
-            {releases.length > 1 ? (
-              <details class="editor-disclosure history" data-disclosure-key="release-history">
-                <summary>
-                  <span>Release history</span>
-                  <small>
-                    {releases.length}
-                    <span class="visually-hidden"> saved</span>
-                  </small>
-                </summary>
-                <div class="disclosure-body revision-list">
+                <div class="revision-list">
                   {releases.map((release) => (
                     <div class="revision">
                       <div>
@@ -1182,13 +1142,13 @@ export function dashboardPage(input: DashboardPageInput) {
                           ) : null}
                         </div>
                         <small class="muted">
-                          {new Date(release.createdAt).toLocaleString('en')}
+                          <RelativeTime value={release.createdAt} />
                         </small>
                       </div>
                       {release.active ? null : (
                         <form method="post" action={`/actions/releases/${release.id}/activate`}>
                           <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
-                          <input type="hidden" name="expectedLiveId" value={published?.id ?? ''} />
+                          <input type="hidden" name="expectedLiveId" value={published.id} />
                           <button
                             class="btn"
                             data-variant="outline"
@@ -1204,30 +1164,39 @@ export function dashboardPage(input: DashboardPageInput) {
                     </div>
                   ))}
                 </div>
-              </details>
-            ) : null}
-          </div>
-        </section>
+                <a
+                  class="btn export-link"
+                  data-variant="outline"
+                  data-size="compact"
+                  href="/api/export"
+                >
+                  Download site ZIP
+                </a>
+              </div>
+            </details>
+          ) : null}
 
-        {input.agentPrompt ? agentPromptEntry(input.agentPrompt, 'editor') : null}
+          {input.agentPrompt ? agentPromptEntry(input.agentPrompt, 'editor') : null}
 
-        <details
-          class="editor-disclosure danger-zone"
-          data-disclosure-key="danger-zone"
-          open={Boolean(input.deletionError)}
-        >
-          <summary>
-            <span>Danger zone</span>
-          </summary>
-          <div class="disclosure-body">
-            <DeletionForms
-              session={input.session}
-              blog={blog}
-              appHostname={input.appOrigin.hostname}
-              error={input.deletionError}
-            />
-          </div>
-        </details>
+          <details
+            class="editor-disclosure danger-zone"
+            data-disclosure-key="danger-zone"
+            open={Boolean(input.deletionError)}
+          >
+            <summary>
+              <span>Delete</span>
+              <small>Blog or account</small>
+            </summary>
+            <div class="disclosure-body">
+              <DeletionForms
+                session={input.session}
+                blog={blog}
+                appHostname={input.appOrigin.hostname}
+                error={input.deletionError}
+              />
+            </div>
+          </details>
+        </div>
       </div>
     </>,
     input.session,

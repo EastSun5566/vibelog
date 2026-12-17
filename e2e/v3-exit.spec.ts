@@ -79,9 +79,13 @@ async function publish(page: Page, label: string): Promise<void> {
   const button = page.getByRole('button', { name: label });
   await expect(button).toBeEnabled({ timeout: 60_000 });
   await button.click();
-  await expect(page.locator('[data-publish-button]')).toHaveText('Already current', {
-    timeout: 120_000,
-  });
+  await expect(page.locator('[data-publication-state]')).toHaveAttribute(
+    'data-publication-state',
+    'live',
+    {
+      timeout: 120_000,
+    },
+  );
 }
 
 /** The page background of the live public home page, read in a separate tab. */
