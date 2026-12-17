@@ -148,9 +148,13 @@ async function publishFromDashboard(page: Page, label: string): Promise<void> {
     (window as typeof window & { __vibelogSentinel?: string }).__vibelogSentinel = 'stable';
   });
   await button.click();
-  await expect(page.locator('[data-publish-button]')).toHaveText('Already current', {
-    timeout: 120_000,
-  });
+  await expect(page.locator('[data-publication-state]')).toHaveAttribute(
+    'data-publication-state',
+    'live',
+    {
+      timeout: 120_000,
+    },
+  );
   expect(
     await page.evaluate(
       () => (window as typeof window & { __vibelogSentinel?: string }).__vibelogSentinel,
@@ -224,7 +228,9 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(
     page.getByRole('heading', { name: 'Keep writing in HackMD. Publish a real blog.' }),
   ).toBeVisible();
-  await expect(page.locator('.app-brand img')).toHaveAttribute('src', '/assets/logo.svg');
+  await expect(page.locator('.app-brand svg')).toBeVisible();
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/assets/logo.svg');
+  expect((await page.request.get('/assets/logo.svg')).status()).toBe(200);
   await expect(page.locator('.landing-example code')).toHaveText([
     'hackmd.io/@you',
     `${appUrl.host}/@you`,
@@ -344,14 +350,16 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.getByLabel('HackMD API token for @alice-hackmd').fill('token-for-alice-hackmd');
   await page.getByRole('button', { name: 'Verify and create a draft' }).click();
 
-  // The dashboard: design, content and publishing, with the first sync running or done.
+  // The dashboard: a status card with the next step, then the design and the articles.
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('heading', { name: "Alice Writer's blog" })).toBeVisible();
-  await expect(page.locator('.preview-address')).toHaveText(`alice.${appUrl.host}`);
+  await expect(page.locator('[data-publication-state]')).toHaveAttribute(
+    'data-publication-state',
+    'draft',
+  );
   for (const [id, name] of [
-    ['design-title', 'Design'],
-    ['content-title', 'Content'],
-    ['publish-title', 'Publish'],
+    ['design-title', 'Look & feel'],
+    ['content-title', 'Articles'],
   ])
     await expect(page.locator(`#${id}`)).toHaveText(name);
   await expect(page.getByRole('link', { name: '@alice-hackmd on HackMD' })).toHaveAttribute(
@@ -368,7 +376,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.setViewportSize({ width: 1280, height: 720 });
   const publicSiteUrl = `${appUrl.protocol}//alice.${appUrl.host}`;
   const publishDestination = page.locator('#publish .publish-destination');
-  await expect(publishDestination).toHaveText(publicSiteUrl);
+  await expect(publishDestination).toHaveText(`alice.${appUrl.host}`);
   await expect(publishDestination.getByRole('link')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Download site ZIP' })).toHaveCount(0);
 
@@ -392,7 +400,6 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
 
   // Publish, then read the live blog on its own host.
   await publishFromDashboard(page, 'Publish first release');
-  await expect(page.locator('.preview-address')).toHaveText(`alice.${appUrl.host}`);
   await expect(publishDestination.getByRole('link')).toHaveAttribute('href', publicSiteUrl);
   const exported = await page.request.get('/api/export');
   expect(exported.status()).toBe(200);
