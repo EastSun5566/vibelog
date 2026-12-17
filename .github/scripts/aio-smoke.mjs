@@ -84,7 +84,7 @@ try {
   await publish.click();
   await eventually(
     async () =>
-      (await page.locator('[data-publish-button]').textContent())?.includes('Already current'),
+      (await page.locator('[data-publication-state="live"]').count()) > 0,
     'the publish to finish',
   );
 
