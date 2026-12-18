@@ -132,7 +132,7 @@ function read(css: string): Values | null {
   const block = ROOT.exec(css)?.[1];
   if (block === undefined) return null;
   const values: Values = {};
-  for (const match of block.matchAll(/(color-scheme|--[a-z-]+)\s*:\s*([^;]+);/giu)) {
+  for (const match of block.matchAll(/(color-scheme|--[a-z-]+)\s*:\s*([^;]+?)\s*(?:;|$)/giu)) {
     const [, name, value] = match;
     if (name && value) values[name as Property] = value.trim();
   }
@@ -175,10 +175,19 @@ export function writeStyle(css: string, changes: Values): string {
   if (match?.[1] === undefined) return css;
   let block = match[1];
   for (const [name, value] of Object.entries(changes) as [Property, string][]) {
-    const pattern = new RegExp(`((?:^|[;{\\s])${name}\\s*:\\s*)[^;]*;`, 'u');
+    // Every declaration of the property: the browser uses the last one, and so does read().
+    // The block's last declaration may have no semicolon.
+    const pattern = new RegExp(`((?:^|[;{\\s])${name}\\s*:\\s*)[^;]*?(\\s*)(?:;|$)`, 'gu');
     if (pattern.test(block))
-      block = block.replace(pattern, (_, head: string) => `${head}${value};`);
-    else block = `${block.replace(/\s*$/u, '')}\n  ${name}: ${value};\n`;
+      block = block.replace(
+        pattern,
+        (_, head: string, space: string) => `${head}${value};${space}`,
+      );
+    else {
+      const body = block.replace(/\s*$/u, '');
+      const separator = body.trim() === '' || body.endsWith(';') ? '' : ';';
+      block = `${body}${separator}\n  ${name}: ${value};\n`;
+    }
   }
   return css.slice(0, match.index) + `:root {${block}}` + css.slice(match.index + match[0].length);
 }

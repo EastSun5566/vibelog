@@ -76,6 +76,24 @@ describe('Studio style controls', () => {
     expect(next).toContain('--accent: #222222;');
   });
 
+  it('changes every declaration of a repeated variable, as the browser uses the last one', () => {
+    const css =
+      ':root { --accent: #111111; --background: #fff; --text: #000; --font-body: serif; --accent: #333333; }';
+    const next = applyAccent(css, '#222222');
+    expect(next.match(/--accent: #222222;/gu)).toHaveLength(2);
+    expect(readStyle(next)?.accent).toBe('#222222');
+  });
+
+  it('reads and edits a last declaration that has no semicolon', () => {
+    const css = ':root{--background:#fff;--text:#000;--font-body:serif;--accent:#111111}';
+    expect(readStyle(css)?.accent).toBe('#111111');
+    const next = applyAccent(css, '#222222');
+    expect(next).toBe(':root {--background:#fff;--text:#000;--font-body:serif;--accent:#222222;}');
+    const added = writeStyle(':root{--text:#000}', { '--surface': '#eeeeee' });
+    expect(added).toBe(':root {--text:#000;\n  --surface: #eeeeee;\n}');
+    expect(readStyle(added)).toBeNull();
+  });
+
   it('measures contrast and finds the stylesheet from the manifest', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 0);
     expect(contrast('red', '#ffffff')).toBeNull();
