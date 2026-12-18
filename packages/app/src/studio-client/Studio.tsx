@@ -6,6 +6,8 @@ import { AiPanel } from './AiPanel.js';
 import { api, ApiError } from './api.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
 import { readFrameMessage, routeOf } from './protocol.js';
+import { StylePanel } from './StylePanel.js';
+import { stylesheetOf } from './style.js';
 
 const VIEWPORTS = {
   desktop: { label: 'Desktop', width: null },
@@ -13,7 +15,7 @@ const VIEWPORTS = {
   mobile: { label: 'Mobile', width: 390 },
 } as const;
 type Viewport = keyof typeof VIEWPORTS;
-type Panel = 'ai' | 'source' | 'diagnostics' | 'history';
+type Panel = 'ai' | 'style' | 'source' | 'diagnostics' | 'history';
 type Status = 'loading' | 'idle' | 'applying' | 'invalid' | 'saving' | 'error';
 
 /** Where the preview frame should be: changes when the Studio, not the frame, moves it. */
@@ -42,7 +44,7 @@ export function Studio({
   const [buffers, setBuffers] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState('styles/theme.css');
   // Most writers start from a prompt; the source files are one tab away.
-  const [panel, setPanel] = useState<Panel>(ai ? 'ai' : 'source');
+  const [panel, setPanel] = useState<Panel>(ai ? 'ai' : 'style');
   const [viewport, setViewport] = useState<Viewport>('desktop');
   const [route, setRoute] = useState('/');
   const [routeInput, setRouteInput] = useState('/');
@@ -235,6 +237,22 @@ export function Studio({
   }, [diagnostics, selected, external]);
   useEffect(() => () => view.current?.destroy(), []);
 
+  /** A whole-file change from outside the editor: the open editor shows the new text. */
+  const replaceFile = useCallback(
+    (path: string, text: string) => {
+      edit(path, text);
+      states.current.delete(path);
+      if (view.current && openPath.current === path) {
+        const state = fileState(path, text, (value) => {
+          edit(path, value);
+        });
+        states.current.set(path, state);
+        view.current.setState(state);
+      }
+    },
+    [edit],
+  );
+
   // ---- The preview frame. ----
   useEffect(() => {
     if (!target || !previewBase || !frame.current) return;
@@ -394,6 +412,7 @@ export function Studio({
     );
 
   const errors = diagnostics.filter((item) => item.severity === 'error');
+  const stylesheet = stylesheetOf(session.files);
   const statusText = generating
     ? 'AI is editing…'
     : status === 'applying'
@@ -451,8 +470,8 @@ export function Studio({
         <nav className="studio-tabs" role="tablist">
           {(
             (ai
-              ? ['ai', 'source', 'diagnostics', 'history']
-              : ['source', 'diagnostics', 'history']) as Panel[]
+              ? ['ai', 'style', 'source', 'diagnostics', 'history']
+              : ['style', 'source', 'diagnostics', 'history']) as Panel[]
           ).map((name) => (
             <button
               key={name}
@@ -465,11 +484,13 @@ export function Studio({
             >
               {name === 'ai'
                 ? 'AI'
-                : name === 'source'
-                  ? 'Source'
-                  : name === 'diagnostics'
-                    ? `Diagnostics (${String(diagnostics.length)})`
-                    : 'History'}
+                : name === 'style'
+                  ? 'Style'
+                  : name === 'source'
+                    ? 'Source'
+                    : name === 'diagnostics'
+                      ? `Diagnostics (${String(diagnostics.length)})`
+                      : 'History'}
             </button>
           ))}
         </nav>
@@ -485,6 +506,19 @@ export function Studio({
             />
           </div>
         ) : null}
+        <div className="studio-panel" hidden={panel !== 'style'}>
+          <StylePanel
+            css={buffers[stylesheet] ?? session.files[stylesheet]}
+            disabled={generating || status === 'saving'}
+            onChange={(css) => {
+              replaceFile(stylesheet, css);
+            }}
+            onOpenSource={() => {
+              setSelected(stylesheet);
+              setPanel('source');
+            }}
+          />
+        </div>
         <div className="studio-panel" hidden={panel !== 'source'}>
           {generating ? (
             <p className="studio-locked" role="note">

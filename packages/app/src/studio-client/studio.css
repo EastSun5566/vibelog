@@ -333,3 +333,85 @@ button[aria-current='true'] {
 .studio-ai-drafts pre {
   max-height: 40vh;
 }
+/* The Style panel: a few choices instead of a stylesheet. */
+.studio-style {
+  display: grid;
+  align-content: start;
+  gap: 20px;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  min-width: 0;
+}
+.studio-style h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.studio-style .studio-empty {
+  padding: 0;
+  font-size: 12px;
+}
+.style-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+.style-theme {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 10px;
+  text-align: start;
+}
+.style-theme[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.style-theme-accent {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+.style-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.style-swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.style-swatch[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.style-custom-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.style-custom-color input {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+}
+.style-segmented {
+  display: inline-flex;
+  gap: 4px;
+}
+.style-note {
+  margin: 8px 0 0;
+  color: var(--warn);
+  font-size: 12px;
+}
