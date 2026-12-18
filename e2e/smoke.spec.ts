@@ -384,6 +384,13 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await page.getByRole('link', { name: 'Open Studio' }).click();
   await expect(page).toHaveURL(/\/studio\/$/u);
   await expect(page.locator('.studio-status')).toHaveText('Saved', { timeout: 60_000 });
+  // The Style tab reads the default design's variables as the Classic theme.
+  await page.getByRole('tab', { name: 'Style' }).click();
+  await expect(page.getByRole('button', { name: 'Classic' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByRole('button', { name: 'Sans' })).toHaveAttribute('aria-pressed', 'true');
   const previewFrame = page.locator('iframe[title="Preview"]');
   await expect
     .poll(() => previewFrame.getAttribute('src'), { timeout: 30_000 })
