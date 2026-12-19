@@ -436,41 +436,39 @@ function OperationOutput({
   );
 }
 
-const LANGUAGE_SUGGESTIONS = [
-  'en',
-  'en-US',
-  'en-GB',
-  'zh-Hant',
-  'zh-Hans',
-  'ja',
-  'ko',
-  'es',
-  'fr',
-  'de',
-  'pt-BR',
-  'it',
+/** The languages offered by name; a blog set to another tag (for example by an agent) keeps it. */
+const LANGUAGES: readonly (readonly [tag: string, name: string])[] = [
+  ['en', 'English'],
+  ['en-US', 'English (US)'],
+  ['en-GB', 'English (UK)'],
+  ['zh-Hant', '繁體中文'],
+  ['zh-Hans', '简体中文'],
+  ['ja', '日本語'],
+  ['ko', '한국어'],
+  ['es', 'Español'],
+  ['fr', 'Français'],
+  ['de', 'Deutsch'],
+  ['pt-BR', 'Português (Brasil)'],
+  ['it', 'Italiano'],
 ];
 
-function BlogLanguageField({ value, id, listId }: { value: string; id: string; listId: string }) {
+function BlogLanguageField({ value, id }: { value: string; id: string }) {
+  const known = LANGUAGES.some(([tag]) => tag === value);
   return (
     <div class="field">
       <label for={id}>Blog language</label>
-      <input
-        id={id}
-        name="language"
-        required
-        pattern="[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*"
-        value={value}
-        list={listId}
-        autocomplete="off"
-        autocapitalize="none"
-        spellcheck={false}
-      />
-      <datalist id={listId}>
-        {LANGUAGE_SUGGESTIONS.map((language) => (
-          <option value={language} />
+      <select id={id} name="language" required>
+        {known ? null : (
+          <option value={value} selected>
+            {value}
+          </option>
+        )}
+        {LANGUAGES.map(([tag, name]) => (
+          <option value={tag} lang={tag} selected={tag === value}>
+            {name}
+          </option>
         ))}
-      </datalist>
+      </select>
     </div>
   );
 }
@@ -652,11 +650,7 @@ export function onboardingPage(
                 </a>
               </p>
             </div>
-            <BlogLanguageField
-              id="blogLanguage"
-              listId="language-suggestions"
-              value={blog.language}
-            />
+            <BlogLanguageField id="blogLanguage" value={blog.language} />
             <button class="btn" type="submit" disabled={busy}>
               Retry sync
             </button>
@@ -692,7 +686,8 @@ export function onboardingPage(
           open={Boolean(options.deletionError)}
         >
           <summary>
-            <span>Danger zone</span>
+            <span>Delete</span>
+            <small>Blog or account</small>
           </summary>
           <div class="disclosure-body">
             <DeletionForms
@@ -1109,11 +1104,7 @@ export function dashboardPage(input: DashboardPageInput) {
                     {blog.description ?? ''}
                   </textarea>
                 </div>
-                <BlogLanguageField
-                  id="editorBlogLanguage"
-                  listId="editor-language-suggestions"
-                  value={blog.language}
-                />
+                <BlogLanguageField id="editorBlogLanguage" value={blog.language} />
                 <button class="btn" type="submit" disabled={busy} data-focus-key="identity">
                   Save blog details
                 </button>
@@ -1450,11 +1441,7 @@ export function claimPage(session: AppSession, view: ClaimView) {
                       </span>
                     </p>
                   </div>
-                  <BlogLanguageField
-                    id="blogLanguage"
-                    listId="language-suggestions"
-                    value={view.language ?? 'en'}
-                  />
+                  <BlogLanguageField id="blogLanguage" value={view.language ?? 'en'} />
                 </>
               ) : null}
               <button class="btn" type="submit">

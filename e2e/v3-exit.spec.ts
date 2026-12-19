@@ -112,7 +112,7 @@ test('imports, designs, previews, publishes and restores a blog', async ({ page,
   await page.goto(`/@${handle}/edit`);
   await page.getByLabel(`HackMD API token for @${handle}`).fill(`token-for-${handle}`);
   await page.getByLabel('Blog address').fill(handle);
-  await page.getByLabel('Blog language').fill('en');
+  await page.getByLabel('Blog language').selectOption('en');
   await page.getByRole('button', { name: 'Verify and create a draft' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
   await expect(page.getByRole('button', { name: 'Publish first release' })).toBeEnabled({
