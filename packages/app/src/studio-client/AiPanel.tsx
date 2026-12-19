@@ -55,6 +55,18 @@ const IDEAS = [
   },
 ];
 
+/**
+ * The prompt after a click on an idea. An empty prompt or another idea is replaced; text the
+ * writer typed is kept and the idea goes on a new line, since a programmatic change cannot be
+ * undone with Ctrl+Z.
+ */
+function withIdea(current: string, idea: string): string {
+  const typed = current.trim();
+  if (typed === '' || IDEAS.some((other) => other.prompt === typed)) return idea;
+  if (typed.includes(idea)) return current;
+  return `${current.trimEnd()}\n${idea}`;
+}
+
 const ENDINGS = new Set(['session.completed', 'session.failed', 'session.cancelled']);
 
 /**
@@ -322,7 +334,7 @@ export function AiPanel(props: AiPanelProps) {
                 title={idea.prompt}
                 aria-pressed={prompt === idea.prompt}
                 onClick={() => {
-                  setPrompt(idea.prompt);
+                  setPrompt(withIdea(prompt, idea.prompt));
                   input.current?.focus();
                 }}
               >

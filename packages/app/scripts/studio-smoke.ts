@@ -524,6 +524,19 @@ try {
     );
     assert((await idea.getAttribute('aria-pressed')) === 'true', 'the idea is not pressed');
     assert(await page.getByRole('button', { name: 'Generate' }).isEnabled(), 'Generate is off');
+    // Another idea replaces an idea, but text the writer typed is kept.
+    await page
+      .getByRole('group', { name: 'Ideas' })
+      .getByRole('button', { name: 'Magazine' })
+      .click();
+    assert((await prompt.inputValue()).startsWith('A magazine-style'), 'an idea was not replaced');
+    await prompt.fill('Use my brand green');
+    await idea.click();
+    const kept = await prompt.inputValue();
+    assert(
+      kept.startsWith('Use my brand green\nA minimal look'),
+      `typed text was not kept: ${kept}`,
+    );
     await prompt.fill('');
   });
 
