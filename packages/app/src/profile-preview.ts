@@ -17,6 +17,24 @@ export const hackmdNameSchema = z
   .max(100)
   .regex(/^[\p{L}\p{N}_.-]+$/u);
 
+/**
+ * The HackMD name in what a visitor typed on the landing page: a bare name, `@name`, or a
+ * profile URL such as `https://hackmd.io/@name`. Null when no valid name is in it, and for
+ * any other HackMD URL, such as a note's share link.
+ */
+export function hackmdNameFromInput(input: string): string | null {
+  let text = input.trim();
+  const url = /^(?:https?:\/\/)?(?:www\.)?hackmd\.io(?:\/(.*))?$/isu.exec(text);
+  if (url) {
+    // Only a profile URL names a writer: a share link (/s/…) or a team note path does not.
+    if (!url[1]?.startsWith('@')) return null;
+    text = url[1];
+  }
+  text = text.replace(/^@/u, '').replace(/[/?#].*$/su, '');
+  const name = hackmdNameSchema.safeParse(text);
+  return name.success ? name.data : null;
+}
+
 export const PREVIEW_LABEL_PREFIX = 'try-';
 
 const RESERVED_HANDLES = new Set(['preview', 'www', 'api', 'admin', 'assets']);

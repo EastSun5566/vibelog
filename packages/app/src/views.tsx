@@ -188,25 +188,111 @@ export function agentPromptEntry(prompt: string, placement: 'guide' | 'editor' |
   );
 }
 
+/** The landing page's sample blog, drawn in three of the Studio's themes. */
+const LANDING_LOOKS = [
+  { key: 'classic', label: 'Classic' },
+  { key: 'paper', label: 'Paper' },
+  { key: 'night', label: 'Night' },
+] as const;
+
 export function landingPage(appHost: string, analytics?: AnalyticsDocumentConfig) {
   return document(
     'Publish your HackMD as a blog',
     <section class="landing">
-      <header>
+      <header class="landing-hero">
         <h1>
           Keep writing in HackMD.
           <br />
           <em>Publish a real blog.</em>
         </h1>
         <p class="landing-intro">
-          To preview your blog, replace <code>hackmd.io</code> with <code>{appHost}</code> in your
-          public HackMD profile URL.
+          Your public HackMD notes become a blog with its own address, a look you choose, search and
+          an RSS feed. You keep writing where you already write.
         </p>
-        <p class="landing-example">
-          <code>hackmd.io/@you</code> <span aria-hidden="true">→</span>
-          <span class="visually-hidden">becomes</span> <code>{appHost}/@you</code>
-        </p>
+        <form class="landing-try" method="get" action="/try" role="search">
+          <label for="landing-hackmd">See your notes as a blog</label>
+          <div class="landing-try-row">
+            <span class="landing-try-field">
+              <span class="landing-try-prefix" aria-hidden="true">
+                hackmd.io/@
+              </span>
+              <input
+                id="landing-hackmd"
+                name="hackmd"
+                required
+                maxlength={200}
+                placeholder="you"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck={false}
+                aria-describedby="landing-try-hint"
+              />
+            </span>
+            <button class="btn" type="submit">
+              Preview my blog
+            </button>
+          </div>
+          <p class="landing-example" id="landing-try-hint">
+            Or change the address yourself: <code>hackmd.io/@you</code>{' '}
+            <span aria-hidden="true">→</span>
+            <span class="visually-hidden">becomes</span> <code>{appHost}/@you</code>
+          </p>
+        </form>
       </header>
+
+      <section class="landing-looks" aria-labelledby="landing-looks-title">
+        <h2 id="landing-looks-title">One blog, your look</h2>
+        <p>Pick a theme, a color and a typeface in the Studio, or describe a look to the AI.</p>
+        <ul>
+          {LANDING_LOOKS.map((look) => (
+            <li>
+              <figure class="look" data-look={look.key}>
+                <div class="look-page" aria-hidden="true">
+                  <span class="look-title">Field notes</span>
+                  <span class="look-post">
+                    <span class="look-post-title">Why I write in public</span>
+                    <span class="look-meta">Dec 12 · 4 min read</span>
+                  </span>
+                  <span class="look-post">
+                    <span class="look-post-title">A week with a paper notebook</span>
+                    <span class="look-meta">Nov 30 · 6 min read</span>
+                  </span>
+                  <span class="look-link">All posts →</span>
+                </div>
+                <figcaption>{look.label}</figcaption>
+              </figure>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section class="landing-steps" aria-labelledby="landing-steps-title">
+        <h2 id="landing-steps-title">How it works</h2>
+        <ol>
+          <li>
+            <strong>Preview</strong>
+            <span>Type your HackMD name above and see your public notes as a blog.</span>
+          </li>
+          <li>
+            <strong>Make it yours</strong>
+            <span>Sign in, confirm the HackMD account is yours, then choose a look.</span>
+          </li>
+          <li>
+            <strong>Publish</strong>
+            <span>
+              Your blog goes live at <code>you.{appHost}</code>. Publish again whenever you write.
+            </span>
+          </li>
+        </ol>
+        <p class="landing-cta">
+          <a class="btn" href="/auth/login">
+            Sign in to start
+          </a>
+          <a class="btn" data-variant="ghost" href="/guide">
+            Read the guide
+          </a>
+        </p>
+      </section>
     </section>,
     undefined,
     false,
