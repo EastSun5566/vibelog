@@ -205,6 +205,15 @@ time { font-variant-numeric: tabular-nums; }
 /* Live URL previews under address fields: the value shows where it leads, no sentence needed. */
 .field-preview { font: 600 0.78rem/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .field > input, .field > textarea, .field > select { width: 100%; min-height: 2.75rem; background: var(--card); font-size: 1rem; }
+/* A chevron drawn with gradients (no image URL, so no CSP change) so a select reads as a menu. */
+.field > select {
+  appearance: none;
+  padding-inline-end: 2.5rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted-foreground) 50%), linear-gradient(135deg, var(--muted-foreground) 50%, transparent 50%);
+  background-position: calc(100% - 1.25rem) 55%, calc(100% - 0.9rem) 55%;
+  background-size: 0.35rem 0.35rem;
+  background-repeat: no-repeat;
+}
 .field > textarea { min-height: 6.5rem; }
 .field > input:user-invalid, .field > textarea:user-invalid { border-color: var(--destructive); box-shadow: 0 0 0 0.18rem rgb(180 35 24 / 0.13); }
 .validation-error { display: none; color: var(--destructive); font-size: 0.82rem; }

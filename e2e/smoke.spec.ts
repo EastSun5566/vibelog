@@ -105,7 +105,7 @@ async function claimBlog(page: Page, hackmd: string, handle: string, language = 
   await expect(page.getByRole('heading', { name: `Claim @${hackmd}` })).toBeVisible();
   await page.getByLabel(`HackMD API token for @${hackmd}`).fill(`token-for-${hackmd}`);
   await page.getByLabel('Blog address').fill(handle);
-  await page.getByLabel('Blog language').fill(language);
+  await page.getByLabel('Blog language').selectOption(language);
   await page.getByRole('button', { name: 'Verify and create a draft' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
 }
@@ -345,8 +345,9 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page.getByLabel('Blog address')).toHaveValue('alice-hackmd');
   await page.getByLabel('Blog address').fill('alice');
   await expect(page.locator('[data-blog-hostname]')).toHaveText(`alice.${appUrl.host}`);
-  await expect(page.locator('#language-suggestions option')).toHaveCount(12);
-  await page.getByLabel('Blog language').fill('en-US');
+  await expect(page.getByLabel('Blog language')).toHaveValue('en');
+  await expect(page.getByLabel('Blog language').locator('option')).toHaveCount(12);
+  await page.getByLabel('Blog language').selectOption({ label: 'English (US)' });
   await page.getByLabel('HackMD API token for @alice-hackmd').fill('token-for-alice-hackmd');
   await page.getByRole('button', { name: 'Verify and create a draft' }).click();
 
