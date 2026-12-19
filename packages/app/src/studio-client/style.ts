@@ -18,7 +18,13 @@ type Property =
   | '--font-body';
 type Values = Partial<Record<Property, string>>;
 
-const REQUIRED: Property[] = ['--background', '--text', '--accent', '--font-body'];
+/** The tokens a design must declare for the panel; `DESIGN_TOKENS` in core, kept equal by a test. */
+export const REQUIRED_TOKENS: readonly Property[] = [
+  '--background',
+  '--text',
+  '--accent',
+  '--font-body',
+];
 
 export const FONTS: Record<FontKey, { label: string; stack: string }> = {
   sans: {
@@ -154,7 +160,7 @@ const sameColor = (left: string | undefined, right: string | undefined) =>
 
 export function readStyle(css: string): StyleState | null {
   const values = read(css);
-  if (!values || REQUIRED.some((name) => values[name] === undefined)) return null;
+  if (!values || REQUIRED_TOKENS.some((name) => values[name] === undefined)) return null;
   const mode: Mode = normalize(values['color-scheme']).startsWith('dark') ? 'dark' : 'light';
   const font =
     (Object.keys(FONTS) as FontKey[]).find(

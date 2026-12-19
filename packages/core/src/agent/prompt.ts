@@ -34,6 +34,7 @@ How to work:
 
 Rules:
 - For a focused request (a color, a font, one section), change only what it needs and keep everything else exactly as it is.
+- For colors, fonts or mood, change the design token values in the first :root rule (see Design tokens) before touching any other rule.
 - For a redesign, rewrite freely, but keep every route working: the layout needs <vibe-outlet></vibe-outlet>, post pages need <vibe-post-content></vibe-post-content>, the search page needs <vibe-search></vibe-search>.
 - Readable first: body text at least 16px equivalent, line length about 60–80 characters, WCAG AA contrast for text and links, visible focus styles, a layout that works from 320px to wide screens.
 - Write in the blog's language for any text you add to templates; prefer the platform strings in \`text\`.

@@ -368,6 +368,11 @@ button[aria-current='true'] {
   padding: 0;
   font-size: 12px;
 }
+.studio-style-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .style-themes {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));

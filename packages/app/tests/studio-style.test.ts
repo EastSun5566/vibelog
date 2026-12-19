@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { DESIGN_TOKENS } from '@vibelog/core';
 import { describe, expect, it } from 'vitest';
 import {
   applyAccent,
@@ -8,6 +9,7 @@ import {
   contrast,
   FONTS,
   readStyle,
+  REQUIRED_TOKENS,
   stylesheetOf,
   THEMES,
   writeStyle,
@@ -102,5 +104,15 @@ describe('Studio style controls', () => {
     ).toBe('css/site.css');
     expect(stylesheetOf({ 'manifest.json': 'not json' })).toBe('styles/theme.css');
     expect(Object.keys(FONTS)).toEqual(['sans', 'serif', 'mono']);
+  });
+});
+
+describe('the token contract', () => {
+  it('requires the same tokens as the core check that refuses changes breaking them', () => {
+    expect([...REQUIRED_TOKENS].sort()).toEqual(
+      DESIGN_TOKENS.filter((token) => token.required)
+        .map((token) => token.name)
+        .sort(),
+    );
   });
 });

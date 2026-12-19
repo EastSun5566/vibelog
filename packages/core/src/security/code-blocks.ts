@@ -16,7 +16,7 @@ const THEME_TEXT = { light: [0x0e, 0x11, 0x16], dark: [0xf0, 0xf3, 0xf6] } as co
 const MIN_CONTRAST = 4.5;
 
 type Scheme = 'light' | 'dark';
-type Rgb = readonly [number, number, number];
+export type Rgb = readonly [number, number, number];
 
 const NAMED: Record<string, Rgb> = {
   black: [0, 0, 0],
@@ -95,16 +95,17 @@ function luminance([r, g, b]: Rgb): number {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 
-function contrast(left: Rgb, right: Rgb): number {
+/** The WCAG contrast ratio of two opaque colors. */
+export function contrast(left: Rgb, right: Rgb): number {
   const [light, dark] = [luminance(left), luminance(right)].sort((a, b) => b - a);
   return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
 }
 
 /** Custom properties set on `:root` or `html` outside at-rules, the last one winning. */
-type Variables = Map<string, string>;
+export type Variables = Map<string, string>;
 
-/** The one color of a background value, or null when there is none or it cannot be decided. */
-function colorOf(value: string, variables: Variables, depth = 0): Rgb | null {
+/** The one color of a value, or null when there is none or it cannot be decided. */
+export function colorOf(value: string, variables: Variables, depth = 0): Rgb | null {
   if (depth > 8) return null;
   let ast: csstree.CssNode;
   try {
