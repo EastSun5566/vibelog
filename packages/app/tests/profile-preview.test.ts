@@ -242,6 +242,10 @@ describe('hackmdNameFromInput', () => {
       'a b',
       '<script>',
       'https://example.com/@alice',
+      'hackmd.io/s/AbCdEf',
+      'https://hackmd.io/team/notes/abc',
+      'https://hackmd.io/AbCdEfGh?view',
+      'hackmd.io',
     ])
       expect(hackmdNameFromInput(input), input).toBeNull();
   });
