@@ -445,9 +445,9 @@ try {
     await link.click();
     await page.waitForFunction((path) => window.__vibe.pages.at(-1)?.path === path, target);
     assert((await page.getByLabel('Page').inputValue()) === target, 'route field not updated');
-    await page.getByLabel('Back').click();
+    await page.getByLabel('Back', { exact: true }).click();
     await page.waitForFunction(() => window.__vibe.pages.at(-1)?.path === '/');
-    await page.getByLabel('Forward').click();
+    await page.getByLabel('Forward', { exact: true }).click();
     await page.waitForFunction((path) => window.__vibe.pages.at(-1)?.path === path, target);
     assert(page.url() === host.studioUrl, 'the Studio page itself navigated');
   });
@@ -507,6 +507,25 @@ try {
     await page.getByRole('button', { name: 'Generate' }).click();
   };
   const runStatus = () => page.locator('.studio-ai-run').getAttribute('data-status');
+
+  await check('an idea fills the prompt, ready to edit', async () => {
+    await studio.go('/');
+    await page.getByRole('tab', { name: 'AI' }).click();
+    const prompt = page.getByLabel('Describe the design you want');
+    await prompt.fill('');
+    const idea = page
+      .getByRole('group', { name: 'Ideas' })
+      .getByRole('button', { name: 'Minimal' });
+    await idea.click();
+    assert((await prompt.inputValue()).startsWith('A minimal look'), 'the idea did not fill it');
+    assert(
+      await prompt.evaluate((node) => node === document.activeElement),
+      'the prompt is not focused',
+    );
+    assert((await idea.getAttribute('aria-pressed')) === 'true', 'the idea is not pressed');
+    assert(await page.getByRole('button', { name: 'Generate' }).isEnabled(), 'Generate is off');
+    await prompt.fill('');
+  });
 
   await check('the AI panel shows that the model is thinking, until it writes', async () => {
     await studio.go('/');
