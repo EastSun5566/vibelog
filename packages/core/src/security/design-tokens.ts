@@ -60,13 +60,20 @@ const isRootSelector = (rule: csstree.Rule) =>
   rule.prelude.type === 'SelectorList' &&
   csstree.generate(rule.prelude).replace(/\s+/gu, '') === ':root';
 
-/** The last value of each property declared in a rule's block. */
-function declarations(rule: csstree.Rule): Map<string, string> {
+/**
+ * The tokens the Style panel sees: the declarations of the first `:root { … }` block in the text,
+ * the last one of a property winning. It reads them exactly as the panel's `readStyle` does (the
+ * same expressions, kept equal by a test in the app), so the check and the panel always agree on
+ * what counts, `html:root`, selector lists and empty values included.
+ */
+export function readRootTokens(css: string): Map<string, string> | null {
+  const block = /:root\s*\{([^{}]*)\}/u.exec(css)?.[1];
+  if (block === undefined) return null;
   const values = new Map<string, string>();
-  rule.block.children.forEach((node) => {
-    if (node.type === 'Declaration')
-      values.set(node.property.toLowerCase(), csstree.generate(node.value).trim());
-  });
+  for (const match of block.matchAll(/(color-scheme|--[a-z-]+)\s*:\s*([^;]+?)\s*(?:;|$)/giu)) {
+    const [, name, value] = match;
+    if (name && value?.trim()) values.set(name, value.trim());
+  }
   return values;
 }
 
@@ -104,25 +111,15 @@ export function checkDesignTokens(
     }
   });
 
-  // The tokens: the first `:root` rule of the first stylesheet, as the Style panel reads them.
-  const roots: csstree.Rule[] = [];
-  const first = parsed.find((sheet) => sheet.path === main.path);
-  if (first)
-    csstree.walk(first.ast, {
-      visit: 'Rule',
-      enter(rule: csstree.Rule) {
-        if (isRootSelector(rule)) roots.push(rule);
-      },
-    });
-  const [root] = roots;
-  const tokens = root ? declarations(root) : new Map<string, string>();
+  // The tokens: the first `:root` block of the first stylesheet, as the Style panel reads them.
+  const tokens = readRootTokens(main.css) ?? new Map<string, string>();
 
   for (const token of DESIGN_TOKENS) {
     if (!token.required || tokens.has(token.name)) continue;
     diagnostics.push(
       warning(
         TOKEN_MISSING,
-        `The first :root rule of ${main.path} does not declare ${token.name} (the ${token.role}), so the Style panel cannot edit it. Declare it there and use it with var(${token.name}).`,
+        `The first :root rule of ${main.path} does not declare ${token.name} with a value (the ${token.role}), so the Style panel cannot edit it. Declare it there and use it with var(${token.name}).`,
         main.path,
       ),
     );

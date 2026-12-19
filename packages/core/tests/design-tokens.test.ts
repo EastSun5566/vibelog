@@ -58,6 +58,13 @@ describe('design token contract', () => {
     expect(check(ROOT, [{ path: 'styles/extra.css', css: USE }])).toEqual([]);
   });
 
+  it('reads the first :root block the way the Style panel does', () => {
+    // html:root is the same rule for the panel.
+    expect(check(`html${ROOT}\n${USE}`)).toEqual([]);
+    // An empty value is no value for the panel.
+    expect(codes(`${ROOT.replace('#075985', '')}\n${USE}`)).toContain(TOKEN_MISSING);
+  });
+
   it('reports tokens that nothing uses, ignoring comments', () => {
     const found = check(
       `${ROOT} /* var(--accent) */ body { background: var(--background); color: var(--text); font-family: var(--font-body); } a { color: #075985; }`,

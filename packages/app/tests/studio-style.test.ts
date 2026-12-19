@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { DESIGN_TOKENS } from '@vibelog/core';
+import { checkDesignTokens, DESIGN_TOKENS, readRootTokens } from '@vibelog/core';
 import { describe, expect, it } from 'vitest';
 import {
   applyAccent,
@@ -115,4 +115,32 @@ describe('the token contract', () => {
         .sort(),
     );
   });
+
+  const USE =
+    'body { background: var(--background); color: var(--text); font-family: var(--font-body); } a { color: var(--accent); }';
+  const ROOT = '--background: #fff; --text: #111; --accent: #075985; --font-body: serif';
+  const cases: Record<string, string> = {
+    default: defaultCss,
+    'html:root': `html:root { ${ROOT}; } ${USE}`,
+    'a selector list': `html, :root { ${ROOT}; } ${USE}`,
+    'a bare :root before html:root': `:root { --text: #111; } html:root { ${ROOT}; } ${USE}`,
+    'an empty value': `:root { ${ROOT.replace('#075985', '')}; } ${USE}`,
+    'a value with nothing after the colon': `:root { ${ROOT.replace(': #075985', ':')}; } ${USE}`,
+    'no semicolon on the last declaration': `:root { ${ROOT} } ${USE}`,
+    'duplicated declarations': `:root { ${ROOT}; --accent: #c2410c; } ${USE}`,
+    'no :root': USE,
+  };
+
+  it.each(Object.entries(cases))(
+    'agrees with the core check on what the panel can edit: %s',
+    (name, css) => {
+      const panel = readStyle(css);
+      const missing = checkDesignTokens([{ path: 'styles/theme.css', css }]).filter(
+        (item) => item.code === 'css.token-missing',
+      );
+      expect(missing.length === 0).toBe(panel !== null);
+      if (name.includes('value')) expect(panel).toBeNull();
+      if (panel) expect(Object.fromEntries(readRootTokens(css) ?? [])).toEqual(panel.values);
+    },
+  );
 });

@@ -134,13 +134,14 @@ export const ACCENTS = [
 const ROOT = /:root\s*\{([^{}]*)\}/u;
 const HEX = /^#[0-9a-f]{6}$/iu;
 
+/** Mirrored by `readRootTokens` in core, which the token check uses; a test keeps them equal. */
 function read(css: string): Values | null {
   const block = ROOT.exec(css)?.[1];
   if (block === undefined) return null;
   const values: Values = {};
   for (const match of block.matchAll(/(color-scheme|--[a-z-]+)\s*:\s*([^;]+?)\s*(?:;|$)/giu)) {
     const [, name, value] = match;
-    if (name && value) values[name as Property] = value.trim();
+    if (name && value?.trim()) values[name as Property] = value.trim();
   }
   return values;
 }
