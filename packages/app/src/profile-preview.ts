@@ -17,6 +17,20 @@ export const hackmdNameSchema = z
   .max(100)
   .regex(/^[\p{L}\p{N}_.-]+$/u);
 
+/**
+ * The HackMD name in what a visitor typed on the landing page: a bare name, `@name`, or a
+ * profile URL such as `https://hackmd.io/@name`. Null when no valid name is in it.
+ */
+export function hackmdNameFromInput(input: string): string | null {
+  const text = input
+    .trim()
+    .replace(/^(?:https?:\/\/)?(?:www\.)?hackmd\.io\//iu, '')
+    .replace(/^@/u, '')
+    .replace(/[/?#].*$/su, '');
+  const name = hackmdNameSchema.safeParse(text);
+  return name.success ? name.data : null;
+}
+
 export const PREVIEW_LABEL_PREFIX = 'try-';
 
 const RESERVED_HANDLES = new Set(['preview', 'www', 'api', 'admin', 'assets']);

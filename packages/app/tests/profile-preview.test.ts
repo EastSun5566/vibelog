@@ -11,6 +11,7 @@ import {
   type ProfilePreviewRecord,
   type ProfilePreviewStore,
   guessLanguage,
+  hackmdNameFromInput,
   hackmdNameSchema,
   isPreviewLabel,
   isReservedBlogHandle,
@@ -215,5 +216,33 @@ describe('preview builds', () => {
       ).execute('preview'),
     ).toEqual({ duplicate: true });
     expect(lost.store.fail).not.toHaveBeenCalled();
+  });
+});
+
+describe('hackmdNameFromInput', () => {
+  it('finds the name in a bare name, an @name or a profile URL', () => {
+    for (const input of [
+      'alice',
+      ' @alice ',
+      'hackmd.io/@alice',
+      'https://hackmd.io/@alice',
+      'https://www.HackMD.io/@alice/',
+      'https://hackmd.io/@alice?tab=notes#top',
+    ])
+      expect(hackmdNameFromInput(input), input).toBe('alice');
+    expect(hackmdNameFromInput('陳小明')).toBe('陳小明');
+  });
+
+  it('returns null when no valid name is in the input', () => {
+    for (const input of [
+      '',
+      '   ',
+      '@',
+      'https://hackmd.io/',
+      'a b',
+      '<script>',
+      'https://example.com/@alice',
+    ])
+      expect(hackmdNameFromInput(input), input).toBeNull();
   });
 });

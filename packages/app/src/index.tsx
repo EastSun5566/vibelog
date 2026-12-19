@@ -61,6 +61,7 @@ import {
   subdomainOrigin,
   previewVisitAction,
   type ProfilePreviewRecord,
+  hackmdNameFromInput,
 } from './profile-preview.js';
 import { operationMessage, operationProgress } from './operation-status.js';
 import { blocksRequest, maintenanceResponse } from './maintenance.js';
@@ -564,6 +565,11 @@ export function createApp(options: CreateAppOptions) {
       24 * 60 * 60,
     );
   };
+  // The landing page's form: a HackMD name or profile URL, shown as its preview at /@name.
+  app.get('/try', (c) => {
+    const name = hackmdNameFromInput(c.req.query('hackmd') ?? '');
+    return c.redirect(name ? `/@${encodeURIComponent(name)}` : '/', 303);
+  });
   app.get('/:handle{@[^/]+}', async (c) => {
     let name: string;
     try {

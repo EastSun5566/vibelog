@@ -236,6 +236,20 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
     `${appUrl.host}/@you`,
   ]);
   await expect(page.getByRole('button', { name: 'Copy agent prompt' })).toHaveCount(0);
+  await expect(page.locator('.look')).toHaveCount(3);
+  await expect(page.getByRole('link', { name: 'Sign in to start' })).toHaveAttribute(
+    'href',
+    '/auth/login',
+  );
+  // The form accepts a pasted profile URL and opens that profile's preview.
+  const tryResponse = await request.get('/try?hackmd=https%3A%2F%2Fhackmd.io%2F%40alice-hackmd', {
+    maxRedirects: 0,
+  });
+  expect(tryResponse.status()).toBe(303);
+  expect(tryResponse.headers().location).toBe('/@alice-hackmd');
+  expect(
+    (await request.get('/try?hackmd=%3Cscript%3E', { maxRedirects: 0 })).headers().location,
+  ).toBe('/');
   // Agent discovery documents are public, typed and cacheable on the app origin.
   const discovery = {
     '/llms.txt': 'text/plain',
@@ -641,7 +655,7 @@ test('agent primary entry supports copy, fallback, keyboard and no JavaScript', 
     await expect(
       native.getByRole('heading', { name: 'Keep writing in HackMD. Publish a real blog.' }),
     ).toBeVisible();
-    await native.getByRole('link', { name: 'Guide' }).click();
+    await native.getByRole('link', { name: 'Guide', exact: true }).click();
     const nativePrompt = native.getByLabel('Agent prompt');
     await expect(nativePrompt).toBeVisible();
     await expect(nativePrompt).toContainText(`@vibelog/cli@${CLI_VERSION}`);
