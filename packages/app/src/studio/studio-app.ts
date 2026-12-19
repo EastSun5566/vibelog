@@ -64,6 +64,7 @@ const schemas = {
     expectedSequence: z.number().int().min(0),
     changes: z.array(changeSchema).min(1).max(MAX_CHANGES),
   }),
+  styleDraft: z.object({ css: z.string().max(512 * 1024) }),
   navigate: z.object({ path: z.string().min(1).max(2048).startsWith('/') }),
   save: z.object({ expectedSequence: z.number().int().min(0) }),
   move: z.object({ discard: z.boolean().optional() }),
@@ -250,6 +251,15 @@ export function createStudioApp(
         status,
       );
     });
+  });
+
+  // The stylesheets the AI is still writing, checked before the preview adopts them (ADR-034).
+  app.post('/api/sessions/:id/style-draft', async (c) => {
+    const input = await body(c, schemas.styleDraft);
+    if (input instanceof Response) return input;
+    return attempt(c, async () =>
+      c.json(await service.checkStyleDraft(c.req.param('id'), c.get('user').userId, input.css)),
+    );
   });
 
   app.post('/api/sessions/:id/navigate', async (c) => {

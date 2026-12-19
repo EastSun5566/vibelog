@@ -4,7 +4,10 @@
  * the Studio through a narrow message protocol:
  *
  * - to the Studio: `vibe:page` (the route shown, after every load) and `vibe:scroll`;
- * - from the Studio: `vibe:scroll-to`, to keep the reading position across updates.
+ * - from the Studio: `vibe:scroll-to`, to keep the reading position across updates, and
+ *   `vibe:style-draft`, CSS the design agent is still writing (ADR-034). The Studio sends only CSS
+ *   the server checked with the design CSS policy; the frame adopts it as a constructed stylesheet
+ *   after the page's own, and drops it with `css: ''` or the next page load.
  *
  * Links that leave the preview are not followed, so the frame cannot be navigated to other
  * sites. The page's own CSP (`script-src 'self'`) still applies; designs cannot add scripts.
@@ -16,11 +19,13 @@ export type PreviewFrameMessage =
   | { type: 'vibe:page'; path: string; title: string; sequence: number }
   | { type: 'vibe:scroll'; y: number };
 
-/** The only message the preview frame accepts. */
-export interface PreviewParentMessage {
-  type: 'vibe:scroll-to';
-  y: number;
-}
+/** Longest draft stylesheet the frame adopts, in UTF-16 code units. */
+const MAX_STYLE_DRAFT_LENGTH = 512 * 1024;
+
+/** The messages the preview frame accepts. */
+export type PreviewParentMessage =
+  | { type: 'vibe:scroll-to'; y: number }
+  | { type: 'vibe:style-draft'; css: string };
 
 /**
  * The runtime's source for one Studio origin. The origin comes from server configuration, never
@@ -49,9 +54,29 @@ addEventListener('scroll', () => {
     send({ type: 'vibe:scroll', y: Math.round(scrollY) });
   }, 100);
 }, { passive: true });
+let draft = null;
+const showDraft = (css) => {
+  if (!draft && css === '') return;
+  draft ??= new CSSStyleSheet();
+  const others = document.adoptedStyleSheets.filter((sheet) => sheet !== draft);
+  if (css === '') {
+    document.adoptedStyleSheets = others;
+    return;
+  }
+  try {
+    draft.replaceSync(css);
+    document.adoptedStyleSheets = [...others, draft];
+  } catch {
+    document.adoptedStyleSheets = others;
+  }
+};
 addEventListener('message', (event) => {
   if (event.source !== window.parent || event.origin !== studio) return;
   const data = event.data;
+  if (data && data.type === 'vibe:style-draft') {
+    if (typeof data.css === 'string' && data.css.length <= ${String(MAX_STYLE_DRAFT_LENGTH)}) showDraft(data.css);
+    return;
+  }
   if (!data || data.type !== 'vibe:scroll-to' || !Number.isFinite(data.y)) return;
   scrollTo(0, data.y);
   // Images still loading can make the page too short for now: try again once it has loaded,

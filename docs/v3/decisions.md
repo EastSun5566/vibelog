@@ -282,9 +282,9 @@ to these by number, so numbers are never reused.
 - **On-demand rendering**: only the requested route, with the session's workspace and the
   snapshot pinned when the session opened. A Pagefind index per snapshot, built lazily.
 - **Preview runtime** (`/__vibe/preview.js`): posts `vibe:page` and throttled `vibe:scroll` to
-  the Studio's origin, accepts only `vibe:scroll-to` from it, and cancels links that leave the
-  preview. The Studio accepts a message only from its own frame with origin `"null"` and
-  validates every field (`src/studio-client/protocol.ts`).
+  the Studio's origin, accepts only `vibe:scroll-to` and `vibe:style-draft` (ADR-034) from it,
+  and cancels links that leave the preview. The Studio accepts a message only from its own
+  frame with origin `"null"` and validates every field (`src/studio-client/protocol.ts`).
 - **Studio origin**: CSP `script-src 'self'`, `frame-src` the preview origin only,
   `frame-ancestors 'none'`. Every write needs `Origin: <studio>` and a JSON body.
 - **Rejected**: previews on the Studio origin with `allow-same-origin` (design output would run
@@ -435,6 +435,8 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
 - **Rejected**: applying partial changes (half-written templates fail, every apply is a render);
   resending the whole partial value (megabytes in the log); a side channel outside the log
   (would not survive the web and worker split).
+- **Amended by ADR-034**: the stylesheets in a draft are shown in the preview, checked, as an
+  overlay; nothing is applied to the session until the call is complete.
 
 ## ADR-031: `apply_changes` takes its changes as one text, so file text streams
 
@@ -501,3 +503,42 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   provider can sign in.
 - **Verified**: `.github/scripts/aio-smoke.mjs` (CI) signs in, connects a HackMD fixture,
   publishes, restarts the container and checks the session and blog survive.
+
+## ADR-034: Validated CSS drafts reach the preview while the model writes
+
+- **Context**: with ADR-030 the writer reads a change as a diff while the model writes it, but
+  the preview changes only once the whole call is written, validated and accepted. The system
+  prompt has the model change the palette and type in `:root` first, which is what the writer
+  most wants to see early.
+- **Decision**:
+  - The Studio client builds the overlay from its drafts (`studio-client/style-draft.ts`):
+    each stylesheet in the manifest that a draft changes, with its drafts applied in order
+    (a replacement once its old text is found exactly once), cut to its last complete rule.
+    Templates are not drafted.
+  - At most every 250 ms, with one request in flight, it posts the overlay to
+    `POST /api/sessions/:id/style-draft`. `PreviewService.checkStyleDraft` checks the session
+    owner and the size, and the render process runs `checkStylesheet` (the CSS policy of
+    published designs). The answer is the canonical CSS, or null.
+  - The Studio sends the checked CSS to the frame as `vibe:style-draft`. The runtime keeps it in
+    one constructed stylesheet (`CSSStyleSheet.replaceSync` and `adoptedStyleSheets`), after
+    the design's own. It cascades over the current design, so rules not rewritten yet stay as
+    they are. `''` removes it; so does a new page, and the Studio sends it again after a page
+    load.
+  - The overlay is cleared on `tool.completed` (an accepted call arrives as a new sequence, a
+    refused one is gone), on a new sequence, and at the end of the run. The preview bar shows
+    "Draft styles" while one is applied.
+  - No event, agent or log change: drafts are built from the `file.delta` events the client
+    already has.
+- **Why**: the writer sees colors and type change while the model is still writing, with the
+  same CSS policy as everything else the preview shows. The frame's CSP stays
+  `style-src 'self'`: a constructed stylesheet is not a `<style>` element, and the preview
+  allows `https:` images, so unchecked CSS must never reach it.
+- **Trade-offs**: one render-process job per tick per writing session. A rule the overlay drops
+  (a replacement that removes it) shows until the call is accepted. A value that is still
+  being written can show for one tick.
+- **Rejected**: an event per draft (each is a serial log row, ADR-030); applying drafts to the
+  session (every apply is a render and a sequence); relaxing the frame's CSP for inline styles.
+- **Verified**: `scripts/studio-smoke.ts` ("styles show in the preview while the AI writes
+  them"), with a scripted model at 150 tokens per second: the drafted background shows while
+  the frame still has the old sequence, the badge goes once the call is accepted, and a refused
+  call's draft is removed.

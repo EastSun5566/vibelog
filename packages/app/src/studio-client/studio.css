@@ -228,6 +228,13 @@ button[aria-current='true'] {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+.studio-draft-badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--accent);
+  border: 1px dashed currentColor;
+}
 .studio-stage {
   flex: 1;
   min-height: 0;

@@ -245,6 +245,39 @@ describe('preview sessions', () => {
   });
 });
 
+describe('style drafts', () => {
+  it('checks draft CSS for the session owner only, and stores nothing', async () => {
+    const { service } = setup();
+    const { session } = await service.open({ userId: 'u1', blogId: 'b1' });
+    const checked = await service.checkStyleDraft(session.id, 'u1', ':root { --accent: #c2410c; }');
+    expect(checked.css).toContain('--accent:#c2410c');
+    expect(await service.checkStyleDraft(session.id, 'u1', '  ')).toEqual({ css: '' });
+    expect(
+      await service.checkStyleDraft(session.id, 'u1', 'a { background: url(https://x.test/); }'),
+    ).toEqual({ css: null });
+    expect(
+      await service.checkStyleDraft(session.id, 'u1', `/*${'x'.repeat(2 * 1024 * 1024)}*/`),
+    ).toEqual({ css: null });
+    expect((await failure(service.checkStyleDraft(session.id, 'u2', 'a{}'))).code).toBe(
+      'not-found',
+    );
+    expect((await service.get(session.id, 'u1')).sequence).toBe(0);
+  });
+
+  it('serves a runtime that adopts draft styles only from the Studio', async () => {
+    const { service } = setup();
+    const { token } = await service.open({ userId: 'u1', blogId: 'b1' });
+    const runtime = await page(service, token, 0, '/__vibe/preview.js');
+    if (runtime.kind !== 'asset') throw new Error(runtime.kind);
+    const source = String(runtime.body);
+    expect(source).toContain("data.type === 'vibe:style-draft'");
+    expect(source).toContain('replaceSync');
+    expect(source.indexOf('event.origin !== studio')).toBeLessThan(
+      source.indexOf("data.type === 'vibe:style-draft'"),
+    );
+  });
+});
+
 describe('design history', () => {
   async function edited(service: PreviewService, id: string, sequence: number, rule: string) {
     const current = await service.get(id, 'u1');

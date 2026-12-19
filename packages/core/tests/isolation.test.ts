@@ -225,6 +225,22 @@ describe('renderer', () => {
     );
   });
 
+  it('checks a lone stylesheet in a render process, with the design CSS policy', async () => {
+    const accepted = await renderer.checkStylesheet(
+      ':root { --accent: #c2410c; }\nbody{color:red}',
+    );
+    expect(accepted.diagnostics).toEqual([]);
+    expect(accepted.css).toContain('--accent');
+    for (const css of [
+      'body { background: url(https://example.com/x.png); }',
+      '@import "https://example.com/x.css";',
+    ]) {
+      const refused = await renderer.checkStylesheet(css);
+      expect(refused.css).toBeNull();
+      expect(refused.diagnostics.length).toBeGreaterThan(0);
+    }
+  });
+
   it('quotes the offending tag for markup problems', async () => {
     const diagnostics = await failure(
       renderer.renderPage({
