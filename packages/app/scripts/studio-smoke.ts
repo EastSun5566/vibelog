@@ -537,6 +537,15 @@ try {
       kept.startsWith('Use my brand green\nA minimal look'),
       `typed text was not kept: ${kept}`,
     );
+    await page
+      .getByRole('group', { name: 'Ideas' })
+      .getByRole('button', { name: 'Magazine' })
+      .click();
+    const swapped = await prompt.inputValue();
+    assert(
+      swapped.startsWith('Use my brand green\nA magazine-style') && !swapped.includes('minimal'),
+      `the last idea was not swapped: ${swapped}`,
+    );
     await prompt.fill('');
   });
 

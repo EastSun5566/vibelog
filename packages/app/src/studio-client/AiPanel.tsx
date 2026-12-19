@@ -56,15 +56,15 @@ const IDEAS = [
 ];
 
 /**
- * The prompt after a click on an idea. An empty prompt or another idea is replaced; text the
- * writer typed is kept and the idea goes on a new line, since a programmatic change cannot be
- * undone with Ctrl+Z.
+ * The prompt after a click on an idea. The writer's own lines are kept, since a programmatic
+ * change cannot be undone with Ctrl+Z; an idea already on the last line is swapped for the new
+ * one, so clicking through ideas never piles them up.
  */
 function withIdea(current: string, idea: string): string {
-  const typed = current.trim();
-  if (typed === '' || IDEAS.some((other) => other.prompt === typed)) return idea;
-  if (typed.includes(idea)) return current;
-  return `${current.trimEnd()}\n${idea}`;
+  const lines = current.trimEnd().split('\n');
+  if (IDEAS.some((other) => other.prompt === lines.at(-1)?.trim())) lines.pop();
+  const typed = lines.join('\n').trimEnd();
+  return typed.trim() === '' ? idea : `${typed}\n${idea}`;
 }
 
 const ENDINGS = new Set(['session.completed', 'session.failed', 'session.cancelled']);
