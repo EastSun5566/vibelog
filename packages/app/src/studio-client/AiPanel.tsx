@@ -28,6 +28,45 @@ export interface AiPanelProps {
   onSettled: () => Promise<void>;
 }
 
+/** Starting points for a writer who does not know what to ask: a click fills the prompt. */
+const IDEAS = [
+  {
+    label: 'Editorial',
+    prompt:
+      'A calm editorial look: serif headings, generous spacing and a warm off-white background.',
+  },
+  {
+    label: 'Minimal',
+    prompt: 'A minimal look: lots of white space, no borders or boxes, and a single accent color.',
+  },
+  {
+    label: 'Magazine',
+    prompt:
+      'A magazine-style home page: the newest post large at the top, the others in a grid of cards.',
+  },
+  {
+    label: 'Dark and techy',
+    prompt: 'A dark theme with a bright accent, monospace headings and code blocks that stand out.',
+  },
+  {
+    label: 'Easier to read',
+    prompt:
+      'Keep the look, but make articles easier to read: larger text, a narrower column and more line spacing.',
+  },
+];
+
+/**
+ * The prompt after a click on an idea. The writer's own lines are kept, since a programmatic
+ * change cannot be undone with Ctrl+Z; an idea already on the last line is swapped for the new
+ * one, so clicking through ideas never piles them up.
+ */
+function withIdea(current: string, idea: string): string {
+  const lines = current.trimEnd().split('\n');
+  if (IDEAS.some((other) => other.prompt === lines.at(-1)?.trim())) lines.pop();
+  const typed = lines.join('\n').trimEnd();
+  return typed.trim() === '' ? idea : `${typed}\n${idea}`;
+}
+
 const ENDINGS = new Set(['session.completed', 'session.failed', 'session.cancelled']);
 
 /**
@@ -48,6 +87,7 @@ export function AiPanel(props: AiPanelProps) {
   const [ending, setEnding] = useState<Ending | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLTextAreaElement | null>(null);
   const source = useRef<EventSource | null>(null);
   /** The generation whose events this panel follows. */
   const followed = useRef<string | null>(null);
@@ -267,11 +307,12 @@ export function AiPanel(props: AiPanelProps) {
       >
         <label htmlFor="ai-prompt">Describe the design you want</label>
         <textarea
+          ref={input}
           id="ai-prompt"
           value={prompt}
           rows={4}
           maxLength={4000}
-          placeholder="e.g. A calm editorial look with serif type and a warmer palette"
+          placeholder="Colors, type, layout or mood, in your own words"
           disabled={running}
           onChange={(event) => {
             setPrompt(event.target.value);
@@ -283,6 +324,25 @@ export function AiPanel(props: AiPanelProps) {
             }
           }}
         />
+        {running ? null : (
+          <div className="studio-ai-ideas" role="group" aria-label="Ideas">
+            <span aria-hidden="true">Try</span>
+            {IDEAS.map((idea) => (
+              <button
+                key={idea.label}
+                type="button"
+                title={idea.prompt}
+                aria-pressed={prompt === idea.prompt}
+                onClick={() => {
+                  setPrompt(withIdea(prompt, idea.prompt));
+                  input.current?.focus();
+                }}
+              >
+                {idea.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="studio-ai-actions">
           {running ? (
             <button type="button" onClick={() => void cancel()} disabled={busy}>

@@ -270,6 +270,22 @@ button[aria-current='true'] {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+/* Ready-made prompts: small chips that fill the text area. */
+.studio-ai-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.studio-ai-ideas > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.studio-ai-ideas button {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
 .studio-ai-actions {
   display: flex;
   flex-wrap: wrap;
