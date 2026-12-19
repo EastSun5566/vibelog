@@ -18,7 +18,13 @@ type Property =
   | '--font-body';
 type Values = Partial<Record<Property, string>>;
 
-const REQUIRED: Property[] = ['--background', '--text', '--accent', '--font-body'];
+/** The tokens a design must declare for the panel; `DESIGN_TOKENS` in core, kept equal by a test. */
+export const REQUIRED_TOKENS: readonly Property[] = [
+  '--background',
+  '--text',
+  '--accent',
+  '--font-body',
+];
 
 export const FONTS: Record<FontKey, { label: string; stack: string }> = {
   sans: {
@@ -128,13 +134,14 @@ export const ACCENTS = [
 const ROOT = /:root\s*\{([^{}]*)\}/u;
 const HEX = /^#[0-9a-f]{6}$/iu;
 
+/** Mirrored by `readRootTokens` in core, which the token check uses; a test keeps them equal. */
 function read(css: string): Values | null {
   const block = ROOT.exec(css)?.[1];
   if (block === undefined) return null;
   const values: Values = {};
   for (const match of block.matchAll(/(color-scheme|--[a-z-]+)\s*:\s*([^;]+?)\s*(?:;|$)/giu)) {
     const [, name, value] = match;
-    if (name && value) values[name as Property] = value.trim();
+    if (name && value?.trim()) values[name as Property] = value.trim();
   }
   return values;
 }
@@ -154,7 +161,7 @@ const sameColor = (left: string | undefined, right: string | undefined) =>
 
 export function readStyle(css: string): StyleState | null {
   const values = read(css);
-  if (!values || REQUIRED.some((name) => values[name] === undefined)) return null;
+  if (!values || REQUIRED_TOKENS.some((name) => values[name] === undefined)) return null;
   const mode: Mode = normalize(values['color-scheme']).startsWith('dark') ? 'dark' : 'light';
   const font =
     (Object.keys(FONTS) as FontKey[]).find(

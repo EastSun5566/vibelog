@@ -17,12 +17,15 @@ export function StylePanel({
   disabled,
   onChange,
   onOpenSource,
+  onReconnect,
 }: {
   /** The stylesheet's current text, unapplied edits included. */
   css: string | undefined;
   disabled: boolean;
   onChange: (css: string) => void;
   onOpenSource: () => void;
+  /** Asks the AI to bring the variables back; absent when the AI is off. */
+  onReconnect?: () => void;
 }) {
   const style = css === undefined ? null : readStyle(css);
   if (css === undefined || !style)
@@ -30,11 +33,21 @@ export function StylePanel({
       <div className="studio-style">
         <p className="studio-empty">
           This design does not use the standard color and font variables, so the quick style
-          controls are off. Change it in Source, or ask the AI.
+          controls are off.{' '}
+          {onReconnect
+            ? 'The AI can bring them back without changing the look.'
+            : 'Change it in Source.'}
         </p>
-        <button type="button" onClick={onOpenSource}>
-          Open Source
-        </button>
+        <div className="studio-style-actions">
+          {onReconnect ? (
+            <button type="button" onClick={onReconnect}>
+              Reconnect with AI
+            </button>
+          ) : null}
+          <button type="button" onClick={onOpenSource}>
+            Open Source
+          </button>
+        </div>
       </div>
     );
 

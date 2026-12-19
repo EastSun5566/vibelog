@@ -242,7 +242,9 @@ describe('workspace transactions', () => {
         content: dark.replace('#0f172a;', '#0f172a; color-scheme: dark;'),
       },
     ]);
-    expect(fixed).toMatchObject({ ok: true, diagnostics: [] });
+    expect(fixed.ok).toBe(true);
+    // The literal background is only a hint to use the tokens.
+    expect(fixed.diagnostics.map((item) => item.code)).toEqual(['css.token-literal-color']);
 
     const saved = initialWorkspaceState({
       ...design,
@@ -255,7 +257,63 @@ describe('workspace transactions', () => {
     expect(other.ok).toBe(true);
     expect(other.diagnostics).toEqual([
       expect.objectContaining({ code: 'css.code-block-contrast', severity: 'warning' }),
+      expect.objectContaining({ code: 'css.token-literal-color', severity: 'warning' }),
     ]);
+  });
+
+  it('refuses a change that breaks the Style panel tokens, and keeps designs that never had them', async () => {
+    const theme = design.files['styles/theme.css'] ?? '';
+    const removed = await apply([
+      {
+        type: 'write',
+        path: 'styles/theme.css',
+        content: theme.replace(/\n\s*--accent: [^;]+;/u, ''),
+      },
+    ]);
+    expect(removed).toMatchObject({ ok: false, conflict: false });
+    expect(removed.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'css.token-missing',
+        severity: 'error',
+        path: 'styles/theme.css',
+      }),
+    );
+
+    const unused = await apply([
+      {
+        type: 'write',
+        path: 'styles/theme.css',
+        content: theme.replaceAll('var(--font-body)', 'Georgia, serif'),
+      },
+    ]);
+    expect(unused.ok).toBe(false);
+    expect(unused.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'css.token-unused', severity: 'error' }),
+    );
+
+    // Changing the values is what the panel and the agent are meant to do.
+    const recolored = await apply([
+      {
+        type: 'write',
+        path: 'styles/theme.css',
+        content: theme.replace('--accent: #075985;', '--accent: #c2410c;'),
+      },
+    ]);
+    expect(recolored).toMatchObject({ ok: true, diagnostics: [] });
+
+    // A design saved without the tokens can still be edited; it only gets warnings.
+    const plain = 'body { background: white; color: black; font-family: Georgia, serif; }\n';
+    const saved = initialWorkspaceState({
+      ...design,
+      files: { ...design.files, 'styles/theme.css': plain },
+    });
+    const edited = await apply(
+      [{ type: 'write', path: 'styles/theme.css', content: `${plain}h1 { margin: 0; }\n` }],
+      saved,
+    );
+    expect(edited.ok).toBe(true);
+    expect(edited.diagnostics.filter((item) => item.code === 'css.token-missing')).toHaveLength(4);
+    expect(edited.diagnostics.every((item) => item.severity === 'warning')).toBe(true);
   });
 
   it('keeps the last good workspace after a failure', async () => {

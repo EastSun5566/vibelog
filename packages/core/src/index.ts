@@ -52,6 +52,12 @@ export { CONTENT_SECURITY_POLICY, type RenderMode } from './renderer/head.js';
 export { createRouteManifest, findRoute, routeOutputPath, PAGE_SIZE } from './routes/manifest.js';
 export type { RouteKind, RouteManifest, SiteRoute } from './routes/manifest.js';
 export { componentCatalog } from './components/index.js';
+export {
+  checkDesignTokens,
+  DESIGN_TOKENS,
+  readRootTokens,
+  type DesignToken,
+} from './security/design-tokens.js';
 export { DiagnosticError } from './shared/diagnostics.js';
 export type { Diagnostic, DiagnosticSeverity } from './shared/diagnostics.js';
 export * from './publisher/index.js';

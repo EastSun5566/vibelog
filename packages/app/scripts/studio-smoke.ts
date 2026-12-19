@@ -549,6 +549,52 @@ try {
     await prompt.fill('');
   });
 
+  await check(
+    'an edit that drops the style tokens is refused, and the AI can reconnect them',
+    async () => {
+      const before = await studio.sequence();
+      await page.getByRole('tab', { name: 'Source' }).click();
+      await page.locator('.studio-editor .cm-content').click();
+      await page.keyboard.press('Control+a');
+      await page.keyboard.insertText('body { margin: 0; }\n');
+      await page.waitForFunction(
+        () => document.querySelector('.studio-status')?.getAttribute('data-status') === 'invalid',
+      );
+      await page.waitForTimeout(300);
+      assert((await studio.sequence()) === before, 'the preview changed');
+      await page.getByRole('tab', { name: /Diagnostics/u }).click();
+      const listed = await page.locator('.studio-diagnostics').innerText();
+      assert(listed.includes('--background'), `diagnostics: ${listed}`);
+      await page.getByRole('tab', { name: 'Style' }).click();
+      await page.getByRole('button', { name: 'Reconnect with AI' }).click();
+      const prompt = page.getByLabel('Describe the design you want');
+      assert(
+        (await page.getByRole('tab', { name: 'AI' }).getAttribute('aria-selected')) === 'true',
+        'the AI tab is not open',
+      );
+      // The prompt is filled on the render after the tab opens.
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector<HTMLTextAreaElement>('#ai-prompt')
+            ?.value.startsWith('Keep the look exactly as it is') === true,
+        undefined,
+        { timeout: 5000 },
+      );
+      assert(
+        await prompt.evaluate((node) => node === document.activeElement),
+        'the prompt is not focused',
+      );
+      await prompt.fill('');
+      await page.getByRole('tab', { name: 'Source' }).click();
+      await page.locator('.studio-editor .cm-content').click();
+      await page.keyboard.press('Control+z');
+      await page.waitForFunction(
+        () => document.querySelector('.studio-status')?.getAttribute('data-status') === 'idle',
+      );
+    },
+  );
+
   await check('the AI panel shows that the model is thinking, until it writes', async () => {
     await studio.go('/');
     // About two seconds of reasoning before a short answer.

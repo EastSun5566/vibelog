@@ -7,7 +7,7 @@ import { api, ApiError } from './api.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
 import { readFrameMessage, routeOf } from './protocol.js';
 import { StylePanel } from './StylePanel.js';
-import { stylesheetOf } from './style.js';
+import { REQUIRED_TOKENS, stylesheetOf } from './style.js';
 
 const VIEWPORTS = {
   desktop: { label: 'Desktop', width: null },
@@ -16,6 +16,9 @@ const VIEWPORTS = {
 } as const;
 type Viewport = keyof typeof VIEWPORTS;
 type Panel = 'ai' | 'style' | 'source' | 'diagnostics' | 'history';
+
+/** Brings a design back to the Style panel's variables while keeping how it looks. */
+const RECONNECT_PROMPT = `Keep the look exactly as it is, but make the quick style controls work again: declare ${REQUIRED_TOKENS.join(', ')} with the current colors and body font in the first :root rule of the main stylesheet, and use them with var() wherever the design sets the page background, text color, link color and body font.`;
 type Status = 'loading' | 'idle' | 'applying' | 'invalid' | 'saving' | 'error';
 
 /** Where the preview frame should be: changes when the Studio, not the frame, moves it. */
@@ -55,6 +58,8 @@ export function Studio({
   const [diff, setDiff] = useState<{ revision: DesignRevision; files: FileDiff[] } | null>(null);
   /** Bumped when files change from outside the editor (undo, redo, restore, conflicts). */
   const [external, setExternal] = useState(0);
+  /** A prompt the Style panel puts in the AI panel. */
+  const [aiRequest, setAiRequest] = useState<{ prompt: string; key: number } | null>(null);
   /** An AI generation holds the session: the editor and the revision actions wait. */
   const [generating, setGenerating] = useState(false);
 
@@ -503,6 +508,7 @@ export function Studio({
               onDiagnostics={setDiagnostics}
               onRunning={setGenerating}
               onSettled={settled}
+              request={aiRequest}
             />
           </div>
         ) : null}
@@ -517,6 +523,17 @@ export function Studio({
               setSelected(stylesheet);
               setPanel('source');
             }}
+            {...(ai
+              ? {
+                  onReconnect: () => {
+                    setPanel('ai');
+                    setAiRequest((current) => ({
+                      prompt: RECONNECT_PROMPT,
+                      key: (current?.key ?? 0) + 1,
+                    }));
+                  },
+                }
+              : {})}
           />
         </div>
         <div className="studio-panel" hidden={panel !== 'source'}>

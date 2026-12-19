@@ -26,6 +26,8 @@ export interface AiPanelProps {
   onRunning: (running: boolean) => void;
   /** The run ended (or its result was accepted): reload the history. */
   onSettled: () => Promise<void>;
+  /** A prompt another panel asks for; a new `key` fills it in again. The writer still starts it. */
+  request?: { prompt: string; key: number } | null;
 }
 
 /** Starting points for a writer who does not know what to ask: a click fills the prompt. */
@@ -76,7 +78,7 @@ const ENDINGS = new Set(['session.completed', 'session.failed', 'session.cancell
  * writing is shown as a diff before it reaches the preview.
  */
 export function AiPanel(props: AiPanelProps) {
-  const { session, unsaved, onSession, onDiagnostics, onRunning, onSettled } = props;
+  const { session, unsaved, onSession, onDiagnostics, onRunning, onSettled, request } = props;
   const [prompt, setPrompt] = useState('');
   const [generation, setGeneration] = useState<Generation | null>(null);
   const [text, setText] = useState('');
@@ -220,6 +222,12 @@ export function AiPanel(props: AiPanelProps) {
     );
   }, [session.generationId, follow, onRunning]);
   useEffect(() => () => source.current?.close(), []);
+
+  useEffect(() => {
+    if (!request) return;
+    setPrompt(request.prompt);
+    input.current?.focus();
+  }, [request]);
 
   const running = generation?.status === 'queued' || generation?.status === 'running';
   const files = session.files;

@@ -3,6 +3,7 @@ import { WORKSPACE_LIMITS } from '../design/workspace.js';
 import { GLOBAL_NAMES, SCOPE_NAMES } from '../renderer/context.js';
 import { PAGE_SIZE } from '../routes/manifest.js';
 import { ALLOWED_AT_RULES, ALLOWED_FUNCTIONS } from '../security/css.js';
+import { DESIGN_TOKENS } from '../security/design-tokens.js';
 import { DESIGN_ELEMENTS, ELEMENT_ATTRIBUTES, GLOBAL_ATTRIBUTES } from '../security/html.js';
 import { ALLOWED_FILTERS, ALLOWED_TAGS } from '../templates/liquid.js';
 
@@ -59,6 +60,10 @@ export function designLanguageGuide(): string {
         }.${component.required.length ? ` Required exactly once on: ${component.required.join(', ')}.` : ''}`,
     )
     .join('\n');
+  const tokens = (required: boolean) =>
+    DESIGN_TOKENS.filter((token) => token.required === required)
+      .map((token) => `\`${token.name}\` (${token.role})`)
+      .join(', ');
   return `# VibeLog design language
 
 A design is a workspace of text files: \`manifest.json\`, Liquid templates (\`.liquid\`) and CSS (\`.css\`).
@@ -102,11 +107,19 @@ Extra attributes on a component: only \`class\` (added to the rendered element).
 ## CSS
 - At-rules: ${list(ALLOWED_AT_RULES)}. No @import or @font-face: use system font stacks (e.g. system-ui, Georgia, ui-monospace, "Noto Serif TC").
 - Functions: ${list(ALLOWED_FUNCTIONS)}. No url() or anything that loads a resource.
-- Custom properties are encouraged (define the palette and type scale on :root).
 - Platform CSS comes first and styles code blocks (.vibe-code with --shiki-* variables), math and a skip link; override freely.
 - Code blocks: the syntax colors and the block's background follow its color-scheme. For dark code blocks, set color-scheme: dark on .vibe-code and keep its background: the dark syntax theme comes with one, and older browsers fall back to the light theme on a light one. A background of your own needs the matching color-scheme in the same rule, or the code cannot be read. Never darken only the background.
 - Never hide the article (.vibe-post-content) or the search UI; publishing refuses designs that do.
 - Pages must work from 320px wide up: no fixed widths that overflow, wrap long words in titles and code.
+
+## Design tokens
+The writer's Style panel changes the design through custom properties in the first \`:root\` rule of the
+manifest's first stylesheet. Keep that contract in every design:
+- Declare the required tokens there: ${tokens(true)}. Optional tokens the panel also sets: ${tokens(false)}; also \`color-scheme\` (light or dark).
+- Use them with \`var()\` wherever the design sets those things (page background, body text, links, body font), so the panel's changes show everywhere. Define more tokens of your own (type scale, widths, radius) on the same rule.
+- Set other colors through tokens or values derived from them, not literal colors in rules.
+- A change that removes a required token or stops using one is refused.
+- A request about colors, fonts or mood alone is a change to these token values: edit the \`:root\` rule only.
 
 ## Validation
 Every apply_changes call is one transaction: all changes are applied to a copy, the templates and CSS are checked,
