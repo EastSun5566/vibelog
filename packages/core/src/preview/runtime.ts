@@ -19,8 +19,11 @@ export type PreviewFrameMessage =
   | { type: 'vibe:page'; path: string; title: string; sequence: number }
   | { type: 'vibe:scroll'; y: number };
 
-/** Longest draft stylesheet the frame adopts, in UTF-16 code units. */
-const MAX_STYLE_DRAFT_LENGTH = 512 * 1024;
+/**
+ * Longest draft stylesheet, in UTF-16 code units: the frame adopts no longer one, and the
+ * Studio's server checks none (ADR-034). One limit for both, so they cannot drift apart.
+ */
+export const MAX_STYLE_DRAFT_LENGTH = 512 * 1024;
 
 /** The messages the preview frame accepts. */
 export type PreviewParentMessage =

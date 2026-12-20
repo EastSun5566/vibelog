@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeDraft } from '../src/studio-client/drafts.js';
-import {
-  completeRules,
-  draftStylesheets,
-  MAX_STYLE_DRAFT_LENGTH,
-} from '../src/studio-client/style-draft.js';
+import { completeRules, draftStylesheets } from '../src/studio-client/style-draft.js';
 
 describe('completeRules', () => {
   it.each([
@@ -86,7 +82,7 @@ describe('draftStylesheets', () => {
     expect(css).toBe('a{color:green}\n.y{color:blue}');
   });
 
-  it('ignores templates, unknown files and oversized drafts', () => {
+  it('ignores templates, unknown files and an unreadable manifest', () => {
     expect(
       draftStylesheets(
         [
@@ -95,10 +91,6 @@ describe('draftStylesheets', () => {
         ],
         FILES,
       ),
-    ).toBe('');
-    const huge = `a{content:"${'x'.repeat(MAX_STYLE_DRAFT_LENGTH)}"}`;
-    expect(
-      draftStylesheets([draft({ path: 'styles/theme.css', op: 'write', content: huge })], FILES),
     ).toBe('');
     expect(
       draftStylesheets([draft({ path: 'styles/theme.css', op: 'write', content: 'a{}' })], {

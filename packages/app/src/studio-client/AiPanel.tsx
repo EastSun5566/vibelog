@@ -299,7 +299,11 @@ export function AiPanel(props: AiPanelProps) {
         report.current?.(checked.css);
       }
     } catch {
-      // The preview keeps the last draft; the accepted change follows anyway.
+      // Refused (e.g. longer than the server checks) or unreachable: show no stale draft.
+      if (epoch === state.epoch && state.shown) {
+        state.shown = false;
+        report.current?.('');
+      }
     } finally {
       state.inFlight = false;
       if (state.dirty) {

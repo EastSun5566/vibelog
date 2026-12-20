@@ -7,7 +7,7 @@ import {
   type DesignRevisionSource,
   type DesignStore,
 } from '../design/revisions.js';
-import { WORKSPACE_LIMITS, type DesignWorkspace } from '../design/workspace.js';
+import type { DesignWorkspace } from '../design/workspace.js';
 import { PLATFORM_CSS, PLATFORM_CSS_PATH, SYNTAX_CSS_PATH } from '../renderer/platform-css.js';
 import type { Renderer } from '../renderer/renderer.js';
 import { findRoute } from '../routes/manifest.js';
@@ -21,7 +21,7 @@ import {
   type WorkspaceState,
 } from '../workspace/transaction.js';
 import { diffWorkspaces, type FileDiff } from './diff.js';
-import { PREVIEW_RUNTIME_PATH, previewRuntimeScript } from './runtime.js';
+import { MAX_STYLE_DRAFT_LENGTH, PREVIEW_RUNTIME_PATH, previewRuntimeScript } from './runtime.js';
 import type { PreviewSearchCache } from './search.js';
 
 /**
@@ -784,7 +784,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
 
     async checkStyleDraft(sessionId, userId, css) {
       await load(sessionId, userId);
-      if (Buffer.byteLength(css) > WORKSPACE_LIMITS.maxWorkspaceBytes) return { css: null };
+      if (css.length > MAX_STYLE_DRAFT_LENGTH) return { css: null };
       if (css.trim() === '') return { css: '' };
       return { css: (await renderer.checkStylesheet(css)).css };
     },

@@ -1,8 +1,5 @@
 import type { ChangeDraft } from './drafts.js';
 
-/** The longest draft the Studio sends; the frame and the server refuse longer ones. */
-export const MAX_STYLE_DRAFT_LENGTH = 512 * 1024;
-
 /**
  * The prefix of `css` up to its last complete statement: a `}` or `;` at the outer level, outside
  * strings and comments. A rule the model is still writing is left out; so is text after a `}`
@@ -92,6 +89,5 @@ export function draftStylesheets(
       if (complete.trim()) parts.push(complete);
     }
   }
-  const css = parts.join('\n');
-  return css.length > MAX_STYLE_DRAFT_LENGTH ? '' : css;
+  return parts.join('\n');
 }

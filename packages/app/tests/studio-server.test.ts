@@ -7,6 +7,7 @@ import {
   createPreviewService,
   createRenderer,
   loadBundledDesign,
+  MAX_STYLE_DRAFT_LENGTH,
   readSourceArtifact,
   type PreviewSessionView,
   type PreviewService,
@@ -284,7 +285,7 @@ describe('studio API', () => {
     expect((await draft('body { background: url(https://x.test/a.png); }')).body).toEqual({
       css: null,
     });
-    expect((await draft('x'.repeat(512 * 1024 + 1))).status).toBe(400);
+    expect((await draft('x'.repeat(MAX_STYLE_DRAFT_LENGTH + 1))).status).toBe(400);
     expect((await draft(42)).status).toBe(400);
     const owner = user;
     user = { userId: 'someone-else', blogIds: ['blog'] };

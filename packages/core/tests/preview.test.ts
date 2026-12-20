@@ -7,6 +7,7 @@ import { loadBundledDesign } from '../src/design/defaults.js';
 import { createMemoryDesignStore } from '../src/design/revisions.js';
 import type { DesignWorkspace } from '../src/design/workspace.js';
 import { diffWorkspaces } from '../src/preview/diff.js';
+import { MAX_STYLE_DRAFT_LENGTH } from '../src/preview/runtime.js';
 import { createPreviewSearchCache } from '../src/preview/search.js';
 import {
   createMemoryDraftPointer,
@@ -255,9 +256,9 @@ describe('style drafts', () => {
     expect(
       await service.checkStyleDraft(session.id, 'u1', 'a { background: url(https://x.test/); }'),
     ).toEqual({ css: null });
-    expect(
-      await service.checkStyleDraft(session.id, 'u1', `/*${'x'.repeat(2 * 1024 * 1024)}*/`),
-    ).toEqual({ css: null });
+    const longest = `/*${'x'.repeat(MAX_STYLE_DRAFT_LENGTH - 4)}*/`;
+    expect((await service.checkStyleDraft(session.id, 'u1', longest)).css).not.toBeNull();
+    expect(await service.checkStyleDraft(session.id, 'u1', `${longest} `)).toEqual({ css: null });
     expect((await failure(service.checkStyleDraft(session.id, 'u2', 'a{}'))).code).toBe(
       'not-found',
     );

@@ -518,7 +518,9 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   - At most every 250 ms, with one request in flight, it posts the overlay to
     `POST /api/sessions/:id/style-draft`. `PreviewService.checkStyleDraft` checks the session
     owner and the size, and the render process runs `checkStylesheet` (the CSS policy of
-    published designs). The answer is the canonical CSS, or null.
+    published designs). The answer is the canonical CSS, or null. One limit,
+    `MAX_STYLE_DRAFT_LENGTH` in core, bounds the route, the service and the frame; when a
+    request fails, the Studio removes the draft rather than leave a stale one.
   - The Studio sends the checked CSS to the frame as `vibe:style-draft`. The runtime keeps it in
     one constructed stylesheet (`CSSStyleSheet.replaceSync` and `adoptedStyleSheets`), after
     the design's own. It cascades over the current design, so rules not rewritten yet stay as
