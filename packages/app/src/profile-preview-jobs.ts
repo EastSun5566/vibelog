@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { HackMdSource, createSourceSnapshot } from '@vibelog/core';
 import type { ContentSource } from '@vibelog/core';
 import {
+  applyBlogDna,
+  blogDna,
   buildSite,
   createContentSnapshot,
   loadBundledDesign,
@@ -102,7 +104,8 @@ export class ProfilePreviewExecutor implements OperationExecutor {
     await measure(id, 'upload-source', () =>
       this.artifacts.uploadDirectory(sourceArtifactId, sourceDirectory),
     );
-    // The default V3 design: anonymous previews never run the design agent (ADR-026).
+    // The default V3 design with the look its Blog DNA suggests (ADR-036); anonymous previews
+    // never run the design agent (ADR-026).
     const content = await measure(id, 'content-snapshot', async () =>
       createContentSnapshot(await readSourceArtifact(sourceDirectory)),
     );
@@ -111,7 +114,10 @@ export class ProfilePreviewExecutor implements OperationExecutor {
     await measure(id, 'build', async () =>
       buildSite({
         content,
-        design: await loadBundledDesign(),
+        design: applyBlogDna(
+          await loadBundledDesign(),
+          blogDna({ profile: summary.contentProfile, language: site.language }),
+        ),
         siteUrl: siteOrigin,
         outputDir: output,
         renderer: this.dependencies.renderer,

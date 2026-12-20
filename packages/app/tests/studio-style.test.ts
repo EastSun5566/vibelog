@@ -3,11 +3,14 @@ import { checkDesignTokens, DESIGN_TOKENS, readRootTokens } from '@vibelog/core'
 import { describe, expect, it } from 'vitest';
 import {
   applyAccent,
+  applyDefaultLook,
+  applyDna,
   applyFont,
   applyMode,
   applyTheme,
   contrast,
   FONTS,
+  hasLook,
   readStyle,
   REQUIRED_TOKENS,
   stylesheetOf,
@@ -143,4 +146,21 @@ describe('the token contract', () => {
       if (panel) expect(Object.fromEntries(readRootTokens(css) ?? [])).toEqual(panel.values);
     },
   );
+
+  it("applies the look a blog's notes suggest, and goes back to the default", () => {
+    const dna = {
+      theme: 'paper',
+      contentWidth: '52rem',
+      notes: [{ saw: 'Long reads', chose: 'a serif font' }],
+    };
+    const suggested = applyDna(defaultCss, dna);
+    const style = readStyle(suggested);
+    expect(style?.theme).toBe('paper');
+    expect(style?.values['--content-width']).toBe('52rem');
+    expect(style && hasLook(style, dna)).toBe(true);
+    expect(style && hasLook(style)).toBe(false);
+    const back = readStyle(applyDefaultLook(suggested));
+    expect(back && hasLook(back)).toBe(true);
+    expect(applyDefaultLook(suggested)).toBe(defaultCss);
+  });
 });

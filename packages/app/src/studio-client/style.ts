@@ -3,8 +3,22 @@
  * The panel edits that text, so a change goes through the same preview, undo and save as any edit.
  */
 
-export type Mode = 'light' | 'dark';
-export type FontKey = 'sans' | 'serif' | 'mono';
+import {
+  blogDnaValues,
+  DEFAULT_CONTENT_WIDTH,
+  FONTS,
+  NEUTRALS,
+  THEMES,
+  writeRootTokens,
+  type BlogDna,
+  type FontKey,
+  type Mode,
+  type RootValues,
+  type Theme,
+} from '@vibelog/core/style';
+
+export { FONTS, stylesheetOf, THEMES } from '@vibelog/core/style';
+export type { BlogDna, FontKey, Mode, Theme } from '@vibelog/core/style';
 
 /** The properties the panel reads and writes; the default design declares all of them. */
 type Property =
@@ -15,7 +29,8 @@ type Property =
   | '--muted'
   | '--border'
   | '--accent'
-  | '--font-body';
+  | '--font-body'
+  | '--content-width';
 type Values = Partial<Record<Property, string>>;
 
 /** The tokens a design must declare for the panel; `DESIGN_TOKENS` in core, kept equal by a test. */
@@ -24,101 +39,6 @@ export const REQUIRED_TOKENS: readonly Property[] = [
   '--text',
   '--accent',
   '--font-body',
-];
-
-export const FONTS: Record<FontKey, { label: string; stack: string }> = {
-  sans: {
-    label: 'Sans',
-    stack: 'system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif',
-  },
-  serif: {
-    label: 'Serif',
-    stack: '"Iowan Old Style", "Palatino Linotype", Georgia, "Noto Serif TC", "Songti TC", serif',
-  },
-  mono: {
-    label: 'Mono',
-    stack: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-  },
-};
-
-const NEUTRALS: Record<Mode, Values> = {
-  light: {
-    'color-scheme': 'light',
-    '--background': '#ffffff',
-    '--surface': '#f7f7f5',
-    '--text': '#1f2328',
-    '--muted': '#59636e',
-    '--border': '#d0d7de',
-  },
-  dark: {
-    'color-scheme': 'dark',
-    '--background': '#16181d',
-    '--surface': '#1f232a',
-    '--text': '#e6e8eb',
-    '--muted': '#9aa4b2',
-    '--border': '#323842',
-  },
-};
-
-export interface Theme {
-  key: string;
-  label: string;
-  values: Values;
-}
-
-export const THEMES: Theme[] = [
-  {
-    key: 'classic',
-    label: 'Classic',
-    values: { ...NEUTRALS.light, '--accent': '#075985', '--font-body': FONTS.sans.stack },
-  },
-  {
-    key: 'paper',
-    label: 'Paper',
-    values: {
-      'color-scheme': 'light',
-      '--background': '#fbf8f3',
-      '--surface': '#f1eadf',
-      '--text': '#1f1d1a',
-      '--muted': '#6b655c',
-      '--border': '#e4ddd2',
-      '--accent': '#c2410c',
-      '--font-body': FONTS.serif.stack,
-    },
-  },
-  {
-    key: 'forest',
-    label: 'Forest',
-    values: {
-      'color-scheme': 'light',
-      '--background': '#f6f8f4',
-      '--surface': '#eaf0e6',
-      '--text': '#1c2a1f',
-      '--muted': '#5b6b5e',
-      '--border': '#d5dfd0',
-      '--accent': '#2f6b3a',
-      '--font-body': FONTS.serif.stack,
-    },
-  },
-  {
-    key: 'night',
-    label: 'Night',
-    values: { ...NEUTRALS.dark, '--accent': '#7cc4fa', '--font-body': FONTS.sans.stack },
-  },
-  {
-    key: 'terminal',
-    label: 'Terminal',
-    values: {
-      'color-scheme': 'dark',
-      '--background': '#0f1411',
-      '--surface': '#171f1a',
-      '--text': '#d7e4da',
-      '--muted': '#8aa093',
-      '--border': '#2a352e',
-      '--accent': '#5fd68a',
-      '--font-body': FONTS.mono.stack,
-    },
-  },
 ];
 
 export const ACCENTS = [
@@ -178,28 +98,25 @@ export function readStyle(css: string): StyleState | null {
 
 /** The stylesheet with these properties set in its `:root` block; other text is kept as is. */
 export function writeStyle(css: string, changes: Values): string {
-  const match = ROOT.exec(css);
-  if (match?.[1] === undefined) return css;
-  let block = match[1];
-  for (const [name, value] of Object.entries(changes) as [Property, string][]) {
-    // Every declaration of the property: the browser uses the last one, and so does read().
-    // The block's last declaration may have no semicolon.
-    const pattern = new RegExp(`((?:^|[;{\\s])${name}\\s*:\\s*)[^;]*?(\\s*)(?:;|$)`, 'gu');
-    if (pattern.test(block))
-      block = block.replace(
-        pattern,
-        (_, head: string, space: string) => `${head}${value};${space}`,
-      );
-    else {
-      const body = block.replace(/\s*$/u, '');
-      const separator = body.trim() === '' || body.endsWith(';') ? '' : ';';
-      block = `${body}${separator}\n  ${name}: ${value};\n`;
-    }
-  }
-  return css.slice(0, match.index) + `:root {${block}}` + css.slice(match.index + match[0].length);
+  return writeRootTokens(css, changes as Record<string, string>);
 }
 
 export const applyTheme = (css: string, theme: Theme) => writeStyle(css, theme.values);
+
+/** The look a blog's notes suggest (ADR-036), and the default one to go back to. */
+const DEFAULT_LOOK: RootValues = {
+  ...THEMES[0]?.values,
+  '--content-width': DEFAULT_CONTENT_WIDTH,
+};
+export const applyDna = (css: string, dna: BlogDna) => writeStyle(css, blogDnaValues(dna));
+export const applyDefaultLook = (css: string) => writeStyle(css, DEFAULT_LOOK);
+/** Whether the stylesheet has the suggested look (`dna`) or, without one, the default look. */
+export function hasLook(style: StyleState, dna?: BlogDna): boolean {
+  const look = dna ? blogDnaValues(dna) : DEFAULT_LOOK;
+  return Object.entries(look).every(([name, value]) =>
+    sameColor(style.values[name as Property], value),
+  );
+}
 export const applyMode = (css: string, mode: Mode) => writeStyle(css, NEUTRALS[mode]);
 export const applyFont = (css: string, font: FontKey) =>
   writeStyle(css, { '--font-body': FONTS[font].stack });
@@ -222,16 +139,4 @@ export function contrast(left: string, right: string): number | null {
   const b = luminance(right.trim());
   if (a === null || b === null) return null;
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-}
-
-/** The stylesheet the Style panel edits: the manifest's first one, else the default's. */
-export function stylesheetOf(files: Readonly<Record<string, string>>): string {
-  try {
-    const manifest = JSON.parse(files['manifest.json'] ?? '{}') as { styles?: unknown };
-    const [first] = Array.isArray(manifest.styles) ? (manifest.styles as unknown[]) : [];
-    if (typeof first === 'string' && files[first] !== undefined) return first;
-  } catch {
-    // An unreadable manifest is reported by the diagnostics; fall back to the default path.
-  }
-  return 'styles/theme.css';
 }

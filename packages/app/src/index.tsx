@@ -21,7 +21,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { CONTENT_SECURITY_POLICY } from '@vibelog/core';
+import { blogDna, CONTENT_SECURITY_POLICY } from '@vibelog/core';
 import {
   createPreviewApp,
   createStudioApp,
@@ -611,6 +611,10 @@ export function createApp(options: CreateAppOptions) {
           stage: preview?.stage,
           message: preview?.errorMessage,
           frameUrl: ready && frameOrigin ? `${frameOrigin}/` : undefined,
+          styleNotes:
+            preview?.contentProfile && preview.language
+              ? blogDna({ profile: preview.contentProfile, language: preview.language }).notes
+              : undefined,
           claimUrl: `/@${encodeURIComponent(preview?.hackmdUsername ?? name)}/edit`,
         },
         analyticsDocument(c),
@@ -1286,6 +1290,12 @@ export function createApp(options: CreateAppOptions) {
       store: v3.generationStore,
     },
     homeUrl: '/dashboard',
+    blogDna: async (blogId) => {
+      const blog = await database.getBlog(blogId);
+      return blog?.contentProfile
+        ? blogDna({ profile: blog.contentProfile, language: blog.language })
+        : null;
+    },
     authenticate: (request) => Promise.resolve(studioUsers.get(request) ?? null),
   });
   app.use(

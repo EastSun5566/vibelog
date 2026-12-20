@@ -9,6 +9,17 @@ export {
 } from './design/workspace.js';
 export { loadBundledDesign } from './design/defaults.js';
 export {
+  applyBlogDna,
+  blogDna,
+  blogDnaValues,
+  DEFAULT_CONTENT_WIDTH,
+  FONTS,
+  stylesheetOf,
+  THEMES,
+  writeRootTokens,
+} from './design/style.js';
+export type { BlogDna, BlogDnaNote, Theme } from './design/style.js';
+export {
   applyWorkspaceChanges,
   listWorkspaceFiles,
   MAX_CHANGES,

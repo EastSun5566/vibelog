@@ -1359,6 +1359,8 @@ export interface ProfilePreviewView {
   message?: string | null;
   frameUrl?: string;
   claimUrl: string;
+  /** What the look was chosen from (Blog DNA, ADR-036); empty for the default look. */
+  styleNotes?: readonly { saw: string; chose: string }[];
 }
 
 /** vibelog.org/@name: the blog VibeLog would build from that HackMD user's public notes. */
@@ -1380,6 +1382,13 @@ export function profilePreviewPage(view: ProfilePreviewView, analytics?: Analyti
         <a class="btn" data-size="compact" href={view.claimUrl} data-analytics-event="claim_start">
           Claim this blog
         </a>
+        {view.state === 'ready' && view.styleNotes?.length ? (
+          <p class="profile-preview-dna">
+            Styled from these notes:{' '}
+            {view.styleNotes.map((note) => `${note.saw.toLowerCase()} → ${note.chose}`).join('; ')}.
+            Change anything after you claim it.
+          </p>
+        ) : null}
       </header>
       {view.state === 'ready' && view.frameUrl ? (
         <iframe

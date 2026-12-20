@@ -385,6 +385,24 @@ button[aria-current='true'] {
   flex-wrap: wrap;
   gap: 8px;
 }
+.style-dna {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.style-dna ul {
+  margin: 0 0 10px;
+  padding-inline-start: 18px;
+  font-size: 13px;
+}
+.style-dna-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.style-dna-actions [aria-pressed='true'] {
+  border-color: var(--accent);
+}
 .style-themes {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));

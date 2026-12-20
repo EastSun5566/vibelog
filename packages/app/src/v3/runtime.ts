@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  applyBlogDna,
+  blogDna,
   closeSearch,
   createAgentModel,
   createContentSnapshot,
@@ -137,7 +139,7 @@ export interface V3Runtime {
   renderer: Renderer;
   /**
    * Makes sure the blog has V3 content, building it from its source artifact once if not, and a
-   * draft design: the default one until the writer saves another.
+   * draft design: the default one with its Blog DNA's look, until the writer saves another.
    */
   prepare(blog: BlogRecord): Promise<void>;
   /** Imports a source artifact's directory as the blog's next content snapshot. */
@@ -235,13 +237,17 @@ export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
         }
       }
       if (await drafts.get(blog.id)) return;
+      // A new blog starts from the look its Blog DNA suggests (ADR-036).
+      const design = await loadBundledDesign();
       const revision = await saveDesignRevision(designs, {
         blogId: blog.id,
         parentId: null,
         engineVersion: ENGINE_VERSION,
         source: 'system',
         prompt: null,
-        workspace: await loadBundledDesign(),
+        workspace: blog.contentProfile
+          ? applyBlogDna(design, blogDna({ profile: blog.contentProfile, language: blog.language }))
+          : design,
       });
       // Losing the race means another request set a draft first: keep that one.
       await drafts.set(blog.id, revision.id, null);
