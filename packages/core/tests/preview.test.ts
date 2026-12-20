@@ -7,6 +7,7 @@ import { loadBundledDesign } from '../src/design/defaults.js';
 import { createMemoryDesignStore } from '../src/design/revisions.js';
 import type { DesignWorkspace } from '../src/design/workspace.js';
 import { diffWorkspaces } from '../src/preview/diff.js';
+import { MAX_STYLE_DRAFT_LENGTH } from '../src/preview/runtime.js';
 import { createPreviewSearchCache } from '../src/preview/search.js';
 import {
   createMemoryDraftPointer,
@@ -241,6 +242,39 @@ describe('preview sessions', () => {
     expect((await service.navigate(session.id, 'u1', '/tags')).currentRoute).toBe('/tags/');
     expect((await failure(service.navigate(session.id, 'u1', '/nope/'))).code).toBe(
       'invalid-route',
+    );
+  });
+});
+
+describe('style drafts', () => {
+  it('checks draft CSS for the session owner only, and stores nothing', async () => {
+    const { service } = setup();
+    const { session } = await service.open({ userId: 'u1', blogId: 'b1' });
+    const checked = await service.checkStyleDraft(session.id, 'u1', ':root { --accent: #c2410c; }');
+    expect(checked.css).toContain('--accent:#c2410c');
+    expect(await service.checkStyleDraft(session.id, 'u1', '  ')).toEqual({ css: '' });
+    expect(
+      await service.checkStyleDraft(session.id, 'u1', 'a { background: url(https://x.test/); }'),
+    ).toEqual({ css: null });
+    const longest = `/*${'x'.repeat(MAX_STYLE_DRAFT_LENGTH - 4)}*/`;
+    expect((await service.checkStyleDraft(session.id, 'u1', longest)).css).not.toBeNull();
+    expect(await service.checkStyleDraft(session.id, 'u1', `${longest} `)).toEqual({ css: null });
+    expect((await failure(service.checkStyleDraft(session.id, 'u2', 'a{}'))).code).toBe(
+      'not-found',
+    );
+    expect((await service.get(session.id, 'u1')).sequence).toBe(0);
+  });
+
+  it('serves a runtime that adopts draft styles only from the Studio', async () => {
+    const { service } = setup();
+    const { token } = await service.open({ userId: 'u1', blogId: 'b1' });
+    const runtime = await page(service, token, 0, '/__vibe/preview.js');
+    if (runtime.kind !== 'asset') throw new Error(runtime.kind);
+    const source = String(runtime.body);
+    expect(source).toContain("data.type === 'vibe:style-draft'");
+    expect(source).toContain('replaceSync');
+    expect(source.indexOf('event.origin !== studio')).toBeLessThan(
+      source.indexOf("data.type === 'vibe:style-draft'"),
     );
   });
 });

@@ -1,7 +1,7 @@
 import type { ContentSnapshot } from '../content/types.js';
 import { workspaceHash, type DesignWorkspace } from '../design/workspace.js';
 import { createRouteManifest, type RouteManifest } from '../routes/manifest.js';
-import { DiagnosticError, onRoute } from '../shared/diagnostics.js';
+import { DiagnosticError, onRoute, type Diagnostic } from '../shared/diagnostics.js';
 import { sha256 } from '../shared/hash.js';
 import type { CompileResult, DesignSummary } from './compile-design.js';
 import { createTemplateContext } from './context.js';
@@ -53,6 +53,12 @@ export interface Renderer {
    * the result.
    */
   renderPage(input: RenderPageInput): Promise<RenderPageResult>;
+  /**
+   * Checks one stylesheet with the design CSS policy and returns its canonical text, or null with
+   * the diagnostics. For CSS that is not part of a saved design, such as a draft the model is
+   * still writing; nothing is cached.
+   */
+  checkStylesheet(css: string): Promise<{ css: string | null; diagnostics: Diagnostic[] }>;
   stats(): RendererStats;
   close(): Promise<void>;
 }
@@ -192,6 +198,13 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
       const page = assemblePage(input, design, result.html);
       pages.set(key, page);
       return page;
+    },
+    async checkStylesheet(css) {
+      const result = await run({ kind: 'stylesheet', css });
+      if (!result.ok) return { css: null, diagnostics: result.diagnostics };
+      if (!('css' in result))
+        throw new Error('Render process answered a stylesheet job with another result');
+      return { css: result.css, diagnostics: [] };
     },
     stats() {
       return { ...stats, cachedPageBytes: pages.size };

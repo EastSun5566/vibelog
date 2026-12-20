@@ -1,4 +1,5 @@
 import type { DesignWorkspace } from '../design/workspace.js';
+import { checkStylesheet } from '../security/css.js';
 import { DiagnosticError, type Diagnostic } from '../shared/diagnostics.js';
 import {
   compileDesign,
@@ -23,6 +24,8 @@ export type DesignJob =
       globals: Record<string, unknown>;
       scope: Record<string, unknown>;
     }
+  /** Checks one stylesheet, e.g. a draft the model is still writing; nothing is cached. */
+  | { kind: 'stylesheet'; css: string }
   /** Busy-waits; lets tests prove that a stuck render process is killed. */
   | { kind: 'spin'; ms: number }
   /** Allocates until the heap limit; lets tests prove that memory limits hold. */
@@ -34,6 +37,7 @@ export type DesignJobResult =
   | { ok: true; summary: DesignSummary; diagnostics: Diagnostic[] }
   | { ok: true; html: { route: string; layout: string } }
   | { ok: true; sandbox: SandboxReport }
+  | { ok: true; css: string }
   | { ok: false; diagnostics: Diagnostic[] };
 
 /** For each capability: true when the render process could use it. All should be false. */
@@ -130,6 +134,12 @@ export function createJobRunner(): (job: DesignJob) => Promise<DesignJobResult> 
               layout: await render(design, job.layout, {}, job.globals),
             },
           };
+        }
+        case 'stylesheet': {
+          const checked = checkStylesheet(job.css);
+          return checked.css === null
+            ? { ok: false, diagnostics: checked.diagnostics }
+            : { ok: true, css: checked.css };
         }
         case 'spin': {
           const until = Date.now() + job.ms;

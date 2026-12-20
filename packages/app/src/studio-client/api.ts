@@ -48,6 +48,9 @@ export const api = {
   /** 409 (conflict) and 422 (the design has errors) are answers, not failures. */
   changes: (id: string, expectedSequence: number, changes: WorkspaceChange[]) =>
     post<ChangesResponse>(`api/sessions/${id}/changes`, { expectedSequence, changes }, [409, 422]),
+  /** The CSS in the policy's canonical form, or null when the draft is not valid yet. */
+  styleDraft: (id: string, css: string) =>
+    post<{ css: string | null }>(`api/sessions/${id}/style-draft`, { css }),
   navigate: (id: string, path: string) =>
     post<{ session: PreviewSessionView }>(`api/sessions/${id}/navigate`, { path }),
   save: (id: string, expectedSequence: number) =>

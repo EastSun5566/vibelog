@@ -21,7 +21,7 @@ import {
   type WorkspaceState,
 } from '../workspace/transaction.js';
 import { diffWorkspaces, type FileDiff } from './diff.js';
-import { PREVIEW_RUNTIME_PATH, previewRuntimeScript } from './runtime.js';
+import { MAX_STYLE_DRAFT_LENGTH, PREVIEW_RUNTIME_PATH, previewRuntimeScript } from './runtime.js';
 import type { PreviewSearchCache } from './search.js';
 
 /**
@@ -245,6 +245,12 @@ export interface PreviewService {
   ): Promise<DesignRevision[]>;
   /** What a revision changed relative to its parent. */
   diff(sessionId: string, userId: string, revisionId: string): Promise<FileDiff[]>;
+  /**
+   * Checks CSS the design agent is still writing (ADR-034) with the design CSS policy, for the
+   * Studio to show in the preview frame before the change lands. Returns the canonical text, or
+   * null when it does not pass; nothing is stored.
+   */
+  checkStyleDraft(sessionId: string, userId: string, css: string): Promise<{ css: string | null }>;
   close(sessionId: string, userId: string): Promise<void>;
   /** Serves `path` (a site path, e.g. `/blog/x/`) of a preview, for `basePath` = `/s/<token>/<seq>`. */
   resolve(input: {
@@ -774,6 +780,13 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     async history(sessionId, userId, { limit } = {}) {
       const session = await load(sessionId, userId);
       return designs.listRevisions(session.blogId, { limit });
+    },
+
+    async checkStyleDraft(sessionId, userId, css) {
+      await load(sessionId, userId);
+      if (css.length > MAX_STYLE_DRAFT_LENGTH) return { css: null };
+      if (css.trim() === '') return { css: '' };
+      return { css: (await renderer.checkStylesheet(css)).css };
     },
 
     async diff(sessionId, userId, revisionId) {

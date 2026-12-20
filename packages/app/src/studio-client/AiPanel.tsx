@@ -2,6 +2,7 @@ import type { Diagnostic, Generation, GenerationEvent, PreviewSessionView } from
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api.js';
 import { applyFileDelta, draftLines, type ChangeDraft } from './drafts.js';
+import { draftStylesheets } from './style-draft.js';
 
 interface Activity {
   id: string;
@@ -28,7 +29,12 @@ export interface AiPanelProps {
   onSettled: () => Promise<void>;
   /** A prompt another panel asks for; a new `key` fills it in again. The writer still starts it. */
   request?: { prompt: string; key: number } | null;
+  /** Checked CSS the AI is still writing, for the preview to show over the design; '' clears it. */
+  onStyleDraft?: (css: string) => void;
 }
+
+/** How often, at most, the CSS being written is checked and sent to the preview. */
+const STYLE_DRAFT_INTERVAL_MS = 250;
 
 /** Starting points for a writer who does not know what to ask: a click fills the prompt. */
 const IDEAS = [
@@ -75,10 +81,19 @@ const ENDINGS = new Set(['session.completed', 'session.failed', 'session.cancell
  * The AI panel: one request at a time, followed through the generation's event stream. Every
  * accepted change of the agent arrives as a new preview sequence, so the preview updates while
  * the agent works; the source editor is read-only until the run ends. A change the model is still
- * writing is shown as a diff before it reaches the preview.
+ * writing is shown as a diff; the styles in it reach the preview as they are written (ADR-034).
  */
 export function AiPanel(props: AiPanelProps) {
-  const { session, unsaved, onSession, onDiagnostics, onRunning, onSettled, request } = props;
+  const {
+    session,
+    unsaved,
+    onSession,
+    onDiagnostics,
+    onRunning,
+    onSettled,
+    request,
+    onStyleDraft,
+  } = props;
   const [prompt, setPrompt] = useState('');
   const [generation, setGeneration] = useState<Generation | null>(null);
   const [text, setText] = useState('');
@@ -236,6 +251,83 @@ export function AiPanel(props: AiPanelProps) {
     [drafts, files],
   );
 
+  // ---- Styles the AI is still writing reach the preview (ADR-034). ----
+  const overlay = useMemo(() => draftStylesheets(drafts, files), [drafts, files]);
+  const styleDraft = useRef({
+    /** What to send next, and the sequence it was written against. */
+    latest: { css: '', sequence: session.sequence },
+    timer: null as ReturnType<typeof setTimeout> | null,
+    inFlight: false,
+    dirty: false,
+    /** Bumped when the overlay is cleared: answers to earlier requests are dropped. */
+    epoch: 0,
+    shown: false,
+  });
+  styleDraft.current.latest = { css: overlay, sequence: session.sequence };
+  const report = useRef(onStyleDraft);
+  report.current = onStyleDraft;
+
+  const clearStyleDraft = useCallback(() => {
+    const state = styleDraft.current;
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = null;
+    state.dirty = false;
+    state.epoch += 1;
+    if (state.shown) {
+      state.shown = false;
+      report.current?.('');
+    }
+  }, []);
+
+  const sendStyleDraft = useCallback(async () => {
+    const state = styleDraft.current;
+    state.timer = null;
+    const { css, sequence } = state.latest;
+    if (css === '') return;
+    const epoch = state.epoch;
+    state.inFlight = true;
+    try {
+      const checked = await api.styleDraft(sessionId, css);
+      // A draft that is not valid yet keeps the last valid one on screen.
+      if (
+        checked.css &&
+        epoch === state.epoch &&
+        state.latest.sequence === sequence &&
+        state.latest.css !== ''
+      ) {
+        state.shown = true;
+        report.current?.(checked.css);
+      }
+    } catch {
+      // Refused (e.g. longer than the server checks) or unreachable: show no stale draft.
+      if (epoch === state.epoch && state.shown) {
+        state.shown = false;
+        report.current?.('');
+      }
+    } finally {
+      state.inFlight = false;
+      if (state.dirty) {
+        state.dirty = false;
+        state.timer = setTimeout(() => void sendStyleDraft(), STYLE_DRAFT_INTERVAL_MS);
+      }
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!onStyleDraft) return;
+    const state = styleDraft.current;
+    if (overlay === '') {
+      clearStyleDraft();
+      return;
+    }
+    if (state.inFlight) state.dirty = true;
+    else state.timer ??= setTimeout(() => void sendStyleDraft(), STYLE_DRAFT_INTERVAL_MS);
+  }, [overlay, onStyleDraft, clearStyleDraft, sendStyleDraft]);
+
+  // A new sequence is a new page in the frame: its design already holds what was accepted.
+  useEffect(clearStyleDraft, [session.sequence, clearStyleDraft]);
+  useEffect(() => clearStyleDraft, [clearStyleDraft]);
+
   const start = async () => {
     const request = prompt.trim();
     if (!request || running) return;
@@ -369,7 +461,7 @@ export function AiPanel(props: AiPanelProps) {
           <p className="studio-ai-state">
             {running ? (
               drafted.length ? (
-                'The AI is writing a change. It reaches the preview once it is complete and valid.'
+                'The AI is writing a change. Styles show in the preview as they are written; layout changes show once the change is complete.'
               ) : thinking ? (
                 <>
                   The AI is thinking before it changes the design.{' '}

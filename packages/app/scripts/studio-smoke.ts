@@ -14,11 +14,19 @@ import {
   fauxAssistantMessage,
   fauxText,
   fauxThinking,
+  fauxToolCall,
   type FauxResponseStep,
+  type TranscriptContext,
 } from '@earendil-works/pi-ai';
 import { chromium, type Browser, type Frame, type Page } from '@playwright/test';
 import { buildSite, closeSearch, loadBundledDesign, type AgentModel } from '@vibelog/core';
-import { editorialRedesignSteps, scriptedAgentModel } from '@vibelog/core/testing';
+import {
+  currentSequence,
+  editorialRedesignSteps,
+  formatPatch,
+  lastToolResult,
+  scriptedAgentModel,
+} from '@vibelog/core/testing';
 import { SITE_URL, startStudioHost, type StudioHost } from './studio-host.js';
 
 const { values } = parseArgs({
@@ -282,6 +290,8 @@ const studio = await openStudio(browser, host);
 const { page } = studio;
 const parity: { route: string; viewport: string; difference: number }[] = [];
 const timings: Awaited<ReturnType<typeof latency>>[] = [];
+/** Generate click → first draft styles, and → the accepted change in the frame (local). */
+const draftTimings: { firstDraft: number; accepted: number }[] = [];
 
 try {
   await check('Studio opens a session and shows the preview on the other origin', async () => {
@@ -716,6 +726,100 @@ try {
     assert(top.includes('ai') && top.includes('editorial journal'), `history: ${top}`);
   });
 
+  await check(
+    'styles show in the preview while the AI writes them, until accepted or refused',
+    async () => {
+      const THEME = 'styles/theme.css';
+      const GREEN = 'rgb(232, 240, 232)';
+      const DARK = 'rgb(16, 32, 48)';
+      const write = (context: TranscriptContext, content: string) =>
+        fauxAssistantMessage(
+          [
+            fauxText('Changing the styles.'),
+            fauxToolCall('apply_changes', {
+              expectedSequence: currentSequence(context),
+              patch: formatPatch([{ type: 'write', path: THEME, content }]),
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        );
+      let original = '';
+      script = () =>
+        scriptedAgentModel(
+          [
+            editorialRedesignSteps()[0],
+            (context) => {
+              const read = lastToolResult(context);
+              original = typeof read?.content === 'string' ? read.content : '';
+              return write(
+                context,
+                original.replace(/--background: [^;]+;/u, '--background: #e8f0e8;'),
+              );
+            },
+            // Valid CSS that drops the style tokens: shown while written, then refused.
+            (context) =>
+              write(
+                context,
+                `body { background: #102030; }\n${'/* a darker page */\n'.repeat(60)}`,
+              ),
+            fauxAssistantMessage('A soft green page.'),
+          ],
+          // Slow enough that the stylesheet takes a few seconds to write.
+          { tokensPerSecond: 150 },
+        );
+      await page.evaluate(() => {
+        const seen: number[] = [];
+        Object.assign(window, { badgeSeen: seen });
+        let shown = false;
+        new MutationObserver(() => {
+          const now = document.querySelector('.studio-draft-badge') !== null;
+          if (now && !shown) seen.push(performance.now());
+          shown = now;
+        }).observe(document.body, { subtree: true, childList: true });
+      });
+      const badge = page.locator('.studio-draft-badge');
+      /** Polls the frame until its background is `color`, while it still shows `sequence`. */
+      const draftShown = async (color: string, sequence: number) => {
+        const until = Date.now() + 10_000;
+        while (Date.now() < until) {
+          if ((await studio.background()) === color) {
+            assert((await studio.sequence()) === sequence, 'the change was accepted first');
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        throw new Error(`draft ${color} not shown; background ${await studio.background()}`);
+      };
+      const before = await studio.sequence();
+      const started = await page.evaluate(() => performance.now());
+      await generate('A soft green page');
+      await badge.waitFor({ timeout: 10_000 });
+      await draftShown(GREEN, before);
+      const accepted = await studio.nextPage(before);
+      await badge.waitFor({ state: 'detached' });
+      assert((await studio.background()) === GREEN, `background ${await studio.background()}`);
+      // The refused change: its draft shows, then the preview goes back.
+      await badge.waitFor({ timeout: 10_000 });
+      await draftShown(DARK, accepted.sequence);
+      await page.waitForSelector('.studio-ai-activity > li[data-state="failed"]');
+      await badge.waitFor({ state: 'detached' });
+      assert((await studio.background()) === GREEN, `background ${await studio.background()}`);
+      await page.waitForSelector('.studio-ai-run[data-status="completed"]');
+      assert((await studio.sequence()) === accepted.sequence, 'refused change reached the preview');
+      const [firstDraft] = await page.evaluate(
+        () => (window as unknown as { badgeSeen: number[] }).badgeSeen,
+      );
+      assert(firstDraft !== undefined && firstDraft < accepted.at, 'draft after the accepted page');
+      draftTimings.push({
+        firstDraft: Math.round(firstDraft - started),
+        accepted: Math.round(accepted.at - started),
+      });
+      await page.waitForFunction(
+        () => document.querySelector('.studio-status')?.textContent === 'Saved',
+      );
+    },
+  );
+
   await check('no errors in the Studio page', () => {
     assert(studio.errors.length === 0, studio.errors.join('; '));
     return Promise.resolve();
@@ -759,6 +863,10 @@ for (const item of timings)
   console.log(
     `  ${String(item.posts)} posts ${item.route}: transaction p50 ${String(item.transaction.p50)} p95 ${String(item.transaction.p95)}; after typing p50 ${String(item.input.p50)} p95 ${String(item.input.p95)} (n=${String(item.samples)})`,
   );
+for (const draftTiming of draftTimings)
+  console.log(
+    `\nAI styles (scripted model, 150 tokens/s): first draft ${String(draftTiming.firstDraft)} ms, accepted change ${String(draftTiming.accepted)} ms after Generate`,
+  );
 if (values.json)
-  await writeFile(values.json, JSON.stringify({ results, parity, timings }, null, 2));
+  await writeFile(values.json, JSON.stringify({ results, parity, timings, draftTimings }, null, 2));
 if (results.some((result) => !result.ok)) process.exitCode = 1;

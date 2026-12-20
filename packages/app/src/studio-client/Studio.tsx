@@ -68,6 +68,14 @@ export function Studio({
   const buffersRef = useRef(buffers);
   buffersRef.current = buffers;
   const frame = useRef<HTMLIFrameElement>(null);
+  /** Checked CSS the AI is still writing, shown over the design in the frame (ADR-034). */
+  const styleDraft = useRef('');
+  const [drafting, setDrafting] = useState(false);
+  const showStyleDraft = useCallback((css: string) => {
+    styleDraft.current = css;
+    setDrafting(css !== '');
+    frame.current?.contentWindow?.postMessage({ type: 'vibe:style-draft', css }, '*');
+  }, []);
   const loaded = useRef(false);
   const expected = useRef<string | null>(null);
   const scroll = useRef(new Map<string, number>());
@@ -282,6 +290,12 @@ export function Studio({
       }
       const path = routeOf(message.path);
       const current = sessionRef.current;
+      // A page loaded in the frame starts without the draft: send it again.
+      if (styleDraft.current)
+        frame.current?.contentWindow?.postMessage(
+          { type: 'vibe:style-draft', css: styleDraft.current },
+          '*',
+        );
       if (expected.current === path) {
         expected.current = null;
         if (pendingScroll.current !== null) {
@@ -509,6 +523,7 @@ export function Studio({
               onRunning={setGenerating}
               onSettled={settled}
               request={aiRequest}
+              onStyleDraft={showStyleDraft}
             />
           </div>
         ) : null}
@@ -673,6 +688,11 @@ export function Studio({
             />
           </form>
           <span className="studio-spacer" />
+          {drafting ? (
+            <span className="studio-draft-badge" role="status">
+              Draft styles
+            </span>
+          ) : null}
           {(Object.keys(VIEWPORTS) as Viewport[]).map((name) => (
             <button
               key={name}

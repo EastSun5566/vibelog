@@ -7,6 +7,7 @@ import {
   createPreviewService,
   createRenderer,
   loadBundledDesign,
+  MAX_STYLE_DRAFT_LENGTH,
   readSourceArtifact,
   type PreviewSessionView,
   type PreviewService,
@@ -269,6 +270,31 @@ describe('studio API', () => {
     expect((await call('POST', `/api/sessions/${session.id}/redo`, {})).status).toBe(409);
     expect((await call('DELETE', `/api/sessions/${session.id}`)).status).toBe(204);
     expect((await call('GET', `/api/sessions/${session.id}`)).status).toBe(404);
+  });
+
+  it('checks style drafts with the CSS policy, for the session owner only', async () => {
+    const { session } = await open();
+    const path = `/api/sessions/${session.id}/style-draft`;
+    const draft = async (css: unknown) => {
+      const response = await call('POST', path, { css });
+      return { status: response.status, body: (await response.json()) as { css: string | null } };
+    };
+    const valid = await draft(':root { --background: #f6f1e7; }');
+    expect(valid.status).toBe(200);
+    expect(valid.body.css).toContain('--background:#f6f1e7');
+    expect((await draft('body { background: url(https://x.test/a.png); }')).body).toEqual({
+      css: null,
+    });
+    expect((await draft('x'.repeat(MAX_STYLE_DRAFT_LENGTH + 1))).status).toBe(400);
+    expect((await draft(42)).status).toBe(400);
+    const owner = user;
+    user = { userId: 'someone-else', blogIds: ['blog'] };
+    try {
+      expect((await draft('a{}')).status).toBe(404);
+    } finally {
+      user = owner;
+    }
+    expect((await call('GET', `/api/sessions/${session.id}`)).status).toBe(200);
   });
 
   it('answers 503 while the client is not built', async () => {
