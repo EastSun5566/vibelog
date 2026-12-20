@@ -139,11 +139,15 @@ function liquidEntries(path: string, nodes: Template[]): WriterTextEntry[] {
       if (node instanceof Output) check(node.value);
       else {
         const key = (node as { key?: unknown }).key;
-        const assign = (node as { name?: unknown }).name === 'assign';
+        const name = (node as { name?: unknown }).name;
+        const assign = name === 'assign';
         for (const argument of argumentsOf(node)) {
+          // A bare string is shown only as a named argument of `render 'card', label: "…"`; in
+          // `when 'about'` it is compared, and in `cycle 'group': …` it names the group.
           const string = quoted(argument);
-          if (string !== null) literal(string); // a named argument: `render 'card', label: "…"`
-          else if (isFilteredValue(argument))
+          if (string !== null) {
+            if (name === 'render') literal(string);
+          } else if (isFilteredValue(argument))
             check(argument, assign && typeof key === 'string' ? key : undefined);
         }
       }

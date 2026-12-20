@@ -71,7 +71,8 @@ describe('writerTextProfile', () => {
       profile({
         'a.liquid': `{{ post.title | escape }}{{ site.description | default: site.title }}{{ post.title | size }}
 {{ text.posts | upcase }}{{ nav.home | append: "#top" }}{{ post.url | append: "#comments" }}
-{{ post.title | lstrip | rstrip }}{{ post.publishedAt | date: "%-d %b %Y" }}`,
+{{ post.title | lstrip | rstrip }}{{ post.publishedAt | date: "%-d %b %Y" }}
+{% case route.kind %}{% when 'post', "page" %}{% endcase %}{% cycle 'group': '·', '→' %}`,
       }),
     ).toEqual([]);
   });
