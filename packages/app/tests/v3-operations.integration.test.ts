@@ -49,7 +49,8 @@ function hackmd(state: { body: string }): () => ContentSource {
 describe.skipIf(!url)('V3 operations', () => {
   const database = new AppDatabase(url ?? 'postgresql://unused');
   const userId = randomUUID();
-  const hackmdState = { body: 'Oolong, three times.' };
+  // Code in both posts: the blog's Blog DNA asks for a wider column (ADR-036).
+  const hackmdState = { body: 'Oolong, three times: `steep(3)`.' };
   let directory: string;
   let web: V3Runtime;
   let worker: V3Runtime;
@@ -151,9 +152,11 @@ describe.skipIf(!url)('V3 operations', () => {
     const content = await web.content.current(blogId);
     expect(content).toMatchObject({ postCount: 2 });
 
-    // Studio: a manual edit becomes the draft design.
+    // Studio: the first draft has the look its notes suggest, and a manual edit becomes the draft.
+    expect(synced.contentProfile).toMatchObject({ codeUsage: 'frequent' });
     await web.prepare(synced);
     const { session } = await web.preview.open({ userId, blogId });
+    expect(session.files[THEME]).toContain('--content-width: 52rem;');
     const { revision: manual } = await edit(session.id, 'body { color: rgb(1, 2, 3) }');
     expect(manual.source).toBe('manual');
 

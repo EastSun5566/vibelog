@@ -7,6 +7,7 @@ import {
   MAX_CHANGES,
   MAX_STYLE_DRAFT_LENGTH,
   PreviewError,
+  type BlogDna,
   type GenerationEvent,
   type GenerationService,
   type GenerationStore,
@@ -41,6 +42,8 @@ export interface StudioAppOptions {
   };
   /** Where the Studio's bar links back to, e.g. the application's dashboard. */
   homeUrl?: string;
+  /** The look a blog's notes suggest, shown in the Style panel (ADR-036). */
+  blogDna?: (blogId: string) => Promise<BlogDna | null>;
   /** How long an idle event stream waits before a keep-alive comment. */
   keepAliveMs?: number;
 }
@@ -168,11 +171,12 @@ export function createStudioApp(
     await next();
   });
 
-  app.get('/', (c) => {
+  app.get('/', async (c) => {
     const user = c.get('user');
     const requested = c.req.query('blog');
     const blogId = requested ?? user.blogIds[0];
     if (!blogId || !user.blogIds.includes(blogId)) return c.text('No blog to edit', 404);
+    const dna = (await options.blogDna?.(blogId)) ?? null;
     return c.html(
       `<!DOCTYPE html>
 <html lang="en">
@@ -185,7 +189,7 @@ export function createStudioApp(
 <script type="module" src="assets/studio.js"></script>
 </head>
 <body>
-<div id="studio" data-blog="${escapeHtml(blogId)}" data-preview-origin="${escapeHtml(previewOrigin)}" data-ai="${options.generations ? 'true' : 'false'}"${options.homeUrl ? ` data-home="${escapeHtml(options.homeUrl)}"` : ''}></div>
+<div id="studio" data-blog="${escapeHtml(blogId)}" data-preview-origin="${escapeHtml(previewOrigin)}" data-ai="${options.generations ? 'true' : 'false'}"${options.homeUrl ? ` data-home="${escapeHtml(options.homeUrl)}"` : ''}${dna ? ` data-dna="${escapeHtml(JSON.stringify(dna))}"` : ''}></div>
 </body>
 </html>
 `,

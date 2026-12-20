@@ -826,6 +826,31 @@ try {
     },
   );
 
+  await check('the Style panel offers the look the notes suggest, and the default', async () => {
+    const token = () =>
+      studio
+        .preview()
+        .evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+        );
+    await page.getByRole('tab', { name: 'Style' }).click();
+    const card = page.locator('.style-dna');
+    assert((await card.innerText()).includes('Long reads'), await card.innerText());
+    let before = await studio.sequence();
+    await card.getByRole('button', { name: 'Use these' }).click();
+    await studio.nextPage(before);
+    assert((await token()) === '#fbf8f3', `suggested: ${await token()}`);
+    assert(
+      (await card.getByRole('button', { name: 'Use these' }).getAttribute('aria-pressed')) ===
+        'true',
+      'the suggestion is not shown as applied',
+    );
+    before = await studio.sequence();
+    await card.getByRole('button', { name: 'Default look' }).click();
+    await studio.nextPage(before);
+    assert((await token()) === '#ffffff', `default: ${await token()}`);
+  });
+
   await check('no errors in the Studio page', () => {
     assert(studio.errors.length === 0, studio.errors.join('; '));
     return Promise.resolve();

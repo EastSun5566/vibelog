@@ -7,7 +7,7 @@ import { api, ApiError } from './api.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
 import { readFrameMessage, routeOf } from './protocol.js';
 import { StylePanel } from './StylePanel.js';
-import { REQUIRED_TOKENS, stylesheetOf } from './style.js';
+import { REQUIRED_TOKENS, stylesheetOf, type BlogDna } from './style.js';
 
 const VIEWPORTS = {
   desktop: { label: 'Desktop', width: null },
@@ -33,11 +33,14 @@ export function Studio({
   blogId,
   ai,
   homeUrl,
+  dna,
 }: {
   blogId: string;
   ai: boolean;
   /** The application page the Studio was opened from. */
   homeUrl?: string;
+  /** The look the blog's notes suggest (ADR-036). */
+  dna?: BlogDna | undefined;
 }) {
   const [session, setSession] = useState<PreviewSessionView | null>(null);
   const [previewBase, setPreviewBase] = useState('');
@@ -530,6 +533,7 @@ export function Studio({
         <div className="studio-panel" hidden={panel !== 'style'}>
           <StylePanel
             css={buffers[stylesheet] ?? session.files[stylesheet]}
+            dna={dna}
             disabled={generating || status === 'saving'}
             onChange={(css) => {
               replaceFile(stylesheet, css);

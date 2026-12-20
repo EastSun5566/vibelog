@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentSourceName, HackMdSourceError } from '@vibelog/core';
 import type { ContentSource } from '@vibelog/core';
 import { createRenderer } from '@vibelog/core';
+import { Hono } from 'hono';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactStore } from '../src/ports/artifact-store.js';
 import { ProfilePreviewExecutor } from '../src/profile-preview-jobs.js';
@@ -20,6 +21,7 @@ import {
   subdomainOrigin,
   previewVisitAction,
 } from '../src/profile-preview.js';
+import { profilePreviewPage } from '../src/views.js';
 
 afterEach(() => vi.clearAllMocks());
 const renderer = createRenderer({ isolation: 'inline' });
@@ -176,6 +178,34 @@ describe('preview builds', () => {
       'old-draft',
     ]);
   });
+  it('builds with the look its Blog DNA suggests (ADR-036)', async () => {
+    const { store, artifacts } = setup(record());
+    let css = '';
+    artifacts.uploadDirectory.mockImplementation((_id: string, directory: string) => {
+      for (const entry of readdirSync(directory, { recursive: true, encoding: 'utf8' }))
+        if (entry.endsWith('.css')) css += readFileSync(join(directory, entry), 'utf8');
+      return Promise.resolve();
+    });
+    const code = (id: string) => ({
+      ...posts[0],
+      id,
+      slug: `code-${id}`,
+      title: `Code ${id}`,
+      content: '# Code\n\n```js\nconsole.log(1);\n```',
+    });
+    const executor = new ProfilePreviewExecutor(
+      store as unknown as ProfilePreviewStore,
+      artifacts as unknown as ArtifactStore,
+      config,
+      {
+        contentSource: () => source(() => Promise.resolve({ posts: [code('1'), code('2')] })),
+        renderer,
+      },
+    );
+    expect(await executor.execute('preview')).toEqual({ message: 'Preview ready' });
+    expect(css).toMatch(/--content-width:\s*52rem/u);
+  });
+
   it('records the public reason and drops partial uploads when HackMD fails', async () => {
     const lease = record();
     const { store, artifacts } = setup(lease);
@@ -248,5 +278,34 @@ describe('hackmdNameFromInput', () => {
       'hackmd.io',
     ])
       expect(hackmdNameFromInput(input), input).toBeNull();
+  });
+});
+
+describe('the preview page', () => {
+  const page = async (styleNotes?: { saw: string; chose: string }[]) =>
+    (
+      await new Hono()
+        .get('/', (c) =>
+          c.html(
+            profilePreviewPage({
+              name: 'alice',
+              state: 'ready',
+              frameUrl: 'https://try.example/',
+              claimUrl: '/@alice/edit',
+              ...(styleNotes ? { styleNotes } : {}),
+            }),
+          ),
+        )
+        .request('/')
+    ).text();
+
+  it('says what the look was chosen from, and only when something was', async () => {
+    expect(
+      await page([{ saw: 'Code in most posts', chose: 'a sans font and a wider column for code' }]),
+    ).toContain(
+      'Styled from these notes: code in most posts → a sans font and a wider column for code.',
+    );
+    expect(await page([])).not.toContain('Styled from these notes');
+    expect(await page()).not.toContain('Styled from these notes');
   });
 });

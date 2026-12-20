@@ -1,19 +1,24 @@
 import {
   ACCENTS,
   applyAccent,
+  applyDefaultLook,
+  applyDna,
   applyFont,
   applyMode,
   applyTheme,
   contrast,
   FONTS,
+  hasLook,
   readStyle,
   THEMES,
+  type BlogDna,
   type FontKey,
   type Mode,
 } from './style.js';
 
 export function StylePanel({
   css,
+  dna,
   disabled,
   onChange,
   onOpenSource,
@@ -21,6 +26,8 @@ export function StylePanel({
 }: {
   /** The stylesheet's current text, unapplied edits included. */
   css: string | undefined;
+  /** The look the blog's notes suggest (ADR-036); its card shows only when it has notes. */
+  dna?: BlogDna | undefined;
   disabled: boolean;
   onChange: (css: string) => void;
   onOpenSource: () => void;
@@ -59,6 +66,38 @@ export function StylePanel({
 
   return (
     <fieldset className="studio-style" disabled={disabled}>
+      {dna?.notes.length ? (
+        <section className="style-dna" aria-labelledby="style-dna">
+          <h3 id="style-dna">From your writing</h3>
+          <ul>
+            {dna.notes.map((note) => (
+              <li key={note.saw}>
+                <strong>{note.saw}</strong>: {note.chose}
+              </li>
+            ))}
+          </ul>
+          <div className="style-dna-actions">
+            <button
+              type="button"
+              aria-pressed={hasLook(style, dna)}
+              onClick={() => {
+                set(applyDna(css, dna));
+              }}
+            >
+              Use these
+            </button>
+            <button
+              type="button"
+              aria-pressed={hasLook(style)}
+              onClick={() => {
+                set(applyDefaultLook(css));
+              }}
+            >
+              Default look
+            </button>
+          </div>
+        </section>
+      ) : null}
       <section aria-labelledby="style-themes">
         <h3 id="style-themes">Theme</h3>
         <div className="style-themes">

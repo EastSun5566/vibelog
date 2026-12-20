@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { serve, type ServerType } from '@hono/node-server';
 import type { Hono } from 'hono';
 import {
+  blogDna,
   closeSearch,
   createAgentModel,
   createContentSnapshot,
@@ -147,6 +148,21 @@ export async function startStudioHost(options: StudioHostOptions = {}): Promise<
       authenticate: () => Promise.resolve({ userId: 'dev', blogIds: [BLOG_ID] }),
       clientDir: join(import.meta.dirname, '..', 'dist', 'studio-client'),
       generations: { service: generations, store: generationStore },
+      // A blog of long reads: the Style panel offers the Paper look (ADR-036).
+      blogDna: () =>
+        Promise.resolve(
+          blogDna({
+            profile: {
+              postCount: 3,
+              tagCount: 2,
+              averageLength: 'long',
+              codeUsage: 'none',
+              imageUsage: 'none',
+              mathUsage: 'none',
+            },
+            language: 'en',
+          }),
+        ),
     }),
   };
   return {

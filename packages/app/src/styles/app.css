@@ -387,6 +387,7 @@ time { font-variant-numeric: tabular-nums; }
 .profile-preview { display: grid; gap: 0.75rem; }
 .profile-preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding-block-end: 0.75rem; border-block-end: 1px solid var(--border); }
 .profile-preview-bar p { margin: 0; color: var(--muted-foreground); font-size: 0.92rem; }
+.profile-preview-bar .profile-preview-dna { flex-basis: 100%; font-size: 0.85rem; }
 .profile-preview-frame { display: block; width: 100%; height: calc(100dvh - 9.5rem); min-height: 28rem; border: 0; background: var(--proof-paper); }
 .profile-preview-status { display: grid; gap: 0.7rem; width: min(100%, 31rem); margin: clamp(2rem, 8vh, 6rem) auto 0; overflow-wrap: anywhere; }
 .profile-preview-status > h1 { margin: 0; font-family: var(--font-display); font-size: 1.6rem; font-weight: 560; letter-spacing: -0.015em; line-height: 1.15; }

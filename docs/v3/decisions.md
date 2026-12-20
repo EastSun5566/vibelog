@@ -577,3 +577,31 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   `{% cycle 'odd', 'even' %}` in a class attribute is refused too (use `:nth-child`).
 - **Trade-offs**: AI summaries, SEO descriptions or taglines are out of reach unless the writer
   turns them on, labeled as AI-written.
+
+## ADR-036: Blog DNA, a starting look read from the writer's notes
+
+- **Context**: every blog, its `/@name` preview included, started from the same bundled design,
+  although VibeLog already holds each import's `SourceProfile` (average length; how many posts
+  have code, images or math). The UX research found no writing platform that derives a design
+  from the writer's own content, and suggests doing it with rules, visibly, and editably.
+- **Decision**:
+  - `blogDna` (`design/style.ts`) maps the profile to a curated theme and a column width. The
+    first rule that matches decides: code in most posts gives Classic and a 52rem column; images
+    in most posts give the same; long reads give Paper. Otherwise the default look stays, and no
+    note is shown. Each rule that fired is a note in plain words (`saw`, `chose`).
+  - `applyBlogDna` writes the theme's values and the width into the first `:root` block of the
+    design's main stylesheet. It is used for the `/@name` preview build and for a new blog's
+    first draft (`prepare`). Drafts that exist are never changed.
+  - The look is explained where it shows: a line on the preview page, and a "From your writing"
+    card in the Studio's Style panel with "Use these" and "Default look". Both are ordinary
+    edits, with the same preview, undo and save.
+  - The curated themes and the `:root` writer move to core and are shared with the Studio
+    client through `@vibelog/core/style`, a module with no Node imports.
+- **Why**: rules are cheap, deterministic and testable, and curated themes already meet the
+  token contract and its contrast checks, so the DNA never invents colors. Applying the look by
+  default shows the writer's own blog at its best on first sight; the visible note and the
+  one-click default keep the choice theirs.
+- **Limits**: no rules for tone or language yet (the font stacks already cover Traditional
+  Chinese); the thresholds are `SourceProfile`'s, not tested with writers; the agent's
+  `get_content_profile` does not carry the notes, since it reads the content snapshot, not the
+  source profile; the design itself shows the result.
