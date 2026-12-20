@@ -2,19 +2,36 @@ import {
   ACCENTS,
   applyAccent,
   applyDefaultLook,
-  applyDna,
+  applyDirection,
   applyFont,
   applyMode,
   applyTheme,
+  blogDirections,
   contrast,
   FONTS,
+  hasDirection,
   hasLook,
   readStyle,
+  rollAccent,
+  rollFont,
+  rollTheme,
+  shuffleAll,
   THEMES,
   type BlogDna,
   type FontKey,
   type Mode,
 } from './style.js';
+
+/** The directions offered when the blog's notes are not read yet: the default look first. */
+const DEFAULT_DNA: BlogDna = { basis: 'default', theme: 'classic', contentWidth: null, notes: [] };
+
+function Die({ label, onRoll }: { label: string; onRoll: () => void }) {
+  return (
+    <button type="button" className="style-die" aria-label={label} title={label} onClick={onRoll}>
+      <span aria-hidden="true">🎲</span>
+    </button>
+  );
+}
 
 export function StylePanel({
   css,
@@ -26,7 +43,7 @@ export function StylePanel({
 }: {
   /** The stylesheet's current text, unapplied edits included. */
   css: string | undefined;
-  /** The look the blog's notes suggest (ADR-036); its card shows only when it has notes. */
+  /** The look the blog's notes suggest (ADR-036), and the directions beside it (ADR-037). */
   dna?: BlogDna | undefined;
   disabled: boolean;
   onChange: (css: string) => void;
@@ -66,9 +83,21 @@ export function StylePanel({
 
   return (
     <fieldset className="studio-style" disabled={disabled}>
-      {dna?.notes.length ? (
-        <section className="style-dna" aria-labelledby="style-dna">
-          <h3 id="style-dna">From your writing</h3>
+      <div className="style-shuffle">
+        <button
+          type="button"
+          onClick={() => {
+            set(shuffleAll(css));
+          }}
+        >
+          <span aria-hidden="true">🎲</span> Shuffle all
+        </button>
+        <span>A random theme, accent and typeface that stay readable.</span>
+      </div>
+
+      <section className="style-dna" aria-labelledby="style-dna">
+        <h3 id="style-dna">Starting directions</h3>
+        {dna?.notes.length ? (
           <ul>
             {dna.notes.map((note) => (
               <li key={note.saw}>
@@ -76,30 +105,47 @@ export function StylePanel({
               </li>
             ))}
           </ul>
-          <div className="style-dna-actions">
+        ) : null}
+        <div className="style-directions">
+          {blogDirections(dna ?? DEFAULT_DNA).map((direction) => (
             <button
+              key={direction.key}
               type="button"
-              aria-pressed={hasLook(style, dna)}
+              aria-pressed={hasDirection(style, direction)}
               onClick={() => {
-                set(applyDna(css, dna));
+                set(applyDirection(css, direction));
               }}
             >
-              Use these
+              <strong>{direction.label}</strong>
+              <span>
+                {direction.traits.join(', ')}
+                {direction.suggested && dna?.notes.length ? ' · Suggested' : ''}
+              </span>
             </button>
-            <button
-              type="button"
-              aria-pressed={hasLook(style)}
-              onClick={() => {
-                set(applyDefaultLook(css));
-              }}
-            >
-              Default look
-            </button>
-          </div>
-        </section>
-      ) : null}
+          ))}
+        </div>
+        <div className="style-dna-actions">
+          <button
+            type="button"
+            aria-pressed={hasLook(style)}
+            onClick={() => {
+              set(applyDefaultLook(css));
+            }}
+          >
+            Default look
+          </button>
+        </div>
+      </section>
       <section aria-labelledby="style-themes">
-        <h3 id="style-themes">Theme</h3>
+        <div className="style-heading">
+          <h3 id="style-themes">Theme</h3>
+          <Die
+            label="Random theme"
+            onRoll={() => {
+              set(rollTheme(css));
+            }}
+          />
+        </div>
         <div className="style-themes">
           {THEMES.map((theme) => (
             <button
@@ -127,7 +173,15 @@ export function StylePanel({
       </section>
 
       <section aria-labelledby="style-accent">
-        <h3 id="style-accent">Accent color</h3>
+        <div className="style-heading">
+          <h3 id="style-accent">Accent color</h3>
+          <Die
+            label="Random accent color"
+            onRoll={() => {
+              set(rollAccent(css));
+            }}
+          />
+        </div>
         <div className="style-swatches">
           {ACCENTS.map((accent) => (
             <button
@@ -162,7 +216,15 @@ export function StylePanel({
       </section>
 
       <section aria-labelledby="style-font">
-        <h3 id="style-font">Typeface</h3>
+        <div className="style-heading">
+          <h3 id="style-font">Typeface</h3>
+          <Die
+            label="Random typeface"
+            onRoll={() => {
+              set(rollFont(css));
+            }}
+          />
+        </div>
         <div className="style-segmented" role="group" aria-labelledby="style-font">
           {(Object.keys(FONTS) as FontKey[]).map((font) => (
             <button

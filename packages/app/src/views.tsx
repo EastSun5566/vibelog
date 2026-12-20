@@ -195,6 +195,27 @@ const LANDING_LOOKS = [
   { key: 'night', label: 'Night' },
 ] as const;
 
+/** A small page drawn in one theme's colors and typeface (`.look[data-look]` in app.css). */
+function LookPage(props: { title: string; posts: readonly { title: string; meta: string }[] }) {
+  return (
+    <div class="look-page" aria-hidden="true">
+      <span class="look-title">{props.title}</span>
+      {props.posts.map((post) => (
+        <span class="look-post">
+          <span class="look-post-title">{post.title}</span>
+          <span class="look-meta">{post.meta}</span>
+        </span>
+      ))}
+      <span class="look-link">All posts →</span>
+    </div>
+  );
+}
+
+const LANDING_POSTS = [
+  { title: 'Why I write in public', meta: 'Dec 12 · 4 min read' },
+  { title: 'A week with a paper notebook', meta: 'Nov 30 · 6 min read' },
+];
+
 export function landingPage(appHost: string, analytics?: AnalyticsDocumentConfig) {
   return document(
     'Publish your HackMD as a blog',
@@ -250,18 +271,7 @@ export function landingPage(appHost: string, analytics?: AnalyticsDocumentConfig
           {LANDING_LOOKS.map((look) => (
             <li>
               <figure class="look" data-look={look.key}>
-                <div class="look-page" aria-hidden="true">
-                  <span class="look-title">Field notes</span>
-                  <span class="look-post">
-                    <span class="look-post-title">Why I write in public</span>
-                    <span class="look-meta">Dec 12 · 4 min read</span>
-                  </span>
-                  <span class="look-post">
-                    <span class="look-post-title">A week with a paper notebook</span>
-                    <span class="look-meta">Nov 30 · 6 min read</span>
-                  </span>
-                  <span class="look-link">All posts →</span>
-                </div>
+                <LookPage title="Field notes" posts={LANDING_POSTS} />
                 <figcaption>{look.label}</figcaption>
               </figure>
             </li>
@@ -1361,6 +1371,71 @@ export interface ProfilePreviewView {
   claimUrl: string;
   /** What the look was chosen from (Blog DNA, ADR-036); empty for the default look. */
   styleNotes?: readonly { saw: string; chose: string }[];
+  /** The starting looks offered side by side, drawn with the writer's own titles (ADR-037). */
+  looks?: {
+    blogTitle: string;
+    posts: readonly { title: string; publishedAt: string }[];
+    directions: readonly {
+      key: string;
+      label: string;
+      traits: readonly string[];
+      suggested: boolean;
+    }[];
+    picked?: string | undefined;
+    /** Whether the notes suggested the first look; without, it is the default one. */
+    fromNotes: boolean;
+  };
+}
+
+const postDate = (value: string) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toLocaleDateString('en', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+};
+
+function PreviewLooks(props: { name: string; looks: NonNullable<ProfilePreviewView['looks']> }) {
+  const { looks } = props;
+  const posts = looks.posts.map((post) => ({
+    title: post.title,
+    meta: postDate(post.publishedAt),
+  }));
+  return (
+    <section class="profile-preview-looks" aria-labelledby="preview-looks-title">
+      <h2 id="preview-looks-title">Choose a starting look</h2>
+      <ul>
+        {looks.directions.map((direction) => (
+          <li>
+            <a
+              class="look-choice"
+              href={`/@${encodeURIComponent(props.name)}?look=${direction.key}`}
+              aria-current={direction.key === looks.picked ? 'true' : undefined}
+              data-analytics-event="direction_pick"
+            >
+              <figure class="look" data-look={direction.key}>
+                <LookPage title={looks.blogTitle} posts={posts} />
+                <figcaption>
+                  <strong>{direction.label}</strong> · {direction.traits.join(', ')}
+                  {direction.suggested ? (
+                    <span>{looks.fromNotes ? ' · Suggested from your notes' : ' · Default'}</span>
+                  ) : null}
+                </figcaption>
+              </figure>
+            </a>
+          </li>
+        ))}
+      </ul>
+      <p>
+        The full preview below shows the {looks.fromNotes ? 'suggested' : 'default'} look. Your pick
+        starts your blog once you claim it.
+      </p>
+    </section>
+  );
 }
 
 /** vibelog.org/@name: the blog VibeLog would build from that HackMD user's public notes. */
@@ -1390,6 +1465,9 @@ export function profilePreviewPage(view: ProfilePreviewView, analytics?: Analyti
           </p>
         ) : null}
       </header>
+      {view.state === 'ready' && view.looks ? (
+        <PreviewLooks name={view.name} looks={view.looks} />
+      ) : null}
       {view.state === 'ready' && view.frameUrl ? (
         <iframe
           class="profile-preview-frame"
@@ -1437,6 +1515,9 @@ export interface ClaimView {
   appHost: string;
   handle?: string;
   language?: string;
+  /** The starting look picked on the preview page (ADR-037): a theme key. */
+  look?: string | undefined;
+  lookLabel?: string | undefined;
   error?: string;
 }
 
@@ -1490,6 +1571,9 @@ export function claimPage(session: AppSession, view: ClaimView) {
             ) : null}
             <form class="stack" method="post" action={action}>
               <input type="hidden" name="csrfToken" value={session.csrfToken} />
+              {view.look && view.state === 'verify' ? (
+                <input type="hidden" name="look" value={view.look} />
+              ) : null}
               <div class="field">
                 <label for="hackmdToken">HackMD API token for {handle}</label>
                 <input
@@ -1540,6 +1624,12 @@ export function claimPage(session: AppSession, view: ClaimView) {
                     </p>
                   </div>
                   <BlogLanguageField id="blogLanguage" value={view.language ?? 'en'} />
+                  {view.look ? (
+                    <p class="claim-look">
+                      Your blog starts with the {view.lookLabel ?? view.look} look you picked.
+                      Change it any time in the Studio.
+                    </p>
+                  ) : null}
                 </>
               ) : null}
               <button class="btn" type="submit">

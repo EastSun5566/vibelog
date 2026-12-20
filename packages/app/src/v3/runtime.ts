@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   applyBlogDna,
+  applyDirection,
+  blogDirections,
   blogDna,
   closeSearch,
   createAgentModel,
@@ -17,7 +19,9 @@ import {
   readSourceArtifact,
   saveDesignRevision,
   ENGINE_VERSION,
+  THEMES,
   type AgentModel,
+  type DesignWorkspace,
   type GenerationService,
   type GenerationStore,
   type PreviewService,
@@ -104,6 +108,29 @@ export function createLruPostCache({
 }
 
 /** A blog's public origin: `https://<username>.<app host>`. */
+/**
+ * A new blog's first design: the look picked on its preview page (ADR-037), else the one its Blog
+ * DNA suggests (ADR-036), else the default. A picked look keeps the column width the notes ask for.
+ */
+export function startingDesign(design: DesignWorkspace, blog: BlogRecord): DesignWorkspace {
+  const dna = blog.contentProfile
+    ? blogDna({ profile: blog.contentProfile, language: blog.language })
+    : null;
+  const theme = THEMES.find((item) => item.key === blog.startingLook);
+  if (theme) {
+    const offered = dna ? blogDirections(dna) : [];
+    const direction = offered.find((item) => item.key === theme.key) ?? {
+      key: theme.key,
+      label: theme.label,
+      contentWidth: dna?.contentWidth ?? null,
+      traits: [],
+      suggested: false,
+    };
+    return applyDirection(design, direction);
+  }
+  return dna ? applyBlogDna(design, dna) : design;
+}
+
 export function publicOrigin(config: Pick<OperationRuntimeConfig, 'appOrigin'>, username: string) {
   const app = new URL(config.appOrigin);
   return `${app.protocol}//${username}.${app.hostname}${app.port ? `:${app.port}` : ''}`;
@@ -237,7 +264,8 @@ export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
         }
       }
       if (await drafts.get(blog.id)) return;
-      // A new blog starts from the look its Blog DNA suggests (ADR-036).
+      // A new blog starts from the look picked on its preview page (ADR-037), else from the one
+      // its Blog DNA suggests (ADR-036).
       const design = await loadBundledDesign();
       const revision = await saveDesignRevision(designs, {
         blogId: blog.id,
@@ -245,9 +273,7 @@ export function createV3Runtime(options: V3RuntimeOptions): V3Runtime {
         engineVersion: ENGINE_VERSION,
         source: 'system',
         prompt: null,
-        workspace: blog.contentProfile
-          ? applyBlogDna(design, blogDna({ profile: blog.contentProfile, language: blog.language }))
-          : design,
+        workspace: startingDesign(design, blog),
       });
       // Losing the race means another request set a draft first: keep that one.
       await drafts.set(blog.id, revision.id, null);

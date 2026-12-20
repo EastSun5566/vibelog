@@ -10,15 +10,19 @@ export {
 export { loadBundledDesign } from './design/defaults.js';
 export {
   applyBlogDna,
+  applyDirection,
+  blogDirections,
   blogDna,
   blogDnaValues,
   DEFAULT_CONTENT_WIDTH,
+  directionValues,
   FONTS,
   stylesheetOf,
+  themeTraits,
   THEMES,
   writeRootTokens,
 } from './design/style.js';
-export type { BlogDna, BlogDnaNote, Theme } from './design/style.js';
+export type { BlogDirection, BlogDna, BlogDnaNote, Theme } from './design/style.js';
 export {
   applyWorkspaceChanges,
   listWorkspaceFiles,

@@ -4,6 +4,11 @@ import { sourceProfileSchema, type SourceProfile } from '@vibelog/core';
 import { z } from 'zod';
 import type { AppDatabase } from './database.js';
 import * as schema from './schema.js';
+import type { PreviewSamplePost } from './schema.js';
+
+const samplePostsSchema = z.array(z.object({ title: z.string(), publishedAt: z.string() }));
+/** How many posts the starting-look cards show. */
+export const SAMPLE_POST_COUNT = 2;
 
 /**
  * Anonymous previews: vibelog.org/@name shows the blog VibeLog would build from that HackMD
@@ -93,6 +98,8 @@ export interface ProfilePreviewRecord {
   title: string | null;
   author: string | null;
   contentProfile: SourceProfile | null;
+  /** The latest posts, for the starting-look cards (ADR-037); null before a rebuild. */
+  samplePosts?: PreviewSamplePost[] | null;
   errorMessage: string | null;
   generatedAt: string | null;
   expiresAt: string | null;
@@ -105,6 +112,7 @@ export interface CompletedPreview {
   title: string;
   author: string;
   contentProfile: SourceProfile;
+  samplePosts?: PreviewSamplePost[];
 }
 export class PreviewLeaseLostError extends Error {
   constructor() {
@@ -131,6 +139,7 @@ function mapPreview(row: typeof schema.profilePreviews.$inferSelect): ProfilePre
     title: row.title,
     author: row.author,
     contentProfile: row.contentProfile ? sourceProfileSchema.parse(row.contentProfile) : null,
+    samplePosts: samplePostsSchema.safeParse(row.samplePosts).data ?? null,
     errorMessage: row.errorMessage,
     generatedAt: iso(row.generatedAt),
     expiresAt: iso(row.expiresAt),
@@ -345,6 +354,7 @@ export class ProfilePreviewStore {
           title: result.title,
           author: result.author,
           contentProfile: result.contentProfile,
+          samplePosts: result.samplePosts ?? null,
           generatedAt: at,
           expiresAt: new Date(at.getTime() + PREVIEW_TIMINGS.ttlSeconds * 1000),
           updatedAt: at,

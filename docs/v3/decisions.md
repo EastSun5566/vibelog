@@ -605,3 +605,40 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   Chinese); the thresholds are `SourceProfile`'s, not tested with writers; the agent's
   `get_content_profile` does not carry the notes, since it reads the content snapshot, not the
   source profile; the design itself shows the result.
+- **Amended by ADR-037**: the Studio card shows three starting directions in place of "Use
+  these", and a look picked on the preview page wins over the suggestion for the first draft.
+
+## ADR-037: Three starting directions, and dice to explore curated looks
+
+- **Context**: ADR-036 gives one starting look. The UX research points to offering several
+  meaningfully different results side by side (Lovable's three directions, Stitch's variants,
+  Luminate's dimensions, Apple's HIG) and to near-free exploration (Substack's dice and "Shuffle
+  all"). Lovable draws its directions with placeholder text; VibeLog has the writer's own.
+- **Decision**:
+  - `blogDirections` (`design/style.ts`) gives three directions for a Blog DNA: the suggested
+    one first, then two that differ in typeface, light or dark, and tone. Code: Classic,
+    Terminal, Paper. Images or nothing notable: Classic, Paper, Night. Long reads: Paper,
+    Classic, Night. All three keep the suggested column width, which follows the content.
+    `themeTraits` names each in plain words (e.g. "Serif, Light, Warm").
+  - The `/@name` page shows the three as small cards drawn by the app in each theme's colors and
+    typeface, with the writer's real blog title and two latest posts (`profile_previews
+    .sample_posts`, kept by each build). The full preview below keeps the suggested look. Each
+    card is a link (`?look=key`, no script), counted as `direction_pick`.
+  - The pick travels with the claim (`/@name/edit?look=`, through sign-in, as a hidden field),
+    is checked against the curated theme keys, and is kept on the new blog
+    (`blogs.starting_look`). `startingDesign` builds the first draft from it, at the width the
+    notes ask for; without a pick it is Blog DNA as before. Existing drafts are never changed.
+  - The Style panel shows the three directions as buttons, with "Default look"; dice for theme,
+    accent and typeface; and "Shuffle all", which draws from every curated theme × accent ×
+    typeface other than the current one, keeping the column width. A random accent must reach a
+    4.5 contrast on the background, stricter than the panel's warning at 3, so a link in a random
+    look always reads as one. All are ordinary edits, with the same preview and save.
+  - Migration 0016 adds the two nullable columns; nothing else changes.
+- **Why cards and not builds**: each build fingerprints its stylesheet into every page, so one
+  build cannot serve three looks; three builds would triple the worker time and storage of every
+  anonymous preview. The cards cost nothing extra and still show the writer's own words.
+- **Limits**: token-only directions can look alike; three is Lovable's number, not a tested one;
+  the cards show titles, not the writer's real layout or column width; there is no control to
+  mix directions ("B's typeface on A") beyond picking one and changing a single option; an
+  existing preview shows its cards with the blog title only until its next rebuild; Undo in the
+  Studio discards all unsaved changes rather than the last roll.

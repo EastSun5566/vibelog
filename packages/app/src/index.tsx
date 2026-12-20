@@ -21,7 +21,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { blogDna, CONTENT_SECURITY_POLICY } from '@vibelog/core';
+import { blogDirections, blogDna, CONTENT_SECURITY_POLICY, THEMES } from '@vibelog/core';
 import {
   createPreviewApp,
   createStudioApp,
@@ -394,7 +394,7 @@ export function createApp(options: CreateAppOptions) {
   const returnTo = (value: string | undefined) =>
     value === '/account/agents' ||
     /^\/agent\/authorize\?code=[A-F0-9]{10}$/u.test(value ?? '') ||
-    /^\/@[A-Za-z0-9_.~%-]{1,300}\/edit$/u.test(value ?? '')
+    /^\/@[A-Za-z0-9_.~%-]{1,300}\/edit(?:\?look=[a-z]{1,32})?$/u.test(value ?? '')
       ? (value ?? '/dashboard')
       : '/dashboard';
   app.get('/auth/login', async (c) =>
@@ -596,11 +596,20 @@ export function createApp(options: CreateAppOptions) {
       await enqueuePreview(preview);
     const frameOrigin = preview ? subdomainOrigin(config.appOrigin, preview.label) : undefined;
     const ready = Boolean(preview?.draftArtifactId);
+    const handleName = preview?.hackmdUsername ?? name;
+    // The starting looks offered side by side (ADR-037), and the one picked with ?look=.
+    const dna =
+      preview?.contentProfile && preview.language
+        ? blogDna({ profile: preview.contentProfile, language: preview.language })
+        : undefined;
+    const directions = ready && dna ? blogDirections(dna) : undefined;
+    const picked =
+      directions?.find((item) => item.key === c.req.query('look'))?.key ?? directions?.[0]?.key;
     if (ready && frameOrigin) c.set('frameOrigin', frameOrigin);
     return c.html(
       profilePreviewPage(
         {
-          name: preview?.hackmdUsername ?? name,
+          name: handleName,
           state: ready
             ? 'ready'
             : limited
@@ -611,11 +620,19 @@ export function createApp(options: CreateAppOptions) {
           stage: preview?.stage,
           message: preview?.errorMessage,
           frameUrl: ready && frameOrigin ? `${frameOrigin}/` : undefined,
-          styleNotes:
-            preview?.contentProfile && preview.language
-              ? blogDna({ profile: preview.contentProfile, language: preview.language }).notes
-              : undefined,
-          claimUrl: `/@${encodeURIComponent(preview?.hackmdUsername ?? name)}/edit`,
+          styleNotes: dna?.notes,
+          looks: directions && {
+            blogTitle: preview?.title ?? `${handleName}'s blog`,
+            posts: preview?.samplePosts ?? [],
+            directions,
+            picked,
+            fromNotes: Boolean(dna?.notes.length),
+          },
+          claimUrl: `/@${encodeURIComponent(handleName)}/edit${
+            picked && !directions?.find((item) => item.key === picked)?.suggested
+              ? `?look=${picked}`
+              : ''
+          }`,
         },
         analyticsDocument(c),
       ),
@@ -658,10 +675,22 @@ export function createApp(options: CreateAppOptions) {
       ? handle
       : undefined;
   };
+  /** A starting look picked on the preview page (ADR-037): a curated theme's key, else none. */
+  const startingLook = (value: string | undefined) =>
+    THEMES.some((theme) => theme.key === value) ? value : undefined;
+  const lookView = (value: string | undefined) => {
+    const theme = THEMES.find((item) => item.key === value);
+    return { look: theme?.key, lookLabel: theme?.label };
+  };
   app.get('/:handle{@[^/]+}/edit', async (c) => {
     const name = claimedName(c);
     const session = await claimSession(c);
-    if (!session) return c.redirect(`/auth/login?returnTo=${encodeURIComponent(c.req.path)}`);
+    if (!session) {
+      const look = startingLook(c.req.query('look'));
+      return c.redirect(
+        `/auth/login?returnTo=${encodeURIComponent(`${c.req.path}${look ? `?look=${look}` : ''}`)}`,
+      );
+    }
     c.header('Cache-Control', 'private, no-store');
     const { state, blog } = await claimState(session.user.id, name);
     if (state === 'editor') return c.redirect('/dashboard');
@@ -674,6 +703,7 @@ export function createApp(options: CreateAppOptions) {
         appHost: appOrigin.host,
         handle: suggestedHandle(name),
         language: preview?.language ?? undefined,
+        ...lookView(c.req.query('look')),
       }),
     );
   });
@@ -708,6 +738,7 @@ export function createApp(options: CreateAppOptions) {
         ? formValue(body, 'username')
         : suggestedHandle(name),
       language: formValue(body, 'language') ?? preview?.language ?? undefined,
+      ...lookView(formValue(body, 'look')),
     };
     const fail = (error: string, status: 400 | 403 | 409 | 429 | 502) =>
       c.html(claimPage(session, { ...view, error }), status);
@@ -766,6 +797,7 @@ export function createApp(options: CreateAppOptions) {
         input.data.language ?? 'en',
         // Proven by the token above: the blog starts verified.
         true,
+        view.look ?? null,
       );
       return await dispatchAndRedirect(c, operation);
     } catch (error) {

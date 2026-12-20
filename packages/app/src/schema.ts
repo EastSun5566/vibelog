@@ -18,6 +18,12 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { SourceProfile } from '@vibelog/core';
 
+/** A post shown on the preview page's starting-look cards. */
+export interface PreviewSamplePost {
+  title: string;
+  publishedAt: string;
+}
+
 const timestamps = {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -118,6 +124,8 @@ export const blogs = pgTable(
     lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
     /** Set when the writer proved they own the HackMD account with one of its API tokens. */
     hackmdVerifiedAt: timestamp('hackmd_verified_at', { withTimezone: true }),
+    /** The theme key of the starting look picked on vibelog.org/@name (ADR-037). */
+    startingLook: text('starting_look'),
     ...timestamps,
   },
   (table) => [
@@ -459,6 +467,8 @@ export const profilePreviews = pgTable(
     title: text('title'),
     author: text('author'),
     contentProfile: jsonb('content_profile').$type<SourceProfile | null>(),
+    /** The latest posts, for the starting-look cards on the preview page (ADR-037). */
+    samplePosts: jsonb('sample_posts').$type<PreviewSamplePost[] | null>(),
     errorMessage: text('error_message'),
     generatedAt: timestamp('generated_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
