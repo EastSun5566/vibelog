@@ -394,7 +394,12 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
       content: start.content,
       current: () => current,
       async apply(input) {
-        const result = await preview.applyGeneration(previewSessionId, id, input);
+        const result = await preview.applyGeneration(
+          previewSessionId,
+          id,
+          input,
+          generation.prompt,
+        );
         if (result.ok) current = result.state;
         return result;
       },

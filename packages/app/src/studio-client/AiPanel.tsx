@@ -455,6 +455,10 @@ export function AiPanel(props: AiPanelProps) {
           )}
         </div>
       </form>
+      <p className="studio-ai-promise">
+        The AI changes layout and styles only. Your posts, titles and descriptions always show as
+        you wrote them.
+      </p>
       {problem ? <p className="studio-problem">{problem}</p> : null}
       {generation ? (
         <section className="studio-ai-run" aria-live="polite" data-status={generation.status}>

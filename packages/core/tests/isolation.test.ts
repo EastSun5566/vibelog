@@ -241,6 +241,18 @@ describe('renderer', () => {
     }
   });
 
+  it('lists the words a design adds in a render process', async () => {
+    expect(
+      await renderer.writerText({
+        ...(await loadBundledDesign()),
+        files: { 'a.liquid': '<p>Hello</p>{{ post.title | upcase }}' },
+      }),
+    ).toEqual([
+      { kind: 'literal-text', path: 'a.liquid', text: 'Hello' },
+      { kind: 'rewrite-filter', path: 'a.liquid', text: 'post.title | upcase' },
+    ]);
+  });
+
   it('quotes the offending tag for markup problems', async () => {
     const diagnostics = await failure(
       renderer.renderPage({

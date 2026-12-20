@@ -230,6 +230,24 @@ function depthFrom(
  * Parses every `.liquid` file of a workspace with the restricted engine and checks the partial
  * graph: literal paths only, every referenced file exists, no cycles, bounded nesting.
  */
+/** The parsed templates of a workspace, for static checks; files that do not parse are left out. */
+export function parseTemplateFiles(
+  files: Readonly<Record<string, string>>,
+): Map<string, Template[]> {
+  const sources = Object.fromEntries(
+    Object.entries(files).filter(([path]) => path.endsWith('.liquid')),
+  );
+  const engine = createEngine(sources);
+  const parsed = new Map<string, Template[]>();
+  for (const [path, source] of Object.entries(sources))
+    try {
+      parsed.set(path, engine.parse(source, path));
+    } catch {
+      // Syntax errors are reported by compileTemplates.
+    }
+  return parsed;
+}
+
 export function compileTemplates(files: Readonly<Record<string, string>>): {
   templates: CompiledTemplates | null;
   diagnostics: Diagnostic[];

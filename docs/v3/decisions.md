@@ -544,3 +544,34 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   them"), with a scripted model at 150 tokens per second: the drafted background shows while
   the frame still has the old sequence, the badge goes once the call is accepted, and a refused
   call's draft is removed.
+
+## ADR-035: The AI changes the design, never the writer's words
+
+- **Context**: writers distrust AI that touches their text (the UX research cites reactions to
+  Substack's AI detection, Ghost users leaving over AI, and Apple's rewritten BBC headlines),
+  while they welcome help with layout. VibeLog's AI already had no tool that writes content, and
+  article bodies come from the platform (`<vibe-post-content>`), but a design could still
+  rewrite the writer's fields with Liquid filters, or add words of its own in templates and CSS.
+- **Decision**:
+  - `writerTextProfile` (`security/writer-text.ts`) lists where a design puts words on the page:
+    text with letters in template HTML (not attributes, comments or entities); Liquid strings
+    that are output, assigned or added with `append`, `prepend`, `replace*` or `default` (not to
+    URLs); filters other than `default`, `escape`, `escape_once`, `size`, `strip` and
+    `url_encode` on the writer's fields (a last property of `title`, `description`, `name`,
+    `bio` or `text` outside `text`, `nav` and `route`, or a variable assigned straight from one);
+    and strings with letters in CSS `content`. It runs in the render process (job
+    `writer-text`), as every parse of design input does.
+  - A transaction by the AI (`PreviewService.applyGeneration`) compares the profiles before and
+    after the change. An entry whose kind and text are new is an error, `design.writer-text`,
+    unless it is text from the writer's request. Moving words already in the design is allowed.
+  - The writer's own edits (Style panel, Source, agent API v2) are not checked: their words are
+    theirs.
+  - The system prompt and the design docs say so, and the Studio's AI panel and the landing page
+    tell the writer.
+- **Why**: the promise is enforced where the AI's changes are accepted, not only asked of the
+  model, and the bundled design already follows it (UI words come from `text.*`).
+- **Limits**: aliases beyond a direct `assign` (for example through `capture`) are not traced;
+  CSS can still hide text, which is not checked; `text-transform` and `line-clamp` change how
+  words look, not what they are.
+- **Trade-offs**: AI summaries, SEO descriptions or taglines are out of reach unless the writer
+  turns them on, labeled as AI-written.

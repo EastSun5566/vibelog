@@ -5,6 +5,7 @@ import { PAGE_SIZE } from '../routes/manifest.js';
 import { ALLOWED_AT_RULES, ALLOWED_FUNCTIONS } from '../security/css.js';
 import { DESIGN_TOKENS } from '../security/design-tokens.js';
 import { DESIGN_ELEMENTS, ELEMENT_ATTRIBUTES, GLOBAL_ATTRIBUTES } from '../security/html.js';
+import { WRITER_TEXT_FILTERS } from '../security/writer-text.js';
 import { ALLOWED_FILTERS, ALLOWED_TAGS } from '../templates/liquid.js';
 
 const list = (items: Iterable<string>) => [...items].sort().join(', ');
@@ -120,6 +121,16 @@ manifest's first stylesheet. Keep that contract in every design:
 - Set other colors through tokens or values derived from them, not literal colors in rules.
 - A change that removes a required token or stops using one is refused.
 - A request about colors, fonts or mood alone is a change to these token values: edit the \`:root\` rule only.
+
+## The writer's words
+The design never changes, shortens or adds to the writer's words. An AI change that does is refused.
+- Show the writer's fields (titles, descriptions, names, bio, tag names, headings) as written. The only filters
+  allowed on them are ${list(WRITER_TEXT_FILTERS)}. Shorten or restyle them with CSS: \`line-clamp\`, \`text-overflow\`,
+  \`text-transform\`.
+- Take UI words (labels, headings of sections, links) from \`text\`. Do not write words of your own in templates,
+  Liquid strings or CSS \`content\`; punctuation and symbols (·, →, —) are fine. For example
+  \`{{ post.readingTimeMinutes }} {{ text.minuteRead }}\` and \`{{ text.readMore }}\`.
+- Words the writer gives in the request may be used exactly as given.
 
 ## Validation
 Every apply_changes call is one transaction: all changes are applied to a copy, the templates and CSS are checked,
