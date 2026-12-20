@@ -572,6 +572,8 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   model, and the bundled design already follows it (UI words come from `text.*`).
 - **Limits**: aliases beyond a direct `assign` (for example through `capture`) are not traced;
   CSS can still hide text, which is not checked; `text-transform` and `line-clamp` change how
-  words look, not what they are.
+  words look, not what they are. Date formats are checked for words of their own, but `%B` and `%A`
+  show month and weekday names in English. Strings are counted wherever Liquid writes them, so
+  `{% cycle 'odd', 'even' %}` in a class attribute is refused too (use `:nth-child`).
 - **Trade-offs**: AI summaries, SEO descriptions or taglines are out of reach unless the writer
   turns them on, labeled as AI-written.

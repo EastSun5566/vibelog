@@ -1,5 +1,5 @@
 import * as csstree from 'css-tree';
-import { Output, TypeGuards, Value, type Template } from 'liquidjs';
+import { Output, TypeGuards, type Template } from 'liquidjs';
 import type { DesignWorkspace } from '../design/workspace.js';
 import { parseTemplateFiles } from '../templates/liquid.js';
 
@@ -24,6 +24,8 @@ export const WRITER_TEXT_FILTERS: ReadonlySet<string> = new Set([
   'default',
   'escape',
   'escape_once',
+  'lstrip',
+  'rstrip',
   'size',
   'strip',
   'url_encode',
@@ -36,12 +38,30 @@ const PLATFORM_ROOTS = new Set(['text', 'nav', 'route']);
 /** Filters whose arguments are put on the page. */
 const TEXT_ARGUMENT_FILTERS = new Set([
   'append',
+  'default',
+  'join',
   'prepend',
   'replace',
   'replace_first',
   'replace_last',
-  'default',
+  'truncate',
+  'truncatewords',
 ]);
+/** strftime directives in a `date` format; what is left of the format is put on the page. */
+const DATE_DIRECTIVE = /%[-_0^#:]*\d*[a-z%]/giu;
+/** The start of a fragment, query or path added to a URL. */
+const URL_PART = /^[#?&/]/u;
+
+/** An output value: a Liquid `Value`, or a filtered value in tag arguments (`cycle`). */
+interface FilteredValue {
+  initial: { postfix: unknown[] };
+  filters: { name: string; args: unknown[] }[];
+}
+
+function isFilteredValue(token: unknown): token is FilteredValue {
+  const value = token as Partial<FilteredValue> | null;
+  return Array.isArray(value?.initial?.postfix) && Array.isArray(value.filters);
+}
 
 const LETTER = /\p{L}/u;
 
@@ -82,31 +102,35 @@ function liquidEntries(path: string, nodes: Template[]): WriterTextEntry[] {
     if (names.length === 1) return aliases.has(root);
     return WRITER_FIELDS.has(names.at(-1) ?? '');
   };
-  const check = (value: Value, assignedTo?: string) => {
+  const literal = (text: string) => {
+    if (LETTER.test(text))
+      entries.push({ kind: 'literal-text', path, text: text.replace(/\s+/gu, ' ').trim() });
+  };
+  const check = (value: FilteredValue, assignedTo?: string) => {
     // The engine's own output escaping is a filter too, named after its function: not counted.
     const filters = value.filters.filter((filter) => /^[a-z_]+$/u.test(filter.name));
     const [initial] = value.initial.postfix;
     const single = value.initial.postfix.length === 1 ? initial : undefined;
-    const literal = quoted(single);
-    if (literal !== null && LETTER.test(literal))
-      entries.push({ kind: 'literal-text', path, text: literal.trim() });
-    // A URL with a fragment or query added is not text on the page.
+    const string = quoted(single);
+    if (string !== null) literal(string);
+    // A fragment, query or path added to a URL is not text on the page.
     const names = single ? pathOf(single) : null;
     const url = names?.[0] === 'nav' || names?.at(-1) === 'url';
-    for (const filter of url ? [] : filters)
-      if (TEXT_ARGUMENT_FILTERS.has(filter.name))
-        for (const argument of filter.args) {
-          const text = quoted(Array.isArray(argument) ? argument[1] : argument);
-          if (text !== null && LETTER.test(text))
-            entries.push({ kind: 'literal-text', path, text: text.trim() });
-        }
+    for (const filter of filters)
+      for (const argument of filter.args) {
+        const text = quoted(Array.isArray(argument) ? argument[1] : argument);
+        if (text === null) continue;
+        if (filter.name === 'date') literal(text.replace(DATE_DIRECTIVE, ''));
+        else if (TEXT_ARGUMENT_FILTERS.has(filter.name) && !(url && URL_PART.test(text)))
+          literal(text);
+      }
     if (!isWriterField(single)) return;
     const changing = filters.filter((filter) => !WRITER_TEXT_FILTERS.has(filter.name));
     if (changing.length)
       entries.push({
         kind: 'rewrite-filter',
         path,
-        text: [single?.getText() ?? '', ...filters.map((filter) => filter.name)].join(' | '),
+        text: [names?.join('.') ?? '', ...filters.map((filter) => filter.name)].join(' | '),
       });
     else if (assignedTo) aliases.add(assignedTo);
   };
@@ -116,9 +140,12 @@ function liquidEntries(path: string, nodes: Template[]): WriterTextEntry[] {
       else {
         const key = (node as { key?: unknown }).key;
         const assign = (node as { name?: unknown }).name === 'assign';
-        for (const argument of argumentsOf(node))
-          if (argument instanceof Value)
+        for (const argument of argumentsOf(node)) {
+          const string = quoted(argument);
+          if (string !== null) literal(string); // a named argument: `render 'card', label: "…"`
+          else if (isFilteredValue(argument))
             check(argument, assign && typeof key === 'string' ? key : undefined);
+        }
       }
       visit(children(node));
     }
@@ -134,7 +161,7 @@ function htmlEntries(path: string, source: string): WriterTextEntry[] {
     .replace(/\{%-?\s*#[\s\S]*?%\}/gu, ' ')
     .replace(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/gu, '\u0000')
     .replace(/<!--[\s\S]*?-->/gu, ' ')
-    .replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/gu, '\u0000')
+    .replace(/<[!/?a-z](?:"[^"]*"|'[^']*'|[^'">])*>/giu, '\u0000')
     .replace(/&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/giu, ' ');
   return text
     .split('\u0000')

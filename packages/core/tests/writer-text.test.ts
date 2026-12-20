@@ -33,6 +33,27 @@ describe('writerTextProfile', () => {
     ).toEqual(['literal-text: Featured', 'literal-text: New post', 'literal-text: A blog']);
   });
 
+  it('finds words in date formats, tag arguments, separators, URL appends and stray brackets', () => {
+    expect(
+      profile({
+        'a.liquid': `{{ post.publishedAt | date: "Posted on %B %e, %Y" }}{% cycle 'Prev', 'Next' %}
+{% render 'card.liquid', label: "Invented" %}{{ post.tags | map: 'name' | join: ' and ' }}
+{{ post.url | append: "Visit now" }}{{ post.description | truncate: 80, " (more)" }}<p>< to the blog></p>`,
+        'card.liquid': '<p>{{ label }}</p>',
+      }),
+    ).toEqual([
+      'literal-text: < to the blog>',
+      'literal-text: Posted on ,',
+      'literal-text: Prev',
+      'literal-text: Next',
+      'literal-text: Invented',
+      'literal-text: and',
+      'literal-text: Visit now',
+      'literal-text: (more)',
+      'rewrite-filter: post.description | truncate',
+    ]);
+  });
+
   it.each([
     ['{{ post.title | upcase }}', 'post.title | upcase'],
     ['{{ site.description | truncate: 80 }}', 'site.description | truncate'],
@@ -49,7 +70,8 @@ describe('writerTextProfile', () => {
     expect(
       profile({
         'a.liquid': `{{ post.title | escape }}{{ site.description | default: site.title }}{{ post.title | size }}
-{{ text.posts | upcase }}{{ nav.home | append: "#top" }}{{ post.url | append: "#comments" }}`,
+{{ text.posts | upcase }}{{ nav.home | append: "#top" }}{{ post.url | append: "#comments" }}
+{{ post.title | lstrip | rstrip }}{{ post.publishedAt | date: "%-d %b %Y" }}`,
       }),
     ).toEqual([]);
   });

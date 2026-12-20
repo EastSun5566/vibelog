@@ -176,7 +176,7 @@ describe('agent documentation and read tools', () => {
     expect(guide).not.toMatch(/[a-z][A-Z][a-z]+Context|applyChanges/u);
     expect(guide).toContain('No url()');
     expect(guide).toContain(
-      'The only filters\n  allowed on them are default, escape, escape_once, size, strip, url_encode.',
+      'The only filters\n  allowed on them are default, escape, escape_once, lstrip, rstrip, size, strip, url_encode.',
     );
     const prompt = agentSystemPrompt(DEFAULT_AGENT_BUDGETS);
     expect(prompt).toContain("never the writer's words");

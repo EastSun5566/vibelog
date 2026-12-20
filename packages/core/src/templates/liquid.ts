@@ -226,10 +226,6 @@ function depthFrom(
   return depth;
 }
 
-/**
- * Parses every `.liquid` file of a workspace with the restricted engine and checks the partial
- * graph: literal paths only, every referenced file exists, no cycles, bounded nesting.
- */
 /** The parsed templates of a workspace, for static checks; files that do not parse are left out. */
 export function parseTemplateFiles(
   files: Readonly<Record<string, string>>,
@@ -248,6 +244,10 @@ export function parseTemplateFiles(
   return parsed;
 }
 
+/**
+ * Parses every `.liquid` file of a workspace with the restricted engine and checks the partial
+ * graph: literal paths only, every referenced file exists, no cycles, bounded nesting.
+ */
 export function compileTemplates(files: Readonly<Record<string, string>>): {
   templates: CompiledTemplates | null;
   diagnostics: Diagnostic[];
