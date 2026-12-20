@@ -71,7 +71,7 @@ try {
     tag: 'latest',
     registry: 'https://registry.npmjs.org',
   });
-  assert.deepEqual(Object.keys(pkg.exports), ['.', './testing']);
+  assert.deepEqual(Object.keys(pkg.exports), ['.', './style', './testing']);
   assert(!pkg.dependencies['remark-math'] && !pkg.dependencies['rehype-katex']);
   assert(!JSON.stringify(pkg.dependencies).includes('workspace:'));
   const lock = JSON.parse(await readFile(join(directory, 'package-lock.json'), 'utf8'));
@@ -117,6 +117,17 @@ try {
     { encoding: 'utf8', stdio: 'pipe' },
   );
   assert(Number(loaded) > 0, '@vibelog/core/testing exports nothing');
+  // The style module is for browsers too (the Studio client): it loads on its own.
+  const style = run(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `const style = await import('@vibelog/core/style'); console.log(typeof style.blogDna)`,
+    ],
+    { encoding: 'utf8', stdio: 'pipe' },
+  );
+  assert.equal(String(style).trim(), 'function', '@vibelog/core/style does not load');
   await writeFile(
     join(directory, 'consumer.mjs'),
     await readFile(new URL('./core-pack-consumer.mjs', import.meta.url)),
