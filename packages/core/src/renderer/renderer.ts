@@ -5,6 +5,7 @@ import { DiagnosticError, onRoute, type Diagnostic } from '../shared/diagnostics
 import { sha256 } from '../shared/hash.js';
 import type { CompileResult, DesignSummary } from './compile-design.js';
 import { createTemplateContext } from './context.js';
+import type { WriterTextEntry } from '../security/writer-text.js';
 import { createJobRunner, type DesignJob, type DesignJobResult } from './design-jobs.js';
 import {
   assemblePage,
@@ -59,6 +60,8 @@ export interface Renderer {
    * still writing; nothing is cached.
    */
   checkStylesheet(css: string): Promise<{ css: string | null; diagnostics: Diagnostic[] }>;
+  /** Where the design puts words on the page the writer may not have written (ADR-035). */
+  writerText(design: DesignWorkspace): Promise<WriterTextEntry[]>;
   stats(): RendererStats;
   close(): Promise<void>;
 }
@@ -205,6 +208,12 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
       if (!('css' in result))
         throw new Error('Render process answered a stylesheet job with another result');
       return { css: result.css, diagnostics: [] };
+    },
+    async writerText(design) {
+      const result = await run({ kind: 'writer-text', files: design.files });
+      if (!result.ok || !('writerText' in result))
+        throw new Error('Render process answered a writer-text job with another result');
+      return result.writerText;
     },
     stats() {
       return { ...stats, cachedPageBytes: pages.size };

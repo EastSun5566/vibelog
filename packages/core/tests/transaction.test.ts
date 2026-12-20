@@ -316,6 +316,78 @@ describe('workspace transactions', () => {
     expect(edited.diagnostics.every((item) => item.severity === 'warning')).toBe(true);
   });
 
+  it('refuses an AI change that adds words the writer did not write (ADR-035)', async () => {
+    const HOME = 'templates/home.liquid';
+    const heading = '<h1>{{ site.title }}</h1>';
+    const byAi = (changes: WorkspaceChange[], request: string, state = start) =>
+      applyTransaction({
+        state,
+        input: { expectedSequence: state.sequence, changes },
+        renderer,
+        content,
+        siteUrl: SITE,
+        writerText: { request },
+      });
+    const replace = (newText: string): WorkspaceChange[] => [
+      { type: 'replace', path: HOME, oldText: heading, newText },
+    ];
+    const refused = async (changes: WorkspaceChange[], text: string) => {
+      const result = await byAi(changes, 'Make it calmer');
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: 'design.writer-text',
+          path: expect.stringMatching(/\.(liquid|css)$/u) as unknown,
+          message: expect.stringContaining(text) as unknown,
+        }),
+      );
+      // The writer's own edit of the same kind is theirs to make.
+      expect((await apply(changes)).ok).toBe(true);
+    };
+    await refused(replace('<h1>{{ site.title | upcase }}</h1>'), 'site.title | upcase');
+    await refused(replace(`${heading}<p class="tagline">Notes on cooking</p>`), 'Notes on cooking');
+    await refused(replace(`${heading}{{ "Featured" }}`), 'Featured');
+    await refused(
+      [{ type: 'write', path: 'styles/extra.css', content: '.intro::before { content: "New"; }' }],
+      'New',
+    );
+    // Words the writer asked for are theirs; so are UI words from text.* and fields as written.
+    expect(
+      (
+        await byAi(
+          replace(`${heading}<p class="tagline">Notes on cooking</p>`),
+          'Put "Notes on cooking" under the title',
+        )
+      ).ok,
+    ).toBe(true);
+    expect(
+      (await byAi(replace(`<h1 class="big">{{ site.title | escape }}</h1>{{ text.posts }}`), ''))
+        .ok,
+    ).toBe(true);
+    // Words already in the design may move.
+    const own = await apply(replace(`${heading}<p class="tagline">My own tagline</p>`));
+    if (!own.ok) throw new Error('setup');
+    const moved = await byAi(
+      [
+        {
+          type: 'replace',
+          path: HOME,
+          oldText: '<p class="tagline">My own tagline</p>',
+          newText: '',
+        },
+        {
+          type: 'replace',
+          path: 'components/footer.liquid',
+          oldText: '</footer>',
+          newText: '<p>My own tagline</p></footer>',
+        },
+      ],
+      '',
+      own.state,
+    );
+    expect(moved.ok).toBe(true);
+  });
+
   it('keeps the last good workspace after a failure', async () => {
     const failed = await apply([{ type: 'write', path: 'layout.liquid', content: '{% if %}' }]);
     expect(failed.ok).toBe(false);

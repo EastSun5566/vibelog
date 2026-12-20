@@ -521,6 +521,12 @@ try {
   await check('an idea fills the prompt, ready to edit', async () => {
     await studio.go('/');
     await page.getByRole('tab', { name: 'AI' }).click();
+    assert(
+      (await page.locator('.studio-ai-promise').innerText()).includes(
+        'always show as you wrote them',
+      ),
+      'the AI panel does not say it keeps the writer’s words',
+    );
     const prompt = page.getByLabel('Describe the design you want');
     await prompt.fill('');
     const idea = page

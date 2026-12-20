@@ -175,7 +175,11 @@ describe('agent documentation and read tools', () => {
     expect(/- Tags: ([^.]+)\./u.exec(guide)?.[1]?.split(', ')).not.toContain('raw');
     expect(guide).not.toMatch(/[a-z][A-Z][a-z]+Context|applyChanges/u);
     expect(guide).toContain('No url()');
+    expect(guide).toContain(
+      'The only filters\n  allowed on them are default, escape, escape_once, lstrip, rstrip, size, strip, url_encode.',
+    );
     const prompt = agentSystemPrompt(DEFAULT_AGENT_BUDGETS);
+    expect(prompt).toContain("never the writer's words");
     expect(prompt).toContain('8 model turns and 24 tool calls');
   });
 
@@ -399,6 +403,39 @@ describe('generation sessions', () => {
     // The model saw the diagnostics.
     const second = context.model.faux.state.callCount;
     expect(second).toBe(3);
+  });
+
+  it('refuses words the AI makes up, and keeps the design (ADR-035)', async () => {
+    const context = setup([
+      (ctx) =>
+        fauxAssistantMessage(
+          fauxToolCall('apply_changes', {
+            expectedSequence: currentSequence(ctx),
+            patch: formatPatch([
+              {
+                type: 'replace',
+                path: 'templates/home.liquid',
+                oldText: '<h1>{{ site.title }}</h1>',
+                newText: '<h1>{{ site.title }}</h1><p>Thoughtful notes on code and life</p>',
+              },
+            ]),
+          }),
+          { stopReason: 'toolUse' },
+        ),
+      fauxAssistantMessage('The writer can add a tagline themselves.'),
+    ]);
+    const { generation } = await run(context, 'Add a tagline under the title');
+    expect(generation.status).toBe('completed');
+    const log = await events(context.store, generation.id);
+    expect(log.filter((event) => event.type === 'tool.completed').map((event) => event.ok)).toEqual(
+      [false],
+    );
+    const reported = log.find((event) => event.type === 'diagnostics.updated');
+    expect(
+      reported?.type === 'diagnostics.updated' &&
+        reported.diagnostics.some((diagnostic) => diagnostic.code === 'design.writer-text'),
+    ).toBe(true);
+    expect(log.filter((event) => event.type === 'preview.updated')).toHaveLength(0);
   });
 
   it('completes without a new revision when nothing changed', async () => {

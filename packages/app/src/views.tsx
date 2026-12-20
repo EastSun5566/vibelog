@@ -242,7 +242,10 @@ export function landingPage(appHost: string, analytics?: AnalyticsDocumentConfig
 
       <section class="landing-looks" aria-labelledby="landing-looks-title">
         <h2 id="landing-looks-title">One blog, your look</h2>
-        <p>Pick a theme, a color and a typeface in the Studio, or describe a look to the AI.</p>
+        <p>
+          Pick a theme, a color and a typeface in the Studio, or describe a look to the AI. The AI
+          changes the design, never your words.
+        </p>
         <ul>
           {LANDING_LOOKS.map((look) => (
             <li>

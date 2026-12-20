@@ -18,6 +18,10 @@ export interface PlatformText {
   newerPost: string;
   olderPost: string;
   updatedAt: string;
+  /** A link from a post card to the post. */
+  readMore: string;
+  /** After `post.readingTimeMinutes`: "5 min read". */
+  minuteRead: string;
   notFoundTitle: string;
   notFoundMessage: string;
   backHome: string;
@@ -43,6 +47,8 @@ const ZH: PlatformText = {
   newerPost: '較新文章',
   olderPost: '較舊文章',
   updatedAt: '更新於',
+  readMore: '繼續閱讀',
+  minuteRead: '分鐘閱讀',
   notFoundTitle: '找不到頁面',
   notFoundMessage: '這個網址不存在，或內容已經移動。',
   backHome: '返回首頁',
@@ -68,6 +74,8 @@ const EN: PlatformText = {
   newerPost: 'Newer post',
   olderPost: 'Older post',
   updatedAt: 'Updated',
+  readMore: 'Read more',
+  minuteRead: 'min read',
   notFoundTitle: 'Page not found',
   notFoundMessage: 'This address does not exist, or its content has moved.',
   backHome: 'Back to home',

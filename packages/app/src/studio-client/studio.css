@@ -278,6 +278,11 @@ button[aria-current='true'] {
   border-radius: 6px;
 }
 /* Ready-made prompts: small chips that fill the text area. */
+.studio-ai-promise {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
 .studio-ai-ideas {
   display: flex;
   flex-wrap: wrap;

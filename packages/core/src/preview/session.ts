@@ -202,11 +202,15 @@ export interface PreviewService {
     sessionId: string,
     generationId: string,
   ): Promise<{ session: PreviewSessionView; content: ContentSnapshot; state: WorkspaceState }>;
-  /** A workspace transaction by the agent holding the session. */
+  /**
+   * A workspace transaction by the agent holding the session. It may not add words the writer did
+   * not write, other than words in `request`, the writer's request (ADR-035).
+   */
   applyGeneration(
     sessionId: string,
     generationId: string,
     input: ApplyChangesInput,
+    request: string,
   ): Promise<TransactionResult>;
   /** Checks the session's current design as a transaction would. */
   validateGeneration(sessionId: string, generationId: string): Promise<Diagnostic[]>;
@@ -680,7 +684,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
       };
     },
 
-    applyGeneration(sessionId, generationId, input) {
+    applyGeneration(sessionId, generationId, input, request) {
       return locked(sessionId, async () => {
         const session = await held(sessionId, generationId);
         const result = await applyTransaction({
@@ -689,6 +693,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
           renderer,
           content: await contentOf(session.blogId, session.contentSnapshotId),
           siteUrl: options.siteUrl(session.blogId),
+          writerText: { request },
         });
         if (result.ok) await store(session, { ...session, ...advance(session, result.state) });
         return result;

@@ -6,6 +6,11 @@ import type { RouteKind, SiteRoute } from '../routes/manifest.js';
 import { CODE_BLOCK_CONTRAST } from '../security/code-blocks.js';
 import { TOKEN_REGRESSIONS } from '../security/design-tokens.js';
 import {
+  newWriterText,
+  WRITER_TEXT_FILTERS,
+  type WriterTextEntry,
+} from '../security/writer-text.js';
+import {
   DiagnosticError,
   error,
   hasErrors,
@@ -50,6 +55,11 @@ export interface TransactionInput {
   /** The content the design is checked against; representative routes come from it. */
   content: ContentSnapshot;
   siteUrl: string;
+  /**
+   * Set for changes by VibeLog's AI: the change may not add words the writer did not write, other
+   * than words in `request`, the writer's own request (ADR-035).
+   */
+  writerText?: { request: string };
 }
 
 export function initialWorkspaceState(workspace: DesignWorkspace): WorkspaceState {
@@ -178,6 +188,17 @@ async function rejectRegressions(
   );
 }
 
+export const WRITER_TEXT = 'design.writer-text';
+
+function writerTextError(entry: WriterTextEntry): Diagnostic {
+  const filters = [...WRITER_TEXT_FILTERS].join(', ');
+  const message =
+    entry.kind === 'rewrite-filter'
+      ? `"${entry.text}" changes the writer's words. Show their fields as written (only ${filters}); shorten or restyle them with CSS (line-clamp, text-transform).`
+      : `"${entry.text}" is text the writer did not write. Take UI words from text.* and show the writer's fields as written; do not add words of your own${entry.kind === 'css-content' ? ' in CSS content' : ''}.`;
+  return error(WRITER_TEXT, message, entry.path);
+}
+
 /**
  * Applies a set of workspace changes as one transaction:
  *
@@ -188,6 +209,7 @@ async function rejectRegressions(
  * 5. one route of each kind is rendered, which also checks the structural rules
  *    (one `vibe-outlet`, one `vibe-post-content` on posts, the final document checks), and code
  *    blocks the change makes unreadable and design tokens it breaks are refused;
+ *    a change by the AI that adds words the writer did not write is refused too (ADR-035);
  * 6. the new state is accepted with the next sequence, or nothing changes.
  *
  * Templates and CSS can change together, so a design never passes through a broken half-step.
@@ -198,6 +220,7 @@ export async function applyTransaction({
   renderer,
   content,
   siteUrl,
+  writerText,
 }: TransactionInput): Promise<TransactionResult> {
   const reject = (conflict: boolean, diagnostics: Diagnostic[]): TransactionResult => ({
     ok: false,
@@ -225,6 +248,14 @@ export async function applyTransaction({
   const checked = await checkDesign({ workspace, renderer, content, siteUrl });
   const diagnostics = await rejectRegressions(checked, state.workspace, renderer);
   if (hasErrors(diagnostics)) return reject(false, diagnostics);
+  if (writerText) {
+    const [before, after] = await Promise.all([
+      renderer.writerText(state.workspace),
+      renderer.writerText(workspace),
+    ]);
+    const added = newWriterText(before, after, writerText.request).map(writerTextError);
+    if (added.length) return reject(false, [...diagnostics, ...added]);
+  }
 
   return {
     ok: true,
