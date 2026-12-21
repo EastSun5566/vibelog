@@ -1,6 +1,6 @@
 import type { DesignWorkspace } from '../design/workspace.js';
 import { checkStylesheet } from '../security/css.js';
-import { readability, type ReadabilityIssue } from '../security/readability.js';
+import { readabilityReport, type ReadabilityReport } from '../security/readability.js';
 import { writerTextProfile, type WriterTextEntry } from '../security/writer-text.js';
 import { DiagnosticError, type Diagnostic } from '../shared/diagnostics.js';
 import {
@@ -45,7 +45,7 @@ export type DesignJobResult =
   | { ok: true; sandbox: SandboxReport }
   | { ok: true; css: string }
   | { ok: true; writerText: WriterTextEntry[] }
-  | { ok: true; readability: ReadabilityIssue[] }
+  | { ok: true; readability: ReadabilityReport }
   | { ok: false; diagnostics: Diagnostic[] };
 
 /** For each capability: true when the render process could use it. All should be false. */
@@ -158,7 +158,7 @@ export function createJobRunner(): (job: DesignJob) => Promise<DesignJobResult> 
             path,
             css: job.files[path] ?? '',
           }));
-          return { ok: true, readability: readability(stylesheets, job.language) };
+          return { ok: true, readability: readabilityReport(stylesheets, job.language) };
         }
         case 'spin': {
           const until = Date.now() + job.ms;

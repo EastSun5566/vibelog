@@ -752,7 +752,8 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
       character per em for CJK and two for Latin text: 20–50 CJK characters, 40–100 Latin. WCAG
       1.4.8 (AAA) asks for at most 80 (40 CJK); the bounds are looser because the estimate is
       rough and the column also holds code and images. The fix is the widest (or narrowest) width
-      in range, in steps of 0.5rem.
+      in range, in steps of 0.5rem. A width in `%` is a share of the container, so it is not
+      measured.
     - `readability.cjk-font`: for `zh`, `ja` and `ko`, `--font-body` names a known CJK family. The
       fix adds the families for the language (TC for `zh-TW`, `zh-HK`, `zh-Hant`; SC for other
       Chinese; JP; KR), serif or sans by the stack's generic family, before the generic families.
@@ -770,9 +771,11 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
     where there is a fix (written to the first `:root` rule like the other controls, so preview,
     undo and save work as usual), "Fix all", and "Open in Source" and "Ask AI" otherwise. With
     no issues: "Readable: no problems found."
-  - The AI panel keeps the report from the start of a run and, when the run ends, lists
-    "Readability fixed" (contrast as before → after, the rest as "was X, now meets Y") and
-    "Still to fix".
+  - The report also lists the key of every check it could measure, passing or not. The AI panel
+    keeps the report from the start of a run and, when the run ends, lists "Readability fixed"
+    for issues whose check still measures a pass (contrast as before → after, the rest as "was X,
+    now meets Y"), "No longer measured" for issues gone only because the check can no longer read
+    the value (a token set to `color-mix()`, a size through `var()`), and "Still to fix".
   - The Mono stack (and so the Terminal theme) gains `"Noto Sans TC", "PingFang TC"` before
     `monospace`; the Style panel still recognises the old stack as Mono.
 - **Why AI only**: the writer decides their own design, and a refused edit while typing would

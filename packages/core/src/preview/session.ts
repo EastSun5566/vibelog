@@ -10,7 +10,7 @@ import {
 import type { DesignWorkspace } from '../design/workspace.js';
 import { PLATFORM_CSS, PLATFORM_CSS_PATH, SYNTAX_CSS_PATH } from '../renderer/platform-css.js';
 import type { Renderer } from '../renderer/renderer.js';
-import type { ReadabilityIssue } from '../security/readability.js';
+import type { ReadabilityReport } from '../security/readability.js';
 import { findRoute } from '../routes/manifest.js';
 import { DiagnosticError, type Diagnostic } from '../shared/diagnostics.js';
 import { ENGINE_VERSION } from '../version.js';
@@ -256,11 +256,8 @@ export interface PreviewService {
    * null when it does not pass; nothing is stored.
    */
   checkStyleDraft(sessionId: string, userId: string, css: string): Promise<{ css: string | null }>;
-  /** The readability issues of the session's current design (ADR-040), at its sequence. */
-  readability(
-    sessionId: string,
-    userId: string,
-  ): Promise<{ sequence: number; issues: ReadabilityIssue[] }>;
+  /** The readability report of the session's current design (ADR-040), at its sequence. */
+  readability(sessionId: string, userId: string): Promise<ReadabilityReport & { sequence: number }>;
   close(sessionId: string, userId: string): Promise<void>;
   /** Serves `path` (a site path, e.g. `/blog/x/`) of a preview, for `basePath` = `/s/<token>/<seq>`. */
   resolve(input: {
@@ -800,7 +797,7 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
       const content = await contentOf(session.blogId, session.contentSnapshotId);
       return {
         sequence: session.state.sequence,
-        issues: await renderer.readability(session.state.workspace, content.site.language),
+        ...(await renderer.readability(session.state.workspace, content.site.language)),
       };
     },
 

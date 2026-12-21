@@ -676,7 +676,7 @@ export function AiPanel(props: AiPanelProps) {
           {readableBefore && !running && readability?.sequence === session.sequence ? (
             <ReadabilityChanges
               before={readableBefore}
-              after={readability.issues}
+              after={readability}
               css={stylesheet === undefined ? undefined : session.files[stylesheet]}
             />
           ) : null}

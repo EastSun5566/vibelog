@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { readability } from '@vibelog/core';
+import { readability, readabilityKey, readabilityReport } from '@vibelog/core';
 import { describe, expect, it } from 'vitest';
-import { applyFixes, issueDetail, issueKey, issueLabel } from '../src/studio-client/Readability.js';
+import {
+  applyFixes,
+  issueDetail,
+  issueKey,
+  issueLabel,
+  readabilityOutcome,
+} from '../src/studio-client/Readability.js';
 import { readStyle, tokenContrast, writeStyle } from '../src/studio-client/style.js';
 
 const THEME = 'styles/theme.css';
@@ -50,6 +56,23 @@ describe('Studio readability (ADR-040)', () => {
     // Contrast and the other numbers name one issue each, whatever their value.
     const keys = new Set(report(css, 'en').map(issueKey));
     expect(keys.size).toBe(4);
+  });
+
+  it('names issues as core does, and calls an issue fixed only when it is still measured', () => {
+    const low = writeStyle(defaultCss, { '--muted': '#b0b0b0', '--accent': '#eeeeee' });
+    const before = report(low, 'en');
+    for (const issue of before) expect(issueKey(issue)).toBe(readabilityKey(issue));
+    // The muted color now reads well; the accent became a value only a browser can work out.
+    const after = writeStyle(low, {
+      '--muted': '#59636e',
+      '--accent': 'color-mix(in srgb, #eeeeee, black)',
+    });
+    const outcome = readabilityOutcome(
+      before,
+      readabilityReport([{ path: THEME, css: after }], 'en'),
+    );
+    expect(outcome.fixed.map((issue) => issue.token)).toEqual(['--muted', '--muted']);
+    expect(outcome.unmeasured.map((issue) => issue.token)).toEqual(['--accent', '--accent']);
   });
 
   it('still recognises the Mono typeface saved before it gained CJK families', () => {

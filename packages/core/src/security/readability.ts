@@ -45,6 +45,15 @@ export interface ReadabilityIssue {
   fix?: { token: string; value: string };
 }
 
+/**
+ * A design's readability issues, and the keys (`readabilityKey`) of every check that could be
+ * measured, passing or not: an issue that is gone is fixed only if its check is still measured.
+ */
+export interface ReadabilityReport {
+  issues: ReadabilityIssue[];
+  checked: string[];
+}
+
 /** Text and secondary text need 4.5:1 (WCAG 1.4.3); links 3:1, as the Style panel warns. */
 export const CONTRAST_PAIRS: readonly {
   token: string;
@@ -280,14 +289,17 @@ export const hasCjkFamily = (stack: string) =>
  * language (`site.language`). Pure and synchronous; it parses untrusted CSS, so production code
  * runs it in a render process (`Renderer.readability`).
  */
-export function readability(
+export function readabilityReport(
   stylesheets: readonly { path: string; css: string }[],
   language: string,
-): ReadabilityIssue[] {
+): ReadabilityReport {
   const [main] = stylesheets;
-  if (!main) return [];
+  if (!main) return { issues: [], checked: [] };
   const cjk = isCjk(language);
   const issues: ReadabilityIssue[] = [];
+  const checked = new Set<string>();
+  const mark = (code: string, path: string, place: Partial<ReadabilityIssue> = {}) =>
+    checked.add(readabilityKey({ code, path, ...place }));
   const tokens = readRootTokens(main.css) ?? new Map<string, string>();
   const resolve = (name: string) => {
     let value = tokens.get(name);
@@ -320,6 +332,7 @@ export function readability(
       const foreground = value === undefined ? null : colorOf(value, tokens);
       if (!foreground) continue;
       const ratio = contrast(foreground, background);
+      mark(READABILITY_CONTRAST, main.path, { token, against });
       if (ratio >= minimum) continue;
       issues.push({
         code: READABILITY_CONTRAST,
@@ -363,6 +376,7 @@ export function readability(
           const floor = FLOORS[use][size.unit];
           if (path === main.path && selectors.includes('body'))
             bodyRem = inRem(size.value, size.unit) ?? bodyRem;
+          mark(READABILITY_FONT_SIZE, path, { selector });
           if (size.value >= floor) return;
           issues.push({
             code: READABILITY_FONT_SIZE,
@@ -380,7 +394,9 @@ export function readability(
         if (!body) return;
         const height = lineHeightOf(node.value);
         const minimum = cjk ? LINE_HEIGHT.cjk : LINE_HEIGHT.latin;
-        if (!height || height.factor >= minimum) return;
+        if (!height) return;
+        mark(READABILITY_LINE_HEIGHT, path, { selector });
+        if (height.factor >= minimum) return;
         issues.push({
           code: READABILITY_LINE_HEIGHT,
           message: `line-height ${height.text} on ${selector} is below ${String(minimum)}, so lines of body text run together${cjk ? ' (CJK text needs a little more)' : ''}. Use at least ${String(minimum)}.`,
@@ -399,7 +415,8 @@ export function readability(
   // Line length: the column width over the body font size, in characters.
   const width = resolve('--content-width');
   const measured = width === undefined ? null : length(width);
-  if (measured && width !== undefined) {
+  // A percentage is a share of the container, which only a browser knows: not measured.
+  if (measured && measured.unit !== '%' && width !== undefined) {
     const ems =
       measured.unit === 'ch'
         ? measured.value / 2
@@ -412,6 +429,8 @@ export function readability(
     // The widest (or narrowest) column within range, in steps of half a rem.
     const rem = ((long ? bounds.max : bounds.min) / bounds.perEm) * bodyRem;
     const fixed = (long ? Math.floor(rem * 2) : Math.ceil(rem * 2)) / 2;
+    if (Number.isFinite(characters))
+      mark(READABILITY_LINE_LENGTH, main.path, { token: '--content-width' });
     if (Number.isFinite(characters) && (long || characters < bounds.min))
       issues.push({
         code: READABILITY_LINE_LENGTH,
@@ -429,6 +448,7 @@ export function readability(
 
   // A CJK blog needs a CJK font in the stack, or each reader's system picks one.
   const stack = resolve('--font-body');
+  if (cjk && stack !== undefined) mark(READABILITY_CJK_FONT, main.path, { token: '--font-body' });
   if (cjk && stack !== undefined && !hasCjkFamily(stack))
     issues.push({
       code: READABILITY_CJK_FONT,
@@ -440,10 +460,19 @@ export function readability(
       fix: { token: '--font-body', value: withCjkFamilies(stack, language) },
     });
 
-  return issues;
+  return { issues, checked: [...checked] };
 }
 
-const issueKey = (issue: ReadabilityIssue) =>
+/** The readability issues of a design: `readabilityReport` without what passed. */
+export const readability = (
+  stylesheets: readonly { path: string; css: string }[],
+  language: string,
+): ReadabilityIssue[] => readabilityReport(stylesheets, language).issues;
+
+/** What names one check, whatever its value: code, place and tokens. */
+export const readabilityKey = (
+  issue: Pick<ReadabilityIssue, 'code' | 'path' | 'selector' | 'token' | 'against'>,
+) =>
   [issue.code, issue.path, issue.selector ?? '', issue.token ?? '', issue.against ?? ''].join('\n');
 
 /** Issues in `after` that `before` did not have: what a change added. */
@@ -451,6 +480,6 @@ export function newReadabilityIssues(
   before: readonly ReadabilityIssue[],
   after: readonly ReadabilityIssue[],
 ): ReadabilityIssue[] {
-  const known = new Set(before.map(issueKey));
-  return after.filter((issue) => !known.has(issueKey(issue)));
+  const known = new Set(before.map(readabilityKey));
+  return after.filter((issue) => !known.has(readabilityKey(issue)));
 }

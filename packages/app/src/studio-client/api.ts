@@ -5,7 +5,7 @@ import type {
   Generation,
   GenerationScope,
   PreviewSessionView,
-  ReadabilityIssue,
+  ReadabilityReport,
   WorkspaceChange,
 } from '@vibelog/core';
 
@@ -69,7 +69,7 @@ export const api = {
       discard,
     }),
   readability: (id: string) =>
-    request<{ sequence: number; issues: ReadabilityIssue[] }>(`api/sessions/${id}/readability`),
+    request<ReadabilityReport & { sequence: number }>(`api/sessions/${id}/readability`),
   history: (id: string) => request<{ revisions: DesignRevision[] }>(`api/sessions/${id}/history`),
   diff: (id: string, revisionId: string) =>
     request<{ files: FileDiff[] }>(`api/sessions/${id}/revisions/${revisionId}/diff`),

@@ -269,7 +269,7 @@ export async function applyTransaction({
       renderer.readability(state.workspace, readability.language),
       renderer.readability(workspace, readability.language),
     ]);
-    const added = newReadabilityIssues(before, after).map((issue) =>
+    const added = newReadabilityIssues(before.issues, after.issues).map((issue) =>
       error(issue.code, issue.message, issue.path, { line: issue.line }),
     );
     if (added.length) return reject(false, [...diagnostics, ...added]);

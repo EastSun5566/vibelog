@@ -1,11 +1,10 @@
-import type { ReadabilityIssue } from '@vibelog/core';
+import type { ReadabilityIssue, ReadabilityReport as CoreReport } from '@vibelog/core';
 import { writeRootTokens } from '@vibelog/core/style';
 import { tokenContrast } from './style.js';
 
 /** The readability report of one sequence of the session (ADR-040). */
-export interface ReadabilityReport {
+export interface ReadabilityReport extends CoreReport {
   sequence: number;
-  issues: ReadabilityIssue[];
 }
 
 const TOKEN_LABEL: Readonly<Record<string, string>> = {
@@ -48,7 +47,10 @@ export function issueDetail(issue: ReadabilityIssue): string {
   }
 }
 
-/** Two reports name the same issue when its code, place and tokens match. */
+/**
+ * Two reports name the same issue when its code, place and tokens match: `readabilityKey` in
+ * core, kept equal by a test.
+ */
 export const issueKey = (issue: ReadabilityIssue) =>
   [issue.code, issue.path, issue.selector ?? '', issue.token ?? '', issue.against ?? ''].join('\n');
 
@@ -172,6 +174,24 @@ export function ReadabilityCard({
 }
 
 /**
+ * The issues a design had that are gone: fixed when their check still measures a passing value,
+ * unmeasured when the check can no longer read it (a token set to `color-mix()`, a size through
+ * `var()`), which is not a pass.
+ */
+export function readabilityOutcome(
+  before: readonly ReadabilityIssue[],
+  after: Pick<CoreReport, 'issues' | 'checked'>,
+): { fixed: ReadabilityIssue[]; unmeasured: ReadabilityIssue[] } {
+  const now = new Set(after.issues.map(issueKey));
+  const measured = new Set(after.checked);
+  const gone = before.filter((issue) => !now.has(issueKey(issue)));
+  return {
+    fixed: gone.filter((issue) => measured.has(issueKey(issue))),
+    unmeasured: gone.filter((issue) => !measured.has(issueKey(issue))),
+  };
+}
+
+/**
  * What a run did to readability (ADR-040): issues the design had before that are gone, and the
  * ones still there.
  */
@@ -181,7 +201,7 @@ export function ReadabilityChanges({
   css,
 }: {
   before: readonly ReadabilityIssue[];
-  after: readonly ReadabilityIssue[];
+  after: Pick<CoreReport, 'issues' | 'checked'>;
   /** The design's first stylesheet after the run, for the new contrast ratios. */
   css: string | undefined;
 }) {
@@ -194,9 +214,8 @@ export function ReadabilityChanges({
       ? `was ${issue.value}, now meets ${issue.target}`
       : `${issue.value} → ${ratio.toFixed(1)}:1`;
   };
-  const now = new Set(after.map(issueKey));
-  const fixed = before.filter((issue) => !now.has(issueKey(issue)));
-  if (!fixed.length && !after.length) return null;
+  const { fixed, unmeasured } = readabilityOutcome(before, after);
+  if (!fixed.length && !unmeasured.length && !after.issues.length) return null;
   return (
     <div className="studio-ai-readability">
       {fixed.length ? (
@@ -211,11 +230,24 @@ export function ReadabilityChanges({
           </ul>
         </>
       ) : null}
-      {after.length && before.length ? (
+      {unmeasured.length ? (
+        <>
+          <h4>No longer measured</h4>
+          <ul>
+            {unmeasured.map((issue) => (
+              <li key={issueKey(issue)}>
+                {issueLabel(issue)}: was {issue.value}; the new value cannot be checked without a
+                browser
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {after.issues.length && before.length ? (
         <>
           <h4>Still to fix</h4>
           <ul>
-            {after.map((issue) => (
+            {after.issues.map((issue) => (
               <li key={issueKey(issue)}>
                 {issueLabel(issue)}: {issueDetail(issue)}
               </li>

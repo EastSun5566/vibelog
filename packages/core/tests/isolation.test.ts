@@ -255,12 +255,14 @@ describe('renderer', () => {
 
   it('measures readability in a render process (ADR-040)', async () => {
     const design = await loadBundledDesign();
-    expect(await renderer.readability(design, 'zh-TW')).toEqual([]);
+    const clean = await renderer.readability(design, 'zh-TW');
+    expect(clean.issues).toEqual([]);
+    expect(clean.checked.length).toBeGreaterThan(0);
     const css = (design.files['styles/theme.css'] ?? '').replace(
       '--muted: #59636e',
       '--muted: #b0b0b0',
     );
-    const issues = await renderer.readability(
+    const { issues } = await renderer.readability(
       { ...design, files: { ...design.files, 'styles/theme.css': css } },
       'en',
     );

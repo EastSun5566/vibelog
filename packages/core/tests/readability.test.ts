@@ -8,6 +8,8 @@ import { createRenderer } from '../src/renderer/renderer.js';
 import {
   newReadabilityIssues,
   readability,
+  readabilityKey,
+  readabilityReport,
   READABILITY_CJK_FONT,
   READABILITY_CONTRAST,
   READABILITY_FONT_SIZE,
@@ -202,6 +204,47 @@ h1 { line-height: 1.1; }`;
     ).toContain(
       '--font-body: Inter, "Noto Sans JP", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif',
     );
+  });
+
+  it('leaves a column in percent to the browser', () => {
+    const { issues, checked } = readabilityReport(
+      [{ path: THEME, css: ROOT.replace('--content-width: 40rem', '--content-width: 90%') }],
+      'en',
+    );
+    expect(issues).toEqual([]);
+    expect(checked).not.toContain(
+      readabilityKey({ code: READABILITY_LINE_LENGTH, path: THEME, token: '--content-width' }),
+    );
+  });
+
+  it('lists every check it could measure, passing or not', () => {
+    const { checked } = readabilityReport(
+      [
+        {
+          path: THEME,
+          css: `${ROOT.replace('--accent: #075985', '--accent: color-mix(in srgb, red, blue)')}
+body { font-size: var(--size); line-height: 1.7; }
+.note { font-size: 0.8rem; }`,
+        },
+      ],
+      'zh-TW',
+    );
+    const key = (code: string, place: { selector?: string; token?: string; against?: string }) =>
+      readabilityKey({ code, path: THEME, ...place });
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        key(READABILITY_CONTRAST, { token: '--muted', against: '--surface' }),
+        key(READABILITY_FONT_SIZE, { selector: '.note' }),
+        key(READABILITY_LINE_HEIGHT, { selector: 'body' }),
+        key(READABILITY_LINE_LENGTH, { token: '--content-width' }),
+        key(READABILITY_CJK_FONT, { token: '--font-body' }),
+      ]),
+    );
+    // What cannot be decided is not measured: a mixed color, a size through a token.
+    expect(checked).not.toContain(
+      key(READABILITY_CONTRAST, { token: '--accent', against: '--background' }),
+    );
+    expect(checked).not.toContain(key(READABILITY_FONT_SIZE, { selector: 'body' }));
   });
 
   it('skips stylesheets it cannot parse', () => {
