@@ -4,12 +4,14 @@ import type {
   GenerationEvent,
   GenerationScope,
   PreviewSessionView,
+  ReadabilityIssue,
   Suggestion,
 } from '@vibelog/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api.js';
 import { applyFileDelta, draftLines, type ChangeDraft } from './drafts.js';
 import { PICK_LIMITS } from './protocol.js';
+import { ReadabilityChanges, type ReadabilityReport } from './Readability.js';
 import {
   designChanges,
   matchable,
@@ -52,6 +54,10 @@ export interface AiPanelProps {
   onClearScope?: () => void;
   /** Checks which changed rules reach the picked element. */
   match?: Matcher;
+  /** The design's readability report, refreshed after every sequence (ADR-040). */
+  readability?: ReadabilityReport | null;
+  /** The design's first stylesheet, where the readability tokens are. */
+  stylesheet?: string;
 }
 
 /**
@@ -150,6 +156,8 @@ export function AiPanel(props: AiPanelProps) {
     scope = null,
     onClearScope,
     match,
+    readability = null,
+    stylesheet,
   } = props;
   const [prompt, setPrompt] = useState('');
   const [generation, setGeneration] = useState<Generation | null>(null);
@@ -164,6 +172,8 @@ export function AiPanel(props: AiPanelProps) {
   const [problem, setProblem] = useState<string | null>(null);
   /** What the last run changed, rule by rule (ADR-039). */
   const [changed, setChanged] = useState<RunChanges | null>(null);
+  /** The readability issues the design had when the followed run started (ADR-040). */
+  const [readableBefore, setReadableBefore] = useState<ReadabilityIssue[] | null>(null);
   /** The files before the followed run, and the element it was about. */
   const before = useRef<{
     id: string;
@@ -448,10 +458,13 @@ export function AiPanel(props: AiPanelProps) {
     setProblem(null);
     setEnding(null);
     setChanged(null);
+    setReadableBefore(null);
     setBusy(true);
     try {
       newest.current = session.sequence;
       const files = session.files;
+      // The report of the design the run starts from: unsaved edits are discarded first.
+      const issuesBefore = readability?.sequence === session.sequence ? readability.issues : null;
       const { generation: started } = await api.generate(session.id, request, unsaved, scope);
       // Unsaved edits were discarded: the run starts from the saved design, read back here.
       before.current = {
@@ -459,6 +472,9 @@ export function AiPanel(props: AiPanelProps) {
         files: unsaved ? (await api.get(session.id)).session.files : files,
         scope: started.scope ?? null,
       };
+      setReadableBefore(
+        unsaved || !issuesBefore ? (await api.readability(session.id)).issues : issuesBefore,
+      );
       setGeneration(started);
       onRunning(true);
       follow(started.id);
@@ -657,6 +673,13 @@ export function AiPanel(props: AiPanelProps) {
           ) : null}
           {text ? <p className="studio-ai-text">{text}</p> : null}
           {changed && !running ? <Changes run={changed} /> : null}
+          {readableBefore && !running && readability?.sequence === session.sequence ? (
+            <ReadabilityChanges
+              before={readableBefore}
+              after={readability}
+              css={stylesheet === undefined ? undefined : session.files[stylesheet]}
+            />
+          ) : null}
           {keepable ? (
             <div className="studio-ai-actions">
               <span>The preview shows the AI’s last valid design.</span>

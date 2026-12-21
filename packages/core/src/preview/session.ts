@@ -10,6 +10,7 @@ import {
 import type { DesignWorkspace } from '../design/workspace.js';
 import { PLATFORM_CSS, PLATFORM_CSS_PATH, SYNTAX_CSS_PATH } from '../renderer/platform-css.js';
 import type { Renderer } from '../renderer/renderer.js';
+import type { ReadabilityReport } from '../security/readability.js';
 import { findRoute } from '../routes/manifest.js';
 import { DiagnosticError, type Diagnostic } from '../shared/diagnostics.js';
 import { ENGINE_VERSION } from '../version.js';
@@ -255,6 +256,8 @@ export interface PreviewService {
    * null when it does not pass; nothing is stored.
    */
   checkStyleDraft(sessionId: string, userId: string, css: string): Promise<{ css: string | null }>;
+  /** The readability report of the session's current design (ADR-040), at its sequence. */
+  readability(sessionId: string, userId: string): Promise<ReadabilityReport & { sequence: number }>;
   close(sessionId: string, userId: string): Promise<void>;
   /** Serves `path` (a site path, e.g. `/blog/x/`) of a preview, for `basePath` = `/s/<token>/<seq>`. */
   resolve(input: {
@@ -687,13 +690,15 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     applyGeneration(sessionId, generationId, input, request) {
       return locked(sessionId, async () => {
         const session = await held(sessionId, generationId);
+        const content = await contentOf(session.blogId, session.contentSnapshotId);
         const result = await applyTransaction({
           state: session.state,
           input,
           renderer,
-          content: await contentOf(session.blogId, session.contentSnapshotId),
+          content,
           siteUrl: options.siteUrl(session.blogId),
           writerText: { request },
+          readability: { language: content.site.language },
         });
         if (result.ok) await store(session, { ...session, ...advance(session, result.state) });
         return result;
@@ -785,6 +790,15 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     async history(sessionId, userId, { limit } = {}) {
       const session = await load(sessionId, userId);
       return designs.listRevisions(session.blogId, { limit });
+    },
+
+    async readability(sessionId, userId) {
+      const session = await load(sessionId, userId);
+      const content = await contentOf(session.blogId, session.contentSnapshotId);
+      return {
+        sequence: session.state.sequence,
+        ...(await renderer.readability(session.state.workspace, content.site.language)),
+      };
     },
 
     async checkStyleDraft(sessionId, userId, css) {

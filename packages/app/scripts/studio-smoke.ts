@@ -1119,6 +1119,156 @@ try {
     );
   });
 
+  /** Sets the accent to the page background in the Style panel: links that cannot be seen. */
+  const hideLinks = async () => {
+    await page.getByRole('tab', { name: 'Style' }).click();
+    const background = await studio
+      .preview()
+      .evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+      );
+    assert(/^#[0-9a-f]{6}$/u.test(background), `background ${background}`);
+    const before = await studio.sequence();
+    await page.locator('.style-custom-color input').fill(background);
+    await studio.nextPage(before);
+    return background;
+  };
+  const luminance = (hex: string) => {
+    const channels = [1, 3, 5].map((at) => {
+      const value = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+      return value <= 0.040_45 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * (channels[0] ?? 0) + 0.7152 * (channels[1] ?? 0) + 0.0722 * (channels[2] ?? 0);
+  };
+  /** The contrast of the links on the page background, as the preview has them. */
+  const linkContrast = async () => {
+    const [accent = '', ground = ''] = await studio.preview().evaluate(() => {
+      const root = getComputedStyle(document.documentElement);
+      return [
+        root.getPropertyValue('--accent').trim(),
+        root.getPropertyValue('--background').trim(),
+      ];
+    });
+    const [a, b] = [luminance(accent), luminance(ground)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+  const readability = page.locator('.studio-panel:not([hidden]) .readability');
+
+  await check('the readability card measures the design and fixes it in one click', async () => {
+    await hideLinks();
+    const item = readability.locator('li', { hasText: 'Links on the background' });
+    await item.waitFor({ timeout: 10_000 });
+    assert((await item.innerText()).includes('needs 3:1'), await item.innerText());
+    const before = await studio.sequence();
+    await item.getByRole('button', { name: 'Fix' }).click();
+    await studio.nextPage(before);
+    const ratio = await linkContrast();
+    assert(ratio >= 3, `link contrast after the fix: ${ratio.toFixed(2)}`);
+    await page.waitForSelector('.studio-panel:not([hidden]) .readability-ok', { timeout: 10_000 });
+    // A size in a rule needs judgment: Source or the AI, no fix.
+    await studio.append('\n.tiny-note { font-size: 9px; }');
+    await page.getByRole('tab', { name: 'Style' }).click();
+    const tiny = readability.locator('li', { hasText: 'Text size in .tiny-note' });
+    await tiny.waitFor({ timeout: 10_000 });
+    assert((await tiny.getByRole('button', { name: 'Fix' }).count()) === 0, 'a fix for a size');
+    await tiny.getByRole('button', { name: 'Open in Source' }).click();
+    await page.locator('.studio-editor .cm-content').waitFor();
+    await page.keyboard.press('Control+z');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page.waitForFunction(
+      () => document.querySelector('.studio-status')?.textContent === 'Saved',
+    );
+  });
+
+  await check(
+    'an AI change that hurts readability is refused; what it fixes is listed',
+    async () => {
+      const THEME = 'styles/theme.css';
+      const background = await hideLinks();
+      await page.getByRole('button', { name: 'Save' }).click();
+      await page.waitForFunction(
+        () => document.querySelector('.studio-status')?.textContent === 'Saved',
+      );
+      let request = '';
+      let original = '';
+      const write = (context: TranscriptContext, content: string, text: string) =>
+        fauxAssistantMessage(
+          [
+            fauxText(text),
+            fauxToolCall('apply_changes', {
+              expectedSequence: currentSequence(context),
+              patch: formatPatch([{ type: 'write', path: THEME, content }]),
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        );
+      script = () =>
+        scriptedAgentModel([
+          (context) => {
+            const first = context.messages.find((message) => message.role === 'user');
+            request = typeof first?.content === 'string' ? first.content : '';
+            return fauxAssistantMessage(
+              [fauxText('Reading the styles.'), fauxToolCall('read_file', { path: THEME })],
+              { stopReason: 'toolUse' },
+            );
+          },
+          (context) => {
+            const read = lastToolResult(context);
+            original = typeof read?.content === 'string' ? read.content : '';
+            // Secondary text the color of the page: refused.
+            return write(
+              context,
+              original.replace(/--muted:\s*[^;]+;/u, `--muted: ${background};`),
+              'Quieter dates.',
+            );
+          },
+          (context) => {
+            const text = /--text:\s*([^;]+);/u.exec(original)?.[1] ?? '#000000';
+            return write(
+              context,
+              original.replace(/--accent:\s*[^;]+;/u, `--accent: ${text};`),
+              'Links you can see.',
+            );
+          },
+          fauxAssistantMessage('Links stand out again.'),
+        ]);
+      await generate('Make it easier to read');
+      // The run before this one also shows as completed until this one starts: wait for it.
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('.studio-ai-text')
+            ?.textContent?.includes('Links stand out again') === true,
+        undefined,
+        { timeout: 30_000 },
+      );
+      await page.waitForSelector('.studio-ai-run[data-status="completed"]', { timeout: 30_000 });
+      assert(
+        request.includes('Readability problems the design already has:') &&
+          request.includes('--accent on --background'),
+        `request: ${request.slice(0, 400)}`,
+      );
+      // The change that hid the dates was refused; the panel lists this run's activity.
+      await page.waitForSelector('.studio-ai-activity > li[data-state="failed"]', {
+        timeout: 30_000,
+      });
+      const summary = page.locator('.studio-ai-readability');
+      await summary.waitFor({ timeout: 10_000 });
+      const listed = await summary.innerText();
+      assert(
+        listed.includes('Readability fixed') &&
+          /Links on the background: 1\.0:1 → \d+\.\d:1/u.test(listed),
+        `summary: ${listed}`,
+      );
+      assert(!listed.includes('Secondary text'), `summary: ${listed}`);
+      assert((await linkContrast()) >= 3, 'links still hidden');
+      await page.waitForFunction(
+        () => document.querySelector('.studio-status')?.textContent === 'Saved',
+      );
+      await page.getByRole('tab', { name: 'Style' }).click();
+    },
+  );
+
   await check('no errors in the Studio page', () => {
     assert(studio.errors.length === 0, studio.errors.join('; '));
     return Promise.resolve();

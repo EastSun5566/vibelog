@@ -253,6 +253,25 @@ describe('renderer', () => {
     ]);
   });
 
+  it('measures readability in a render process (ADR-040)', async () => {
+    const design = await loadBundledDesign();
+    const clean = await renderer.readability(design, 'zh-TW');
+    expect(clean.issues).toEqual([]);
+    expect(clean.checked.length).toBeGreaterThan(0);
+    const css = (design.files['styles/theme.css'] ?? '').replace(
+      '--muted: #59636e',
+      '--muted: #b0b0b0',
+    );
+    const { issues } = await renderer.readability(
+      { ...design, files: { ...design.files, 'styles/theme.css': css } },
+      'en',
+    );
+    expect(issues.map((issue) => [issue.code, issue.token])).toEqual([
+      ['readability.contrast', '--muted'],
+      ['readability.contrast', '--muted'],
+    ]);
+  });
+
   it('quotes the offending tag for markup problems', async () => {
     const diagnostics = await failure(
       renderer.renderPage({

@@ -1,6 +1,5 @@
 import * as csstree from 'css-tree';
 import { warning, type Diagnostic } from '../shared/diagnostics.js';
-import { colorOf, contrast } from './code-blocks.js';
 
 /**
  * The design token contract: the custom properties that the Studio's Style panel reads and writes.
@@ -30,14 +29,9 @@ export const DESIGN_TOKENS: readonly DesignToken[] = [
 export const TOKEN_MISSING = 'css.token-missing';
 export const TOKEN_UNUSED = 'css.token-unused';
 export const TOKEN_LITERAL_COLOR = 'css.token-literal-color';
-export const TOKEN_CONTRAST = 'css.token-contrast';
 
 /** Token problems that a change must not introduce. */
 export const TOKEN_REGRESSIONS: readonly string[] = [TOKEN_MISSING, TOKEN_UNUSED];
-
-const MIN_TEXT_CONTRAST = 4.5;
-/** The Style panel warns below this for the accent, so the check agrees with it. */
-const MIN_ACCENT_CONTRAST = 3;
 
 /** Properties whose value is a color, where a literal bypasses the palette. */
 const COLOR_PROPERTY =
@@ -178,26 +172,5 @@ export function checkDesignTokens(
     );
   }
 
-  const color = (name: string) => {
-    const value = tokens.get(name);
-    return value === undefined ? null : colorOf(value, tokens);
-  };
-  const background = color('--background');
-  for (const [name, minimum, use] of [
-    ['--text', MIN_TEXT_CONTRAST, 'text'],
-    ['--accent', MIN_ACCENT_CONTRAST, 'links'],
-  ] as const) {
-    const foreground = color(name);
-    if (!background || !foreground) continue;
-    const ratio = contrast(foreground, background);
-    if (ratio >= minimum) continue;
-    diagnostics.push(
-      warning(
-        TOKEN_CONTRAST,
-        `${name} on --background has a contrast of ${ratio.toFixed(1)}:1, below ${String(minimum)}:1, so ${use} are hard to read.`,
-        main.path,
-      ),
-    );
-  }
   return diagnostics;
 }

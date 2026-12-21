@@ -319,6 +319,13 @@ export function createStudioApp(
     );
   });
 
+  // What can be read from the design's CSS about how readable it is (ADR-040).
+  app.get('/api/sessions/:id/readability', (c) =>
+    attempt(c, async () =>
+      c.json(await service.readability(c.req.param('id'), c.get('user').userId)),
+    ),
+  );
+
   app.get('/api/sessions/:id/history', (c) =>
     attempt(c, async () =>
       c.json({

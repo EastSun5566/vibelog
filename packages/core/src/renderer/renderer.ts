@@ -5,6 +5,7 @@ import { DiagnosticError, onRoute, type Diagnostic } from '../shared/diagnostics
 import { sha256 } from '../shared/hash.js';
 import type { CompileResult, DesignSummary } from './compile-design.js';
 import { createTemplateContext } from './context.js';
+import type { ReadabilityReport } from '../security/readability.js';
 import type { WriterTextEntry } from '../security/writer-text.js';
 import { createJobRunner, type DesignJob, type DesignJobResult } from './design-jobs.js';
 import {
@@ -62,6 +63,11 @@ export interface Renderer {
   checkStylesheet(css: string): Promise<{ css: string | null; diagnostics: Diagnostic[] }>;
   /** Where the design puts words on the page the writer may not have written (ADR-035). */
   writerText(design: DesignWorkspace): Promise<WriterTextEntry[]>;
+  /**
+   * The design's readability report for a blog in `language` (ADR-040); empty for a design that
+   * does not compile. Cached by workspace and language.
+   */
+  readability(design: DesignWorkspace, language: string): Promise<ReadabilityReport>;
   stats(): RendererStats;
   close(): Promise<void>;
 }
@@ -126,6 +132,7 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
 
   const designs = new Lru<Promise<CompileResult<DesignSummary>>>(options.designCacheEntries ?? 32);
   const routes = new Lru<RouteManifest>(8);
+  const readable = new Lru<Promise<ReadabilityReport>>(32);
   const pages = new Lru<RenderPageResult>(
     options.pageCacheBytes ?? 64 * 1024 * 1024,
     (page) => page.html.length * 2,
@@ -214,6 +221,24 @@ export function createRenderer(options: RendererOptions = {}): Renderer {
       if (!result.ok || !('writerText' in result))
         throw new Error('Render process answered a writer-text job with another result');
       return result.writerText;
+    },
+    readability(design, language) {
+      const hash = workspaceHash(design);
+      const key = `${hash}\n${language}`;
+      const cached = readable.get(key);
+      if (cached) return cached;
+      const pending = run({ kind: 'readability', hash, files: design.files, language }).then(
+        (result) => {
+          if (!result.ok || !('readability' in result))
+            throw new Error('Render process answered a readability job with another result');
+          return result.readability;
+        },
+      );
+      pending.catch(() => {
+        readable.delete(key);
+      });
+      readable.set(key, pending);
+      return pending;
     },
     stats() {
       return { ...stats, cachedPageBytes: pages.size };

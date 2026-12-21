@@ -9,6 +9,7 @@ import {
   directionValues,
   FONTS,
   NEUTRALS,
+  PREVIOUS_FONT_STACKS,
   THEMES,
   writeRootTokens,
   type BlogDirection,
@@ -93,14 +94,19 @@ export function readStyle(css: string): StyleState | null {
   const values = read(css);
   if (!values || REQUIRED_TOKENS.some((name) => values[name] === undefined)) return null;
   const mode: Mode = normalize(values['color-scheme']).startsWith('dark') ? 'dark' : 'light';
+  const body = normalize(values['--font-body']);
   const font =
     (Object.keys(FONTS) as FontKey[]).find(
-      (key) => normalize(FONTS[key].stack) === normalize(values['--font-body']),
+      (key) =>
+        normalize(FONTS[key].stack) === body ||
+        PREVIOUS_FONT_STACKS[key]?.some((stack) => normalize(stack) === body),
     ) ?? null;
+  // A stack the font had before counts as the font, for the theme too.
+  const current = font ? { ...values, '--font-body': FONTS[font].stack } : values;
   const theme =
     THEMES.find((item) =>
       (Object.entries(item.values) as [Property, string][]).every(([name, value]) =>
-        sameColor(values[name], value),
+        sameColor(current[name], value),
       ),
     )?.key ?? null;
   return { mode, accent: values['--accent'] ?? '', font, theme, values };
@@ -151,6 +157,12 @@ export function contrast(left: string, right: string): number | null {
   const b = luminance(right.trim());
   if (a === null || b === null) return null;
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/** The contrast of one token on another in the stylesheet's `:root`, when both are #rrggbb. */
+export function tokenContrast(css: string, token: string, against: string): number | null {
+  const values = read(css) as Record<string, string | undefined> | null;
+  return contrast(values?.[token] ?? '', values?.[against] ?? '');
 }
 
 /**
