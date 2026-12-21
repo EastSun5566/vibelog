@@ -155,6 +155,8 @@ export interface BlogDnaNote {
 
 /** A starting look read from the writer's notes: a curated theme and a column width. */
 export interface BlogDna {
+  /** The rule that decided it. */
+  basis: 'code' | 'images' | 'long' | 'default';
   /** A key of `THEMES`. */
   theme: string;
   /** A value for `--content-width`, or null to keep the default. */
@@ -171,42 +173,116 @@ export function blogDna(input: { profile: SourceProfile; language: string }): Bl
   const { profile } = input;
   if (profile.codeUsage === 'frequent')
     return {
+      basis: 'code',
       theme: 'classic',
       contentWidth: WIDE_CONTENT_WIDTH,
       notes: [{ saw: 'Code in most posts', chose: 'a sans font and a wider column for code' }],
     };
   if (profile.imageUsage === 'frequent')
     return {
+      basis: 'images',
       theme: 'classic',
       contentWidth: WIDE_CONTENT_WIDTH,
       notes: [{ saw: 'Images in most posts', chose: 'a wider column for pictures' }],
     };
   if (profile.averageLength === 'long')
     return {
+      basis: 'long',
       theme: 'paper',
       contentWidth: null,
       notes: [{ saw: 'Long reads', chose: 'a warm paper look with a serif font' }],
     };
-  return { theme: 'classic', contentWidth: null, notes: [] };
+  return { basis: 'default', theme: 'classic', contentWidth: null, notes: [] };
+}
+
+/** One of the starting looks offered side by side (ADR-037): a curated theme at a column width. */
+export interface BlogDirection {
+  /** The theme's key, unique among the directions offered together. */
+  key: string;
+  label: string;
+  /** A value for `--content-width`, or null to keep the default. */
+  contentWidth: string | null;
+  /** What sets it apart, in plain words: typeface, light or dark, and tone. */
+  traits: string[];
+  /** The direction the writer's notes suggest. */
+  suggested: boolean;
+}
+
+/** A word for each theme's tone, beside its typeface and light or dark. */
+const THEME_TONES: Readonly<Record<string, string>> = {
+  classic: 'Cool',
+  paper: 'Warm',
+  forest: 'Earthy',
+  night: 'Calm',
+  terminal: 'Code-like',
+};
+
+/** The typeface, light or dark, and tone of a theme. */
+export function themeTraits(theme: Theme): string[] {
+  const font = (Object.keys(FONTS) as FontKey[]).find(
+    (key) => FONTS[key].stack === theme.values['--font-body'],
+  );
+  const tone = THEME_TONES[theme.key];
+  return [
+    ...(font ? [FONTS[font].label] : []),
+    theme.values['color-scheme']?.startsWith('dark') ? 'Dark' : 'Light',
+    ...(tone ? [tone] : []),
+  ];
+}
+
+/** The other two directions for each rule: apart in typeface, in light or dark, and in tone. */
+const ALTERNATIVES: Readonly<Record<BlogDna['basis'], readonly [string, string]>> = {
+  code: ['terminal', 'paper'],
+  images: ['paper', 'night'],
+  long: ['classic', 'night'],
+  default: ['paper', 'night'],
+};
+
+/**
+ * Three starting looks: the one the notes suggest first, then two that differ from it. All
+ * keep the suggested column width, which follows the content rather than the taste.
+ */
+export function blogDirections(dna: BlogDna): BlogDirection[] {
+  return [dna.theme, ...ALTERNATIVES[dna.basis]]
+    .flatMap((key) => THEMES.filter((item) => item.key === key))
+    .map((theme, index) => ({
+      key: theme.key,
+      label: theme.label,
+      contentWidth: dna.contentWidth,
+      traits: themeTraits(theme),
+      suggested: index === 0,
+    }));
+}
+
+/** The `:root` values of a theme at a column width. */
+function lookValues(themeKey: string, contentWidth: string | null): RootValues {
+  const theme = THEMES.find((item) => item.key === themeKey) ?? THEMES[0];
+  return {
+    ...theme?.values,
+    '--content-width': contentWidth ?? DEFAULT_CONTENT_WIDTH,
+  };
 }
 
 /** The `:root` values a Blog DNA sets: its theme's, and the column width. */
-export function blogDnaValues(dna: BlogDna): RootValues {
-  const theme = THEMES.find((item) => item.key === dna.theme) ?? THEMES[0];
-  return {
-    ...theme?.values,
-    '--content-width': dna.contentWidth ?? DEFAULT_CONTENT_WIDTH,
-  };
+export const blogDnaValues = (dna: BlogDna): RootValues => lookValues(dna.theme, dna.contentWidth);
+
+/** The `:root` values a direction sets: its theme's, and the column width. */
+export const directionValues = (direction: BlogDirection): RootValues =>
+  lookValues(direction.key, direction.contentWidth);
+
+function writeLook(design: DesignWorkspace, values: RootValues): DesignWorkspace {
+  const path = stylesheetOf(design.files);
+  const css = design.files[path];
+  if (css === undefined) return design;
+  const next = writeRootTokens(css, values);
+  return next === css ? design : { ...design, files: { ...design.files, [path]: next } };
 }
 
 /** The design with the Blog DNA's look in its main stylesheet; unchanged when it has no notes. */
 export function applyBlogDna(design: DesignWorkspace, dna: BlogDna): DesignWorkspace {
-  if (!dna.notes.length) return design;
-  const path = stylesheetOf(design.files);
-  const css = design.files[path];
-  if (css === undefined) return design;
-  return {
-    ...design,
-    files: { ...design.files, [path]: writeRootTokens(css, blogDnaValues(dna)) },
-  };
+  return dna.notes.length ? writeLook(design, blogDnaValues(dna)) : design;
 }
+
+/** The design with a direction's look in its main stylesheet. */
+export const applyDirection = (design: DesignWorkspace, direction: BlogDirection) =>
+  writeLook(design, directionValues(direction));

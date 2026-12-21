@@ -401,11 +401,14 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page.locator('.studio-status')).toHaveText('Saved', { timeout: 60_000 });
   // The Style tab reads the default design's variables as the Classic theme.
   await page.getByRole('tab', { name: 'Style' }).click();
-  await expect(page.getByRole('button', { name: 'Classic' })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: 'Classic', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
-  await expect(page.getByRole('button', { name: 'Sans' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Sans', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   const previewFrame = page.locator('iframe[title="Preview"]');
   await expect
     .poll(() => previewFrame.getAttribute('src'), { timeout: 30_000 })

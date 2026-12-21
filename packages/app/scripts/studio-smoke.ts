@@ -826,7 +826,7 @@ try {
     },
   );
 
-  await check('the Style panel offers the look the notes suggest, and the default', async () => {
+  await check('the Style panel offers three starting directions, and the default', async () => {
     const token = () =>
       studio
         .preview()
@@ -836,19 +836,50 @@ try {
     await page.getByRole('tab', { name: 'Style' }).click();
     const card = page.locator('.style-dna');
     assert((await card.innerText()).includes('Long reads'), await card.innerText());
+    const directions = card.locator('.style-directions button');
+    assert((await directions.count()) === 3, `directions: ${String(await directions.count())}`);
+    const paper = directions.filter({ hasText: 'Paper' });
+    assert((await paper.innerText()).includes('Suggested'), await paper.innerText());
     let before = await studio.sequence();
-    await card.getByRole('button', { name: 'Use these' }).click();
+    await paper.click();
     await studio.nextPage(before);
     assert((await token()) === '#fbf8f3', `suggested: ${await token()}`);
     assert(
-      (await card.getByRole('button', { name: 'Use these' }).getAttribute('aria-pressed')) ===
-        'true',
+      (await paper.getAttribute('aria-pressed')) === 'true',
       'the suggestion is not shown as applied',
     );
+    before = await studio.sequence();
+    await directions.filter({ hasText: 'Night' }).click();
+    await studio.nextPage(before);
+    assert((await token()) === '#16181d', `night: ${await token()}`);
     before = await studio.sequence();
     await card.getByRole('button', { name: 'Default look' }).click();
     await studio.nextPage(before);
     assert((await token()) === '#ffffff', `default: ${await token()}`);
+  });
+
+  await check('Shuffle all and the dice change the look', async () => {
+    const look = () =>
+      studio.preview().evaluate(() => {
+        const root = getComputedStyle(document.documentElement);
+        return ['--background', '--accent', '--font-body']
+          .map((name) => root.getPropertyValue(name).trim())
+          .join(' | ');
+      });
+    const start = await look();
+    let before = await studio.sequence();
+    await page.getByRole('button', { name: 'Shuffle all' }).click();
+    await studio.nextPage(before);
+    const shuffled = await look();
+    assert(shuffled !== start, `shuffle kept ${shuffled}`);
+    before = await studio.sequence();
+    await page.getByRole('button', { name: 'Random typeface' }).click();
+    await studio.nextPage(before);
+    const rolled = await look();
+    assert(
+      rolled.split(' | ')[2] !== shuffled.split(' | ')[2],
+      `typeface kept: ${rolled.split(' | ')[2] ?? ''}`,
+    );
   });
 
   await check('no errors in the Studio page', () => {

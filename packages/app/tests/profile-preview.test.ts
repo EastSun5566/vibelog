@@ -1,6 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ContentSourceName, HackMdSourceError } from '@vibelog/core';
+import {
+  blogDirections,
+  blogDna,
+  ContentSourceName,
+  HackMdSourceError,
+  THEMES,
+} from '@vibelog/core';
 import type { ContentSource } from '@vibelog/core';
 import { createRenderer } from '@vibelog/core';
 import { Hono } from 'hono';
@@ -206,6 +212,45 @@ describe('preview builds', () => {
     expect(css).toMatch(/--content-width:\s*52rem/u);
   });
 
+  it('keeps the latest posts for the starting-look cards (ADR-037)', async () => {
+    const { store, artifacts } = setup(record());
+    const post = (id: string, date: string) => ({
+      ...posts[0],
+      id,
+      slug: `post-${id}`,
+      title: `Post ${id}`,
+      date,
+    });
+    const executor = new ProfilePreviewExecutor(
+      store as unknown as ProfilePreviewStore,
+      artifacts as unknown as ArtifactStore,
+      config,
+      {
+        contentSource: () =>
+          source(() =>
+            Promise.resolve({
+              posts: [
+                post('1', '2026-09-01T00:00:00.000Z'),
+                post('2', '2026-11-01T00:00:00.000Z'),
+                post('3', '2026-10-01T00:00:00.000Z'),
+              ],
+            }),
+          ),
+        renderer,
+      },
+    );
+    await executor.execute('preview');
+    expect(store.complete).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        samplePosts: [
+          { title: 'Post 2', publishedAt: expect.stringMatching(/^2026-11-01/u) as unknown },
+          { title: 'Post 3', publishedAt: expect.stringMatching(/^2026-10-01/u) as unknown },
+        ],
+      }),
+    );
+  });
+
   it('records the public reason and drops partial uploads when HackMD fails', async () => {
     const lease = record();
     const { store, artifacts } = setup(lease);
@@ -282,7 +327,10 @@ describe('hackmdNameFromInput', () => {
 });
 
 describe('the preview page', () => {
-  const page = async (styleNotes?: { saw: string; chose: string }[]) =>
+  const page = async (
+    styleNotes?: { saw: string; chose: string }[],
+    looks?: Parameters<typeof profilePreviewPage>[0]['looks'],
+  ) =>
     (
       await new Hono()
         .get('/', (c) =>
@@ -293,6 +341,7 @@ describe('the preview page', () => {
               frameUrl: 'https://try.example/',
               claimUrl: '/@alice/edit',
               ...(styleNotes ? { styleNotes } : {}),
+              ...(looks ? { looks } : {}),
             }),
           ),
         )
@@ -307,5 +356,68 @@ describe('the preview page', () => {
     );
     expect(await page([])).not.toContain('Styled from these notes');
     expect(await page()).not.toContain('Styled from these notes');
+  });
+
+  it('draws three starting looks with the writer’s own titles (ADR-037)', async () => {
+    const directions = blogDirections(
+      blogDna({
+        profile: {
+          postCount: 3,
+          tagCount: 1,
+          averageLength: 'medium',
+          codeUsage: 'frequent',
+          imageUsage: 'none',
+          mathUsage: 'none',
+        },
+        language: 'en',
+      }),
+    );
+    const html = await page(undefined, {
+      blogTitle: 'Alice <Tea>',
+      posts: [{ title: 'Brewing notes', publishedAt: '2026-11-01T00:00:00.000Z' }],
+      directions,
+      picked: 'terminal',
+      fromNotes: true,
+    });
+    expect(html).toContain('Choose a starting look');
+    expect(html.match(/class="look-choice"/gu)).toHaveLength(3);
+    expect(html).toContain('Alice &lt;Tea&gt;');
+    expect(html).toContain('Brewing notes');
+    expect(html).toContain('Nov 1, 2026');
+    expect(html).toContain('data-look="terminal"');
+    expect(html).toMatch(/href="\/@alice\?look=terminal"[^>]*aria-current="true"/u);
+    expect(html.match(/aria-current="true"/gu)).toHaveLength(1);
+    expect(html).toContain(
+      '<strong>Classic</strong> · Sans, Light, Cool<span> · Suggested from your notes</span>',
+    );
+    expect(await page()).not.toContain('Choose a starting look');
+    const plain = await page(undefined, {
+      blogTitle: 'Alice',
+      posts: [],
+      directions,
+      fromNotes: false,
+    });
+    expect(plain).toContain('<span> · Default</span>');
+    expect(plain).not.toContain('Suggested from your notes');
+  });
+});
+
+describe('the look cards in app.css', () => {
+  it('use the colors and typeface of every curated theme', () => {
+    const css = readFileSync(join(import.meta.dirname, '../src/styles/app.css'), 'utf8');
+    for (const theme of THEMES) {
+      const rule = new RegExp(`\\.look\\[data-look="${theme.key}"\\] \\{([^}]*)\\}`, 'u').exec(
+        css,
+      )?.[1];
+      expect(rule, theme.key).toBeDefined();
+      const value = (name: string) =>
+        new RegExp(`--look-${name}:\\s*([^;]+);`, 'u').exec(rule ?? '')?.[1]?.trim();
+      expect(value('bg')).toBe(theme.values['--background']);
+      expect(value('text')).toBe(theme.values['--text']);
+      expect(value('muted')).toBe(theme.values['--muted']);
+      expect(value('border')).toBe(theme.values['--border']);
+      expect(value('accent')).toBe(theme.values['--accent']);
+      expect(value('font')).toBe(theme.values['--font-body']);
+    }
   });
 });
