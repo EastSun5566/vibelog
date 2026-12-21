@@ -679,3 +679,49 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   workspace's core and the CLI validates through the server, but the published `@vibelog/core`
   2.0.0 refuses a manifest with `knobs` (its schema is strict) until a core release that this
   change does not publish.
+
+## ADR-039: Pick an element in the preview to scope the controls and the AI
+
+- **Context**: A writer could name a part of the page only in words ("the post title"), and the
+  Style panel showed every control at once. The UX research found "select, then act" in v0,
+  Bolt, Lovable and Figma Make, and users preferring direct manipulation for local edits. The
+  preview frame is sandboxed with an opaque origin, so its runtime cannot read the stylesheets'
+  `cssRules`.
+- **Decision**:
+  - A "Select" toggle in the preview bar sends `vibe:pick`. In pick mode the runtime outlines the
+    element under the pointer (a `div[data-vibe-pick]` styled by an adopted sheet) and captures
+    the click, so links do not navigate; Esc ends pick mode. A click answers `vibe:picked` with a
+    selector path (steps of `tag.class:nth-of-type(n)` from the nearest `id` or `<body>`, without
+    the classes when that passes 512 characters; an element too deep even then is not picked), a kind and label read from the platform's markup ("Page title",
+    "Heading in a post", "Code block", "Link"…), and the start of its text. The Studio validates
+    every field (`readFrameMessage`) and shows them only as text.
+  - The Studio parses every stylesheet with the CSS editor's parser (`rules.ts`: selectors,
+    at-rule context, `var()` tokens, lines; a nested rule is written out against its parent, `&`
+    as `:is(parent)`) and sends `vibe:match {id, target, selectors}`; the
+    frame finds the element, keeps it outlined and answers the indexes of the selectors it
+    matches, and of those only an ancestor matches, after stripping pseudo-elements and states
+    such as `:hover` outside parentheses; inside them a state counts as not active, so
+    `a:not(:hover)` matches a link at rest wherever the pointer is. A match waits for the page of the current design on its own route, and is dropped
+    when another route loads or the selection is cleared; the selection is matched again after
+    each preview update on the same route, and a new route clears it.
+  - A card at the top of the Style panel shows the element, the knobs (ADR-038) whose token its
+    rules read, links to the base controls it follows (accent, typeface, theme), its rules with a
+    link to their line in Source, and "Ask AI about this element". Rules for `*` are left out.
+  - A scoped AI request carries `{route, target, label, text, selectors}` (at most 24 of the
+    element's own selectors), validated by the API and stored on the generation (jsonb, no
+    migration). The request gains a section naming the element and its rules and asking to keep
+    the change to it; the system prompt says a selected element limits the request.
+  - After every run the AI panel lists what changed, rule by rule (`designChanges`), with changed
+    `:root` tokens ("affects the whole design") and changed templates. For a scoped run it matches
+    the changed selectors against the element and marks each rule "this element", "a parent" or
+    "outside your selection"; `*` rules read "every element", and a selector the frame does not
+    match (over its limits) "not checked".
+  - Leaving the Studio with unsaved changes asks first (`beforeunload`).
+- **Why prompt and check, not enforcement**: a validator cannot tell a needed shared change from a
+  stray one, and refusing a run costs the writer more than Undo. The list makes a stray change
+  visible.
+- **Limits**: no map from elements to Liquid source; `matches()` ignores states such as hover and
+  focus, and "a parent" is approximate, since not every property inherits; the selector path can
+  stop matching after a structural change (the card then says so); the AI's scope is advisory;
+  "What changed" is not shown for a run the page reattached to after a reload. The published
+  `@vibelog/core` 2.0.0 has no scope; the app uses the workspace's core.

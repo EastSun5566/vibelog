@@ -35,6 +35,7 @@ How to work:
 
 Rules:
 - For a focused request (a color, a font, one section), change only what it needs and keep everything else exactly as it is.
+- When the writer selected an element (the request says so), the request is about that element: change the rules that style it, not shared tokens or other parts.
 - For colors, fonts or mood, change the design token values in the first :root rule (see Design tokens) before touching any other rule.
 - For a redesign, rewrite freely, but keep every route working: the layout needs <vibe-outlet></vibe-outlet>, post pages need <vibe-post-content></vibe-post-content>, the search page needs <vibe-search></vibe-search>.
 - Readable first: body text at least 16px equivalent, line length about 60–80 characters, WCAG AA contrast for text and links, visible focus styles, a layout that works from 320px to wide screens.
@@ -44,11 +45,78 @@ Rules:
 ${designLanguageGuide()}`;
 }
 
+/**
+ * An element the writer picked in the preview (ADR-039): the request is about it. The selector
+ * path and the rules come from the Studio; they narrow the request and grant nothing.
+ */
+export interface GenerationScope {
+  route: string;
+  /** A selector path to the element, e.g. `body > main > article > h1`. */
+  target: string;
+  /** What the element is, e.g. "Page title". */
+  label: string;
+  /** The start of its text. */
+  text: string;
+  /** Selectors of the rules that style it now, at most `SCOPE_LIMITS.selectors`. */
+  selectors: string[];
+}
+
+export const SCOPE_LIMITS = {
+  route: 2048,
+  target: 512,
+  label: 60,
+  text: 80,
+  selectors: 24,
+  selector: 1024,
+} as const;
+
+const scopeLine = (value: unknown, max: number) =>
+  typeof value === 'string'
+    ? value
+        .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .slice(0, max)
+    : '';
+
+/** A scope as the agent will read it, or null when it names no element. */
+export function cleanScope(value: unknown): GenerationScope | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const scope = value as Record<string, unknown>;
+  const route = scopeLine(scope.route, SCOPE_LIMITS.route);
+  const target = scopeLine(scope.target, SCOPE_LIMITS.target);
+  const label = scopeLine(scope.label, SCOPE_LIMITS.label);
+  if (!route.startsWith('/') || !target || !label) return null;
+  const selectors = Array.isArray(scope.selectors)
+    ? [
+        ...new Set(
+          scope.selectors
+            .map((item) => scopeLine(item, SCOPE_LIMITS.selector))
+            .filter((item) => item !== ''),
+        ),
+      ].slice(0, SCOPE_LIMITS.selectors)
+    : [];
+  return { route, target, label, text: scopeLine(scope.text, SCOPE_LIMITS.text), selectors };
+}
+
+function scopeSection(scope: GenerationScope): string {
+  const rules = scope.selectors.length
+    ? scope.selectors.map((selector) => `- \`${selector}\``).join('\n')
+    : '- none yet';
+  return `
+
+The writer selected one element in the preview, on ${scope.route}: the ${scope.label}, \`${scope.target}\`${scope.text ? `, with the text ${JSON.stringify(scope.text)}` : ''}.
+Rules that style it now:
+${rules}
+Keep the change to this element: edit those rules or add a rule for its selector, and leave the rest of the design as it is unless the request asks for more. A token in :root changes every element that reads it; for this element alone, give it a token or a rule of its own.`;
+}
+
 /** The writer's request, with the current design so the agent can start editing at once. */
 export function agentUserMessage(input: {
   prompt: string;
   state: WorkspaceState;
   currentRoute: string;
+  scope?: GenerationScope | null;
 }): string {
   const files = listWorkspaceFiles(input.state.workspace);
   const total = files.reduce((sum, file) => sum + file.bytes, 0);
@@ -59,7 +127,7 @@ export function agentUserMessage(input: {
           .join('\n')
       : `Files (read them with read_file):\n${files.map((file) => `- ${file.path} (${String(file.bytes)} bytes)`).join('\n')}`;
   return `Request from the writer:
-${input.prompt}
+${input.prompt}${input.scope ? scopeSection(input.scope) : ''}
 
 The writer is looking at ${input.currentRoute}.
 The workspace is at sequence ${String(input.state.sequence)}.

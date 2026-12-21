@@ -24,8 +24,14 @@ export type { AiProviderFailureKind } from './providers.js';
 export type { AgentModel } from './model.js';
 export { contentProfile, routeContext } from './profile.js';
 export type { ContentProfile } from './profile.js';
-export { agentSystemPrompt, agentUserMessage, DEFAULT_AGENT_BUDGETS } from './prompt.js';
-export type { AgentBudgets } from './prompt.js';
+export {
+  agentSystemPrompt,
+  agentUserMessage,
+  cleanScope,
+  DEFAULT_AGENT_BUDGETS,
+  SCOPE_LIMITS,
+} from './prompt.js';
+export type { AgentBudgets, GenerationScope } from './prompt.js';
 export {
   AGENT_TOOLS,
   cleanSuggestions,

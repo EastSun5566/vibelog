@@ -895,6 +895,206 @@ try {
     assert(shown === '4.4rem', `shown ${shown}`);
   });
 
+  // ---- Selecting an element in the preview (ADR-039). ----
+  const selectButton = page.getByRole('button', { name: 'Select', exact: true });
+  const card = page.locator('.studio-panel:not([hidden]) .selection');
+  /** Turns pick mode on and clicks an element of the preview. */
+  const pick = async (selector: string) => {
+    await selectButton.click();
+    assert((await selectButton.getAttribute('aria-pressed')) === 'true', 'pick mode not on');
+    await studio.preview().locator(selector).first().click();
+    await page.waitForFunction(
+      () => document.querySelector('.selection-rules, .selection .studio-empty') !== null,
+    );
+  };
+
+  await check('picking an element shows what styles it, with its own controls', async () => {
+    await page.getByRole('tab', { name: 'Style' }).click();
+    await pick('.masthead h1');
+    assert((await selectButton.getAttribute('aria-pressed')) === 'false', 'pick mode stayed on');
+    const text = await card.innerText();
+    assert(text.includes('Selected: Page title'), `card: ${text}`);
+    const rules = await card.locator('.selection-rules code').allInnerTexts();
+    assert(rules.includes('.masthead h1'), `rules: ${rules.join('|')}`);
+    assert(
+      (await card.getByRole('button', { name: 'Typeface' }).count()) === 1,
+      'no link to the typeface',
+    );
+    assert(
+      (await studio.preview().locator('[data-vibe-pick][data-on]').count()) === 1,
+      'the element is not outlined',
+    );
+    // The knob its rule reads, right in the card; the selection follows the reloaded page.
+    const slider = card.getByRole('slider', { name: 'Masthead size' });
+    const before = await studio.sequence();
+    await slider.fill('4');
+    await studio.nextPage(before);
+    const size = await studio
+      .preview()
+      .evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--masthead-size').trim(),
+      );
+    assert(size === '4rem', `token ${size}`);
+    await page.waitForFunction(
+      () => document.querySelector('[data-vibe-pick]')?.isConnected !== false,
+    );
+    assert((await card.locator('.style-note').count()) === 0, 'element lost after the update');
+    const line = await card.locator('.selection-open').first().innerText();
+    await card.locator('.selection-open').first().click();
+    assert(
+      (await page.getByRole('tab', { name: 'Source' }).getAttribute('aria-selected')) === 'true',
+      'Open in Source did not open the source',
+    );
+    assert(line.startsWith('styles/theme.css:'), `rule at ${line}`);
+  });
+
+  await check('in pick mode a link is picked, not followed; Esc ends pick mode', async () => {
+    await page.getByRole('tab', { name: 'Style' }).click();
+    const pages = await page.evaluate(() => window.__vibe.pages.length);
+    await pick('main a[href]');
+    // A post's title link reads as its heading: the link styles live under it.
+    assert(/Selected: (?:Link|Heading)/u.test(await card.innerText()), await card.innerText());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const after = await page.evaluate(() => window.__vibe.pages.slice(-1)[0]?.path);
+    assert(
+      (await page.evaluate(() => window.__vibe.pages.length)) === pages && after === '/',
+      `the link was followed to ${String(after)}`,
+    );
+    await selectButton.click();
+    await studio.preview().locator('body').press('Escape');
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('.studio-preview-bar button')]
+          .find((button) => button.textContent?.includes('Select'))
+          ?.getAttribute('aria-pressed') === 'false',
+    );
+  });
+
+  await check('the frame matches rules at rest and names deep elements exactly', async () => {
+    /** Posts a message to the frame as the Studio does and waits for the answer of that type. */
+    const ask = (message: Record<string, unknown>, answer: string) =>
+      page.evaluate(
+        ([sent, type]) =>
+          new Promise<Record<string, unknown>>((resolve) => {
+            const frame = document.querySelector<HTMLIFrameElement>('.studio-stage iframe');
+            // No named functions in here: the test runner's transform would wrap them.
+            addEventListener('message', (event: MessageEvent) => {
+              const data = event.data as Record<string, unknown> | null;
+              if (data?.type === type && data.id === sent.id) resolve(data);
+            });
+            frame?.contentWindow?.postMessage(sent, '*');
+          }),
+        [message, answer] as const,
+      );
+    const matched = await ask(
+      {
+        type: 'vibe:match',
+        id: 9001,
+        target: 'body',
+        selectors: ['body:hover', 'body:not(:hover)', 'body:is(:focus, :hover)', 'main'],
+      },
+      'vibe:matched',
+    );
+    assert(
+      JSON.stringify(matched.direct) === '[0,1]',
+      `matched at rest: ${JSON.stringify(matched)}`,
+    );
+    // Two identical subtrees, deeper than any short path: the pick names the second one.
+    await studio.preview().evaluate(() => {
+      for (let copy = 0; copy < 2; copy += 1) {
+        const root = document.createElement('div');
+        let node = root;
+        for (let depth = 0; depth < 12; depth += 1) {
+          const child = document.createElement('div');
+          child.className = 'deep';
+          node.append(child);
+          node = child;
+        }
+        node.textContent = 'deep text';
+        document.querySelector('main')?.prepend(root);
+      }
+    });
+    const picked = page.evaluate(
+      () =>
+        new Promise<string>((resolve) => {
+          addEventListener('message', (event: MessageEvent) => {
+            const data = event.data as { type?: unknown; target?: unknown } | null;
+            if (data?.type === 'vibe:picked') resolve(String(data.target));
+          });
+        }),
+    );
+    await selectButton.click();
+    await studio.preview().locator('main > div:nth-of-type(2) .deep:not(:has(.deep))').click();
+    const target = await picked;
+    const same = await studio.preview().evaluate((path) => {
+      const second = document.querySelectorAll('main > div')[1];
+      return document.querySelector(path) === second?.querySelector('.deep:not(:has(.deep))');
+    }, target);
+    assert(target.startsWith('body') || target.startsWith('#'), `unanchored: ${target}`);
+    assert(same, `the path names another element: ${target}`);
+    await page.getByRole('button', { name: 'Clear selection' }).click();
+  });
+
+  await check('a scoped AI request names the element; changes outside it are marked', async () => {
+    const THEME = 'styles/theme.css';
+    let request = '';
+    script = () =>
+      scriptedAgentModel([
+        (context) => {
+          const first = context.messages.find((message) => message.role === 'user');
+          request = typeof first?.content === 'string' ? first.content : '';
+          return fauxAssistantMessage(
+            [fauxText('Reading the styles.'), fauxToolCall('read_file', { path: THEME })],
+            { stopReason: 'toolUse' },
+          );
+        },
+        (context) => {
+          const read = lastToolResult(context);
+          const original = typeof read?.content === 'string' ? read.content : '';
+          const content = original
+            .replace('.masthead h1 { margin: 0.2em 0;', '.masthead h1 { margin: 0.4em 0;')
+            .replace('.masthead-kicker { margin: 0;', '.masthead-kicker { margin: 0 0 0.5em;');
+          return fauxAssistantMessage(
+            [
+              fauxText('Giving the title more room.'),
+              fauxToolCall('apply_changes', {
+                expectedSequence: currentSequence(context),
+                patch: formatPatch([{ type: 'write', path: THEME, content }]),
+              }),
+            ],
+            { stopReason: 'toolUse' },
+          );
+        },
+        fauxAssistantMessage('More room around the title.'),
+      ]);
+    await page.getByRole('tab', { name: 'Style' }).click();
+    await pick('.masthead h1');
+    await card.getByRole('button', { name: 'Ask AI about this element' }).click();
+    const chip = await page.locator('.studio-ai-scope').innerText();
+    assert(chip.includes('Only: Page title'), `chip: ${chip}`);
+    await page.getByLabel('Describe the design you want').fill('More room around the title');
+    await page.getByRole('button', { name: 'Generate' }).click();
+    await page.waitForSelector('.studio-ai-run[data-status="completed"]');
+    assert(
+      request.includes('The writer selected one element') && request.includes('.masthead h1'),
+      `request: ${request.slice(0, 300)}`,
+    );
+    await page.waitForSelector('.studio-ai-changes li[data-reach="outside"]', { timeout: 15_000 });
+    const listed = await page.locator('.studio-ai-changes li').allInnerTexts();
+    const of = (selector: string) => listed.find((item) => item.includes(` ${selector} `)) ?? '';
+    assert(of('.masthead h1').includes('this element'), `title: ${listed.join(' | ')}`);
+    assert(
+      of('.masthead-kicker').includes('outside your selection'),
+      `kicker: ${listed.join(' | ')}`,
+    );
+    await page.locator('.studio-ai-scope').getByRole('button').click();
+    assert((await page.locator('.selection').count()) === 0, 'selection not cleared');
+    await page.waitForFunction(
+      () => document.querySelector('.studio-status')?.textContent === 'Saved',
+    );
+    await page.getByRole('tab', { name: 'Style' }).click();
+  });
+
   await check('Shuffle all and the dice change the look', async () => {
     const look = () =>
       studio.preview().evaluate(() => {

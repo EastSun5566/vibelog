@@ -5,7 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiPanel } from './AiPanel.js';
 import { api, ApiError } from './api.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
-import { readFrameMessage, routeOf } from './protocol.js';
+import { PICK_LIMITS, readFrameMessage, routeOf } from './protocol.js';
+import { cssRules, matchable, type CssRule } from './rules.js';
+import { SelectionCard, scopeSelectors, type ElementSelection } from './Selection.js';
 import { StylePanel } from './StylePanel.js';
 import { readKnobs, REQUIRED_TOKENS, stylesheetOf, type BlogDna } from './style.js';
 
@@ -28,6 +30,33 @@ interface Target {
 }
 
 const APPLY_DELAY_MS = 250;
+/** How long a match waits for the frame before it gives up (a page can be loading). */
+const MATCH_TIMEOUT_MS = 10_000;
+
+/** What the frame answers for one element and a list of selectors (ADR-039). */
+export interface MatchResult {
+  found: boolean;
+  direct: number[];
+  inherited: number[];
+}
+/** Matches selectors against an element of the page shown, or null when it cannot. */
+export type Matcher = (
+  route: string,
+  target: string,
+  selectors: string[],
+) => Promise<MatchResult | null>;
+
+/** Every rule of the design's stylesheets, as many as the frame matches at once. */
+function designRules(files: Readonly<Record<string, string>>): CssRule[] {
+  return Object.keys(files)
+    .filter((path) => path.endsWith('.css'))
+    .sort()
+    .flatMap((path) => cssRules(path, files[path] ?? ''))
+    .filter(matchable)
+    .slice(0, PICK_LIMITS.selectors);
+}
+const rulesAt = (rules: readonly CssRule[], indexes: readonly number[]) =>
+  indexes.flatMap((index) => (rules[index] ? [rules[index]] : []));
 
 export function Studio({
   blogId,
@@ -65,6 +94,13 @@ export function Studio({
   const [aiRequest, setAiRequest] = useState<{ prompt: string; key: number } | null>(null);
   /** An AI generation holds the session: the editor and the revision actions wait. */
   const [generating, setGenerating] = useState(false);
+  /** Pick mode in the preview, and the element picked (ADR-039). */
+  const [picking, setPicking] = useState(false);
+  const [selection, setSelection] = useState<ElementSelection | null>(null);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const pickingRef = useRef(picking);
+  pickingRef.current = picking;
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -85,6 +121,110 @@ export function Studio({
   const pendingScroll = useRef<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flight = useRef<{ running: boolean; again: boolean }>({ running: false, again: false });
+  const routeRef = useRef('/');
+
+  // ---- Matching selectors in the frame (ADR-039). ----
+  /** The sequence of the page the frame shows; matches wait for the current one. */
+  const pageSequence = useRef<number | null>(null);
+  /** Matches waiting for the frame: each for one route, for the selection or a run's review. */
+  const matching = useRef(
+    new Map<
+      number,
+      {
+        route: string;
+        target: string;
+        selectors: string[];
+        selection: boolean;
+        resolve: (result: MatchResult | null) => void;
+      }
+    >(),
+  );
+  const matchCount = useRef(0);
+  const postMatch = (id: number, request: { target: string; selectors: string[] }) => {
+    frame.current?.contentWindow?.postMessage(
+      { type: 'vibe:match', id, target: request.target, selectors: request.selectors },
+      '*',
+    );
+  };
+  const request = useCallback(
+    (on: string, target: string, selectors: string[], selection: boolean) =>
+      new Promise<MatchResult | null>((resolve) => {
+        if (routeOf(routeRef.current) !== routeOf(on)) {
+          resolve(null);
+          return;
+        }
+        matchCount.current += 1;
+        const id = matchCount.current;
+        const request = {
+          route: routeOf(on),
+          target,
+          selectors: selectors.slice(0, PICK_LIMITS.selectors),
+          selection,
+          resolve,
+        };
+        matching.current.set(id, request);
+        if (pageSequence.current === sessionRef.current?.sequence) postMatch(id, request);
+        setTimeout(() => {
+          if (matching.current.delete(id)) resolve(null);
+        }, MATCH_TIMEOUT_MS);
+      }),
+    [],
+  );
+  const match = useCallback<Matcher>(
+    (on, target, selectors) => request(on, target, selectors, false),
+    [request],
+  );
+  /** Drops waiting matches, e.g. those of a cleared selection: their answers are not wanted. */
+  const dropMatches = useCallback(
+    (keep: (item: { route: string; selection: boolean }) => boolean) => {
+      for (const [id, item] of matching.current)
+        if (!keep(item)) {
+          matching.current.delete(id);
+          item.resolve(null);
+        }
+    },
+    [],
+  );
+  /** Matches the selection again against the page and the files as they are now. */
+  const rematches = useRef(0);
+  const rematch = useCallback(() => {
+    const picked = selectionRef.current;
+    const current = sessionRef.current;
+    if (!picked || !current) return;
+    const rules = designRules({ ...current.files, ...buffersRef.current });
+    rematches.current += 1;
+    const turn = rematches.current;
+    void request(
+      picked.route,
+      picked.target,
+      rules.map((rule) => rule.selector),
+      true,
+    ).then((result) => {
+      if (!result || turn !== rematches.current) return;
+      setSelection((value) =>
+        value && value.target === picked.target && value.route === picked.route
+          ? {
+              ...value,
+              found: result.found,
+              direct: rulesAt(rules, result.direct),
+              inherited: rulesAt(rules, result.inherited),
+            }
+          : value,
+      );
+    });
+  }, [request]);
+  const clearSelection = useCallback(() => {
+    selectionRef.current = null;
+    rematches.current += 1;
+    setSelection(null);
+    // A match still waiting would outline the element again on the next page.
+    dropMatches((item) => !item.selection);
+    // An empty target outlines nothing.
+    frame.current?.contentWindow?.postMessage(
+      { type: 'vibe:match', id: 0, target: '', selectors: [] },
+      '*',
+    );
+  }, [dropMatches]);
 
   const fail = useCallback((cause: unknown) => {
     setStatus('error');
@@ -291,7 +431,36 @@ export function Studio({
         scroll.current.set(routeOf(route), message.y);
         return;
       }
+      if (message.type === 'vibe:pick-ended') {
+        setPicking(false);
+        return;
+      }
+      if (message.type === 'vibe:matched') {
+        const request = matching.current.get(message.id);
+        if (!request) return;
+        matching.current.delete(message.id);
+        request.resolve(message);
+        return;
+      }
+      if (message.type === 'vibe:picked') {
+        setPicking(false);
+        const next: ElementSelection = {
+          route: routeOf(route),
+          target: message.target,
+          kind: message.kind,
+          label: message.label,
+          text: message.text,
+          found: null,
+          direct: [],
+          inherited: [],
+        };
+        selectionRef.current = next;
+        setSelection(next);
+        rematch();
+        return;
+      }
       const path = routeOf(message.path);
+      pageSequence.current = message.sequence;
       const current = sessionRef.current;
       // A page loaded in the frame starts without the draft: send it again.
       if (styleDraft.current)
@@ -315,6 +484,18 @@ export function Studio({
       }
       setRoute(message.path);
       setRouteInput(message.path);
+      routeRef.current = message.path;
+      if (current && message.sequence === current.sequence) {
+        // The page is current: answer the matches that waited for it, follow the selection.
+        // A match for another route has nothing to find here.
+        dropMatches((item) => item.route === path);
+        for (const [id, item] of matching.current) postMatch(id, item);
+        if (pickingRef.current)
+          frame.current?.contentWindow?.postMessage({ type: 'vibe:pick', on: true }, '*');
+        const picked = selectionRef.current;
+        if (picked && picked.route === path) rematch();
+        else if (picked) clearSelection();
+      }
       if (current && message.sequence !== current.sequence)
         setTarget({ route: message.path, sequence: current.sequence });
       if (current && path !== current.currentRoute)
@@ -332,7 +513,23 @@ export function Studio({
     return () => {
       window.removeEventListener('message', onMessage);
     };
-  }, [route]);
+  }, [route, rematch, clearSelection, dropMatches]);
+
+  // Pick mode follows the toggle; the AI's run turns it off (ADR-039).
+  useEffect(() => {
+    if (generating) setPicking(false);
+  }, [generating]);
+  useEffect(() => {
+    frame.current?.contentWindow?.postMessage({ type: 'vibe:pick', on: picking }, '*');
+    if (!picking) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPicking(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [picking]);
 
   // A design update reloads the same route: come back to the same place in it.
   useEffect(() => {
@@ -371,6 +568,17 @@ export function Studio({
   );
   const unsaved = Boolean(session?.unsaved) || dirty;
   const confirmDiscard = () => !unsaved || window.confirm('Discard the edits that are not saved?');
+  // Leaving the page with edits that are not saved asks first.
+  useEffect(() => {
+    if (!unsaved) return;
+    const onLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', onLeave);
+    return () => {
+      window.removeEventListener('beforeunload', onLeave);
+    };
+  }, [unsaved]);
 
   const run = async (work: () => Promise<void>) => {
     setProblem(null);
@@ -417,6 +625,32 @@ export function Studio({
     }
   };
 
+  const openRule = (rule: CssRule) => {
+    if (session?.files[rule.path] === undefined) return;
+    setSelected(rule.path);
+    setPanel('source');
+    setTimeout(() => {
+      if (view.current) goToLine(view.current, rule.line);
+    });
+  };
+  const jump = (section: string) => {
+    setPanel('style');
+    setTimeout(() => {
+      const heading = document.getElementById(section);
+      heading?.scrollIntoView({ block: 'start' });
+      heading
+        ?.closest('section')
+        ?.querySelector<HTMLButtonElement>('button:not([disabled])')
+        ?.focus();
+    });
+  };
+  const askAi = () => {
+    setPanel('ai');
+    setTimeout(() => {
+      document.getElementById('ai-prompt')?.focus();
+    });
+  };
+
   const openDiagnostic = (item: Diagnostic) => {
     if (!item.path || session?.files[item.path] === undefined) return;
     setSelected(item.path);
@@ -451,6 +685,15 @@ export function Studio({
               ? 'Unsaved changes'
               : 'Saved';
   const width = VIEWPORTS[viewport].width;
+  const scope = selection?.found
+    ? {
+        route: selection.route,
+        target: selection.target,
+        label: selection.label,
+        text: selection.text,
+        selectors: scopeSelectors(selection),
+      }
+    : null;
 
   return (
     <div className="studio">
@@ -529,10 +772,29 @@ export function Studio({
               onSettled={settled}
               request={aiRequest}
               onStyleDraft={showStyleDraft}
+              scope={scope}
+              onClearScope={clearSelection}
+              match={match}
             />
           </div>
         ) : null}
         <div className="studio-panel" hidden={panel !== 'style'}>
+          {selection ? (
+            <SelectionCard
+              selection={selection}
+              detail
+              css={buffers[stylesheet] ?? session.files[stylesheet]}
+              knobs={knobs}
+              disabled={generating || status === 'saving'}
+              onClear={clearSelection}
+              onKnob={(css) => {
+                replaceFile(stylesheet, css);
+              }}
+              onOpenRule={openRule}
+              onJump={jump}
+              {...(ai ? { onAsk: askAi } : {})}
+            />
+          ) : null}
           <StylePanel
             css={buffers[stylesheet] ?? session.files[stylesheet]}
             dna={dna}
@@ -694,6 +956,18 @@ export function Studio({
               }}
             />
           </form>
+          <button
+            type="button"
+            className="studio-pick"
+            aria-pressed={picking}
+            disabled={generating}
+            title="Click an element in the preview to see what styles it"
+            onClick={() => {
+              setPicking((value) => !value);
+            }}
+          >
+            <span aria-hidden="true">⌖</span> Select
+          </button>
           <span className="studio-spacer" />
           {drafting ? (
             <span className="studio-draft-badge" role="status">
