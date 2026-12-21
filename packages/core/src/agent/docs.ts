@@ -1,5 +1,5 @@
 import { componentCatalog } from '../components/index.js';
-import { WORKSPACE_LIMITS } from '../design/workspace.js';
+import { KNOB_UNITS, MAX_KNOBS, WORKSPACE_LIMITS } from '../design/workspace.js';
 import { GLOBAL_NAMES, SCOPE_NAMES } from '../renderer/context.js';
 import { PAGE_SIZE } from '../routes/manifest.js';
 import { ALLOWED_AT_RULES, ALLOWED_FUNCTIONS } from '../security/css.js';
@@ -72,7 +72,7 @@ The platform renders every page from it, adds the document head (title, meta, fe
 article content. Designs never write \`<html>\`, \`<head>\`, \`<body>\`, scripts or styles in markup.
 
 ## Files
-- \`manifest.json\`: {"version":1,"name","description","layout","templates":{"home","post","archive","tag","tags","search","notFound"},"styles":[…css paths]}. Keep its shape; point it at files that exist.
+- \`manifest.json\`: {"version":1,"name","description","layout","templates":{"home","post","archive","tag","tags","search","notFound"},"styles":[…css paths],"knobs":[…] (optional, see Knobs)}. Keep its shape; point it at files that exist.
 - Paths: lowercase letters, digits, "-", "_", "/", at most ${String(WORKSPACE_LIMITS.maxPathDepth)} levels, ending in .liquid or .css.
 - Limits: ${String(WORKSPACE_LIMITS.maxFiles)} files, ${String(WORKSPACE_LIMITS.maxFileBytes / 1024)} KiB per file, ${String(WORKSPACE_LIMITS.maxWorkspaceBytes / 1024)} KiB in all, partials nested at most ${String(WORKSPACE_LIMITS.maxTemplateNesting)} deep.
 
@@ -121,6 +121,16 @@ manifest's first stylesheet. Keep that contract in every design:
 - Set other colors through tokens or values derived from them, not literal colors in rules.
 - A change that removes a required token or stops using one is refused.
 - A request about colors, fonts or mood alone is a change to these token values: edit the \`:root\` rule only.
+
+## Knobs
+Knobs are sliders the writer gets in the Style panel, one per token, declared in \`manifest.json\` as
+"knobs": [{"label","token","min","max","step","unit"}]. Add them when a change sets a size the writer may want to tune
+afterwards (heading or masthead size, column width, spacing, line height), at most ${String(MAX_KNOBS)}. For example
+{"label":"Heading size","token":"--heading-size","min":1.6,"max":3,"step":0.1,"unit":"rem"}.
+- The token is declared in the first \`:root\` rule with a plain number in the knob's unit (${KNOB_UNITS.map((unit) => (unit ? unit : 'no unit')).join(', ')}), within min and max, and used with \`var()\`. Token names are lowercase letters and "-".
+- Knobs move sizes, never colors or fonts. Labels are short (at most 24 characters), in the writer's language when you can tell it.
+- min < max, step > 0, at most 200 steps. Readable at every position: a font size of html, body or :root needs min ≥ 1rem (16px, 100%); other font sizes ≥ 0.75rem (12px); line heights ≥ 1.2 (no px). A plain number in a font size counts as em.
+- Keep the knobs a design already has, unless the change removes what they control; then remove the knob too.
 
 ## The writer's words
 The design never changes, shortens or adds to the writer's words. An AI change that does is refused.

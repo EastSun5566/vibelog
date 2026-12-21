@@ -19,8 +19,16 @@ import {
   type Theme,
 } from '@vibelog/core/style';
 
-export { blogDirections, FONTS, stylesheetOf, THEMES } from '@vibelog/core/style';
-export type { BlogDirection, BlogDna, FontKey, Mode, Theme } from '@vibelog/core/style';
+export {
+  blogDirections,
+  FONTS,
+  knobValue,
+  readKnobs,
+  stylesheetOf,
+  THEMES,
+  writeKnob,
+} from '@vibelog/core/style';
+export type { BlogDirection, BlogDna, DesignKnob, FontKey, Mode, Theme } from '@vibelog/core/style';
 
 /** The properties the panel reads and writes; the default design declares all of them. */
 type Property =

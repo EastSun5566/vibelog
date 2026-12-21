@@ -23,6 +23,7 @@ import {
   isAgentTool,
   runAgentTool,
   type AgentWorkspace,
+  type Suggestion,
 } from './tools.js';
 import { createChangeStream, type FileDelta } from './change-stream.js';
 import { createThinkingStream, type ThinkingProgress } from './thinking-stream.js';
@@ -64,6 +65,8 @@ export type GenerationEvent =
       seq: number;
     }
   | { type: 'tool.completed'; toolCallId: string; ok: boolean; seq: number }
+  /** Next steps the agent offers for the result (ADR-038); a later list replaces it. */
+  | { type: 'suggestions.updated'; suggestions: Suggestion[]; seq: number }
   | { type: 'session.completed'; designRevisionId: string; changed: boolean; seq: number }
   | {
       type: 'session.failed';
@@ -543,6 +546,9 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
           break;
         }
 
+        // A reply that only offers next steps ends the run: it needs no answer from the model.
+        const closing = calls.every((toolCall) => toolCall.name === 'suggest_next');
+        let suggested = false;
         let exhausted = false;
         for (const toolCall of calls) {
           const result = (content: string, isError: boolean): ToolResultMessage => ({
@@ -583,6 +589,10 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
                 metrics.validationFailures += 1;
               if (tool.diagnostics)
                 await emit({ type: 'diagnostics.updated', diagnostics: tool.diagnostics });
+              if (tool.suggestions) {
+                suggested = true;
+                await emit({ type: 'suggestions.updated', suggestions: tool.suggestions });
+              }
               if (tool.accepted) {
                 generation.workspaceSequence = tool.accepted.sequence;
                 await emit({
@@ -605,6 +615,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
           workspaceSequence: generation.workspaceSequence,
         });
         if (exhausted) outcome = budget('tool call');
+        else if (closing && suggested) outcome = { kind: 'done' };
       }
     } catch (cause) {
       outcome = { kind: 'failed', code: 'internal', message: safe(cause) };

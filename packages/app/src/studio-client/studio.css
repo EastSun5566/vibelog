@@ -505,6 +505,30 @@ button[aria-current='true'] {
   display: inline-flex;
   gap: 4px;
 }
+.style-knobs {
+  display: grid;
+  gap: 10px;
+}
+.style-knob {
+  display: grid;
+  grid-template-columns: minmax(0, 7rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.style-knob input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.style-knob output {
+  min-width: 4.5em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.style-knob-fix {
+  font-size: 12px;
+}
 .style-note {
   margin: 8px 0 0;
   color: var(--warn);

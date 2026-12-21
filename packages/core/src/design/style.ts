@@ -4,7 +4,9 @@
  * (`@vibelog/core/style`).
  */
 import type { SourceProfile } from '../source/profile.js';
-import type { DesignWorkspace } from './workspace.js';
+import type { DesignKnob, DesignWorkspace } from './workspace.js';
+
+export type { DesignKnob };
 
 export type Mode = 'light' | 'dark';
 export type FontKey = 'sans' | 'serif' | 'mono';
@@ -129,6 +131,69 @@ export function writeRootTokens(css: string, changes: RootValues): string {
     }
   }
   return css.slice(0, match.index) + `:root {${block}}` + css.slice(match.index + match[0].length);
+}
+
+const KNOB_UNIT_SET = new Set(['rem', 'em', 'px', '%', '']);
+const KNOB_TOKEN = /^--[a-z][a-z-]{0,39}$/u;
+const KNOB_LIMIT = 4;
+
+/**
+ * The knobs a design's manifest declares (ADR-038), for the Style panel: well-formed entries
+ * only, at most four. The workspace check (`checkDesignKnobs`) reports the rest; a manifest that
+ * is not JSON has none.
+ */
+export function readKnobs(manifest: string | undefined): DesignKnob[] {
+  let knobs: unknown;
+  try {
+    knobs = (JSON.parse(manifest ?? '{}') as { knobs?: unknown }).knobs;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(knobs)) return [];
+  const finite = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value);
+  return (knobs as Partial<Record<keyof DesignKnob, unknown>>[])
+    .filter(
+      (knob): knob is DesignKnob =>
+        typeof knob.label === 'string' &&
+        knob.label.trim() !== '' &&
+        typeof knob.token === 'string' &&
+        KNOB_TOKEN.test(knob.token) &&
+        typeof knob.unit === 'string' &&
+        KNOB_UNIT_SET.has(knob.unit) &&
+        finite(knob.min) &&
+        finite(knob.max) &&
+        finite(knob.step) &&
+        knob.min < knob.max &&
+        knob.step > 0,
+    )
+    .slice(0, KNOB_LIMIT);
+}
+
+const KNOB_VALUE = /^(-?(?:\d+\.?\d*|\.\d+))(rem|em|px|%)?$/u;
+
+/** A knob's position: its token's number in the first `:root` rule, or null if it has none. */
+export function knobValue(css: string, knob: DesignKnob): number | null {
+  const block = ROOT.exec(css)?.[1];
+  if (block === undefined) return null;
+  let value: string | undefined;
+  for (const match of block.matchAll(/(--[a-z-]+)\s*:\s*([^;]+?)\s*(?:;|$)/giu))
+    if (match[1] === knob.token) value = match[2]?.trim();
+  const parsed = value === undefined ? null : KNOB_VALUE.exec(value);
+  if (!parsed || (parsed[2] ?? '') !== knob.unit) return null;
+  return Number(parsed[1]);
+}
+
+/** The stylesheet with the knob moved to `value`, snapped to its steps and kept in its range. */
+export function writeKnob(css: string, knob: DesignKnob, value: number): string {
+  const steps = Math.round((value - knob.min) / knob.step);
+  const snapped = Math.min(knob.max, Math.max(knob.min, knob.min + steps * knob.step));
+  // Rounded to the step's decimals, so 1.2 never becomes 1.2000000000000002.
+  const places = (number: number) => (String(number).split('.')[1] ?? '').length;
+  const text = String(
+    Number(snapped.toFixed(Math.min(Math.max(places(knob.step), places(knob.min)), 6))),
+  );
+  return writeRootTokens(css, { [knob.token]: `${text}${knob.unit}` });
 }
 
 /** The stylesheet the Style panel edits: the manifest's first one, else the default's. */

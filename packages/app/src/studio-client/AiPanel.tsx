@@ -1,4 +1,10 @@
-import type { Diagnostic, Generation, GenerationEvent, PreviewSessionView } from '@vibelog/core';
+import type {
+  Diagnostic,
+  Generation,
+  GenerationEvent,
+  PreviewSessionView,
+  Suggestion,
+} from '@vibelog/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api.js';
 import { applyFileDelta, draftLines, type ChangeDraft } from './drafts.js';
@@ -64,13 +70,17 @@ const IDEAS = [
 ];
 
 /**
- * The prompt after a click on an idea. The writer's own lines are kept, since a programmatic
- * change cannot be undone with Ctrl+Z; an idea already on the last line is swapped for the new
- * one, so clicking through ideas never piles them up.
+ * The prompt after a click on an idea or a next step. The writer's own lines are kept, since a
+ * programmatic change cannot be undone with Ctrl+Z; an idea already on the last line is swapped
+ * for the new one, so clicking through ideas never piles them up.
  */
-function withIdea(current: string, idea: string): string {
+function withIdea(
+  current: string,
+  idea: string,
+  offered: readonly { prompt: string }[] = IDEAS,
+): string {
   const lines = current.trimEnd().split('\n');
-  if (IDEAS.some((other) => other.prompt === lines.at(-1)?.trim())) lines.pop();
+  if (offered.some((other) => other.prompt === lines.at(-1)?.trim())) lines.pop();
   const typed = lines.join('\n').trimEnd();
   return typed.trim() === '' ? idea : `${typed}\n${idea}`;
 }
@@ -102,6 +112,8 @@ export function AiPanel(props: AiPanelProps) {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [drafts, setDrafts] = useState<ChangeDraft[]>([]);
   const [ending, setEnding] = useState<Ending | null>(null);
+  /** Next steps the agent offered for its result (ADR-038). */
+  const [next, setNext] = useState<Suggestion[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLTextAreaElement | null>(null);
@@ -142,6 +154,7 @@ export function AiPanel(props: AiPanelProps) {
       setDrafts([]);
       setText('');
       setThinking(null);
+      setNext([]);
       paragraph.current = false;
       const events = api.events(id);
       source.current = events;
@@ -190,6 +203,9 @@ export function AiPanel(props: AiPanelProps) {
             break;
           case 'preview.updated':
             void refresh().catch(() => undefined);
+            break;
+          case 'suggestions.updated':
+            setNext(event.suggestions);
             break;
           default:
             if (ENDINGS.has(event.type)) {
@@ -245,6 +261,9 @@ export function AiPanel(props: AiPanelProps) {
   }, [request]);
 
   const running = generation?.status === 'queued' || generation?.status === 'running';
+  // After a completed run, its own next steps replace the starting ideas.
+  const offered: readonly { label: string; prompt: string }[] =
+    generation?.status === 'completed' && next.length ? next : IDEAS;
   const files = session.files;
   const drafted = useMemo(
     () => drafts.map((draft) => ({ draft, lines: draftLines(draft, files) })),
@@ -425,16 +444,21 @@ export function AiPanel(props: AiPanelProps) {
           }}
         />
         {running ? null : (
-          <div className="studio-ai-ideas" role="group" aria-label="Ideas">
-            <span aria-hidden="true">Try</span>
-            {IDEAS.map((idea) => (
+          <div
+            className="studio-ai-ideas"
+            role="group"
+            aria-label={offered === IDEAS ? 'Ideas' : 'Next steps'}
+            data-kind={offered === IDEAS ? 'ideas' : 'next'}
+          >
+            <span aria-hidden="true">{offered === IDEAS ? 'Try' : 'Next'}</span>
+            {offered.map((idea) => (
               <button
                 key={idea.label}
                 type="button"
                 title={idea.prompt}
                 aria-pressed={prompt === idea.prompt}
                 onClick={() => {
-                  setPrompt(withIdea(prompt, idea.prompt));
+                  setPrompt(withIdea(prompt, idea.prompt, offered));
                   input.current?.focus();
                 }}
               >

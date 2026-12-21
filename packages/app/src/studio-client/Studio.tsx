@@ -7,7 +7,7 @@ import { api, ApiError } from './api.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
 import { readFrameMessage, routeOf } from './protocol.js';
 import { StylePanel } from './StylePanel.js';
-import { REQUIRED_TOKENS, stylesheetOf, type BlogDna } from './style.js';
+import { readKnobs, REQUIRED_TOKENS, stylesheetOf, type BlogDna } from './style.js';
 
 const VIEWPORTS = {
   desktop: { label: 'Desktop', width: null },
@@ -435,6 +435,8 @@ export function Studio({
 
   const errors = diagnostics.filter((item) => item.severity === 'error');
   const stylesheet = stylesheetOf(session.files);
+  // A small file: read on every render, since hooks cannot follow the early return above.
+  const knobs = readKnobs(buffers['manifest.json'] ?? session.files['manifest.json']);
   const statusText = generating
     ? 'AI is editing…'
     : status === 'applying'
@@ -534,6 +536,7 @@ export function Studio({
           <StylePanel
             css={buffers[stylesheet] ?? session.files[stylesheet]}
             dna={dna}
+            knobs={knobs}
             disabled={generating || status === 'saving'}
             onChange={(css) => {
               replaceFile(stylesheet, css);

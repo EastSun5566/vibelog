@@ -26,5 +26,11 @@ export { contentProfile, routeContext } from './profile.js';
 export type { ContentProfile } from './profile.js';
 export { agentSystemPrompt, agentUserMessage, DEFAULT_AGENT_BUDGETS } from './prompt.js';
 export type { AgentBudgets } from './prompt.js';
-export { AGENT_TOOLS, describeToolCall, runAgentTool } from './tools.js';
-export type { AgentToolName, AgentWorkspace, ToolOutcome } from './tools.js';
+export {
+  AGENT_TOOLS,
+  cleanSuggestions,
+  describeToolCall,
+  runAgentTool,
+  SUGGESTION_LIMITS,
+} from './tools.js';
+export type { AgentToolName, AgentWorkspace, Suggestion, ToolOutcome } from './tools.js';

@@ -11,13 +11,16 @@ import {
   FONTS,
   hasDirection,
   hasLook,
+  knobValue,
   readStyle,
   rollAccent,
   rollFont,
   rollTheme,
   shuffleAll,
   THEMES,
+  writeKnob,
   type BlogDna,
+  type DesignKnob,
   type FontKey,
   type Mode,
 } from './style.js';
@@ -33,9 +36,13 @@ function Die({ label, onRoll }: { label: string; onRoll: () => void }) {
   );
 }
 
+/** A knob's position as the writer reads it, e.g. "2.4rem" or "1.6". */
+const showKnob = (value: number, knob: DesignKnob) => `${String(value)}${knob.unit}`;
+
 export function StylePanel({
   css,
   dna,
+  knobs = [],
   disabled,
   onChange,
   onOpenSource,
@@ -45,6 +52,8 @@ export function StylePanel({
   css: string | undefined;
   /** The look the blog's notes suggest (ADR-036), and the directions beside it (ADR-037). */
   dna?: BlogDna | undefined;
+  /** Sliders the design's manifest declares (ADR-038). */
+  knobs?: readonly DesignKnob[];
   disabled: boolean;
   onChange: (css: string) => void;
   onOpenSource: () => void;
@@ -259,6 +268,43 @@ export function StylePanel({
           ))}
         </div>
       </section>
+
+      {knobs.length ? (
+        <section aria-labelledby="style-knobs">
+          <h3 id="style-knobs">Adjust</h3>
+          <div className="style-knobs">
+            {knobs.map((knob) => {
+              const value = knobValue(css, knob);
+              const id = `style-knob${knob.token}`;
+              return (
+                <div key={knob.token} className="style-knob">
+                  <label htmlFor={id}>{knob.label}</label>
+                  <input
+                    id={id}
+                    type="range"
+                    min={knob.min}
+                    max={knob.max}
+                    step={knob.step}
+                    value={value ?? knob.min}
+                    disabled={value === null}
+                    aria-valuetext={value === null ? undefined : showKnob(value, knob)}
+                    onChange={(event) => {
+                      set(writeKnob(css, knob, Number(event.target.value)));
+                    }}
+                  />
+                  {value === null ? (
+                    <button type="button" className="style-knob-fix" onClick={onOpenSource}>
+                      Open Source to fix
+                    </button>
+                  ) : (
+                    <output htmlFor={id}>{showKnob(value, knob)}</output>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       <p className="studio-empty">
         These controls change the variables at the top of the stylesheet. Save to keep them.

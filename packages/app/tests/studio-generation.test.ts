@@ -24,6 +24,7 @@ import {
 } from '@vibelog/core';
 import {
   currentSequence,
+  EDITORIAL_NEXT_STEPS,
   editorialRedesignSteps,
   formatPatch,
   scriptedAgentModel,
@@ -209,6 +210,10 @@ describe('generation API', () => {
     expect(events.map((event) => event.seq)).toEqual(events.map((_, index) => index + 1));
     expect(events.filter((event) => event.type === 'preview.updated')).toHaveLength(2);
     expect(events.at(-1)).toMatchObject({ type: 'session.completed', changed: true });
+    // The agent's next steps reach the panel before the ending (ADR-038).
+    expect(events.find((event) => event.type === 'suggestions.updated')).toMatchObject({
+      suggestions: EDITORIAL_NEXT_STEPS,
+    });
 
     const done = (await (await call('GET', `/api/generations/${generation.id}`)).json()) as {
       generation: Generation;

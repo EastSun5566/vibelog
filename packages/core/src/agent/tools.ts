@@ -27,6 +27,37 @@ export interface AgentWorkspace {
   validate(): Promise<Diagnostic[]>;
 }
 
+/** Bounds of the next steps the agent offers after a run (ADR-038). */
+export const SUGGESTION_LIMITS = { min: 2, max: 4, label: 40, prompt: 240 } as const;
+
+/** A next step the agent offers: a chip's label and the request it puts in the prompt. */
+export interface Suggestion {
+  label: string;
+  prompt: string;
+}
+
+const clean = (value: unknown) =>
+  String(value)
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+
+/** The suggestions as the writer will see them: trimmed, one line each, no repeated labels. */
+export function cleanSuggestions(items: unknown): Suggestion[] {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set<string>();
+  const result: Suggestion[] = [];
+  for (const item of items as { label?: unknown; prompt?: unknown }[]) {
+    const label = clean(item.label).slice(0, SUGGESTION_LIMITS.label);
+    const prompt = clean(item.prompt).slice(0, SUGGESTION_LIMITS.prompt);
+    const key = label.toLowerCase();
+    if (!label || !prompt || seen.has(key)) continue;
+    seen.add(key);
+    result.push({ label, prompt });
+  }
+  return result.slice(0, SUGGESTION_LIMITS.max);
+}
+
 const path = Type.String({ minLength: 1, maxLength: WORKSPACE_LIMITS.maxPathLength });
 
 export const AGENT_TOOLS = [
@@ -76,6 +107,20 @@ export const AGENT_TOOLS = [
       'Check the current design without changing it: templates, CSS and one rendered page of each route kind.',
     parameters: Type.Object({}),
   },
+  {
+    name: 'suggest_next',
+    description:
+      'Offer the writer 2–4 next steps that build on what you just changed. Each is a short label and the request the writer could send for it. Call it last, alone, in the same message as your reply: the run ends with it.',
+    parameters: Type.Object({
+      suggestions: Type.Array(
+        Type.Object({
+          label: Type.String({ minLength: 1, maxLength: SUGGESTION_LIMITS.label }),
+          prompt: Type.String({ minLength: 1, maxLength: SUGGESTION_LIMITS.prompt }),
+        }),
+        { minItems: SUGGESTION_LIMITS.min, maxItems: SUGGESTION_LIMITS.max },
+      ),
+    }),
+  },
 ] as const satisfies readonly Tool[];
 
 export type AgentToolName = (typeof AGENT_TOOLS)[number]['name'];
@@ -90,6 +135,8 @@ export interface ToolOutcome {
   accepted?: { sequence: number; hash: string; changedPaths: string[] };
   /** Diagnostics of an `apply_changes` or `validate` call. */
   diagnostics?: Diagnostic[];
+  /** The next steps of an accepted `suggest_next` call. */
+  suggestions?: Suggestion[];
 }
 
 const MAX_DIAGNOSTICS = 20;
@@ -131,6 +178,8 @@ export function describeToolCall(name: string, args: Record<string, unknown>): s
     }
     case 'validate':
       return 'Checking the design';
+    case 'suggest_next':
+      return 'Suggesting next steps';
     default:
       return name;
   }
@@ -237,6 +286,19 @@ export async function runAgentTool(
           diagnostics: compact(diagnostics),
         }),
       };
+    }
+    case 'suggest_next': {
+      const suggestions = cleanSuggestions(args.suggestions);
+      if (suggestions.length < SUGGESTION_LIMITS.min)
+        return {
+          activity,
+          isError: true,
+          text: json({
+            ok: false,
+            error: `Give ${String(SUGGESTION_LIMITS.min)} to ${String(SUGGESTION_LIMITS.max)} next steps with different labels.`,
+          }),
+        };
+      return { activity, isError: false, suggestions, text: json({ ok: true }) };
     }
   }
 }

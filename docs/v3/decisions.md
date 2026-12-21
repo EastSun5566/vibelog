@@ -642,3 +642,40 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   mix directions ("B's typeface on A") beyond picking one and changing a single option; an
   existing preview shows its cards with the blog title only until its next rebuild; Undo in the
   Studio discards all unsaved changes rather than the last roll.
+
+## ADR-038: Next steps and knobs from each AI run
+
+- **Context**: After a run, the AI panel offered the same five ideas whatever the result, and a
+  change such as "bigger headings" left nothing to fine-tune but another prompt. The UX research
+  points to follow-ups specific to the result (OpenAI's intelligent UI) and to turning a vague
+  wish into a few named controls (Luminate, Figma).
+- **Decision**:
+  - A new agent tool, `suggest_next`, takes 2–4 next steps, each a label (≤ 40 characters) and the
+    request it puts in the prompt (≤ 240). `cleanSuggestions` keeps them to one line each and
+    drops repeated labels; fewer than two left is an error the agent can fix. The run emits
+    `suggestions.updated`, kept in the event log like every event. A reply whose only tool calls
+    are `suggest_next` ends the run: it needs no model turn to answer. Mixed with other tools it
+    runs like any tool, and a later list replaces it. The prompt asks for it last, with the
+    reply, and never for steps that ask for the writer's words (ADR-035).
+  - After a completed run with next steps, the AI panel shows them as "Next" chips in place of
+    the starting ideas. A click fills the prompt and starts nothing.
+  - `manifest.json` takes an optional `knobs` list (at most 4) of `{label, token, min, max, step,
+    unit}`, versioned with the design and changed through transactions like any file. Each knob
+    is a slider in the Style panel ("Adjust") that writes its token in the first `:root` rule,
+    snapped to its steps, through the same preview, undo and save as every Style edit.
+  - `checkDesignKnobs` (run by `compileDesign`, errors, so a bad knob is refused) asks that the
+    range has at most 200 steps; the token is declared in that `:root` rule as a plain number in
+    the knob's unit (rem, em, px, % or none) within the range, which keeps colors and fonts out;
+    something reads it with `var()`; and every position stays readable: a font size of `html`,
+    `body` or `:root` from 1rem (16px, 100%), other font sizes from 0.75rem (12px), line heights
+    from 1.2 (not px). A plain number in a font size counts as em.
+- **Why a tool call and the manifest**: a typed, bounded tool argument needs no parsing of the
+  reply and costs no turn; knobs in the manifest travel with the design, its history and its
+  exports, and the validator sees them with the CSS they move.
+- **Limits**: the steps are only as good as the model's sense of the result; a knob moves one
+  existing token, never structure; colors have no knob (the theme and accent controls cover
+  them); the floors check `font-size` and `line-height` declarations that read the token
+  directly, not values derived from it through another custom property. The app uses the
+  workspace's core and the CLI validates through the server, but the published `@vibelog/core`
+  2.0.0 refuses a manifest with `knobs` (its schema is strict) until a core release that this
+  change does not publish.

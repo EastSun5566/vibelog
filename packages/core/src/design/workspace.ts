@@ -22,6 +22,27 @@ const SEGMENT = /^[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9]+)*$/u;
 const EXTENSIONS = new Set(['.liquid', '.css']);
 
 const templatePath = z.string().regex(/\.liquid$/u, 'Templates must be .liquid files');
+/** Units a knob's value may have; `''` is a plain number, such as a line height or a scale. */
+export const KNOB_UNITS = ['rem', 'em', 'px', '%', ''] as const;
+export const MAX_KNOBS = 4;
+
+/**
+ * A slider the Style panel shows for one numeric token of the first `:root` rule (ADR-038). The
+ * agent adds knobs for sizes a writer may want to tune; `checkDesignKnobs` checks their ranges.
+ */
+export const knobSchema = z
+  .object({
+    label: z.string().trim().min(1).max(24),
+    // The token names the Style panel can read: see `readRootTokens`.
+    token: z.string().regex(/^--[a-z][a-z-]{0,39}$/u, 'Knob tokens look like --heading-size'),
+    min: z.number(),
+    max: z.number(),
+    step: z.number(),
+    unit: z.enum(KNOB_UNITS),
+  })
+  .strict();
+export type DesignKnob = z.infer<typeof knobSchema>;
+
 export const manifestSchema = z
   .object({
     version: z.literal(1),
@@ -43,6 +64,7 @@ export const manifestSchema = z
       .array(z.string().regex(/\.css$/u, 'Styles must be .css files'))
       .min(1)
       .max(8),
+    knobs: z.array(knobSchema).max(MAX_KNOBS).optional(),
   })
   .strict();
 export type DesignManifest = z.infer<typeof manifestSchema>;

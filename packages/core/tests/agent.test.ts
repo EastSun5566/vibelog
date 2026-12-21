@@ -23,7 +23,7 @@ import {
 import { contentProfile, routeContext } from '../src/agent/profile.js';
 import { agentSystemPrompt, agentUserMessage, DEFAULT_AGENT_BUDGETS } from '../src/agent/prompt.js';
 import { formatPatch } from '../src/agent/patch.js';
-import { runAgentTool, type AgentWorkspace } from '../src/agent/tools.js';
+import { cleanSuggestions, runAgentTool, type AgentWorkspace } from '../src/agent/tools.js';
 import type { ContentSnapshot } from '../src/content/index.js';
 import { loadBundledDesign } from '../src/design/defaults.js';
 import { createMemoryDesignStore } from '../src/design/revisions.js';
@@ -38,7 +38,9 @@ import { closeSearch } from '../src/publisher/search.js';
 import { createRenderer, type Renderer } from '../src/renderer/renderer.js';
 import {
   currentSequence,
+  EDITORIAL_NEXT_STEPS,
   editorialRedesignSteps,
+  MASTHEAD_KNOB,
   scriptedAgentModel,
 } from '../src/testing/agent.js';
 import {
@@ -260,6 +262,28 @@ describe('agent documentation and read tools', () => {
       ok: true,
     });
   });
+  it('cleans next steps: one line each, no repeated labels, at most four', () => {
+    expect(
+      cleanSuggestions([
+        { label: '  Bigger\n headings ', prompt: 'Make the\u200b headings\tbigger.' },
+        { label: 'bigger HEADINGS', prompt: 'Again.' },
+        { label: '', prompt: 'No label.' },
+        { label: 'Serif', prompt: '' },
+        { label: 'A', prompt: 'a' },
+        { label: 'B', prompt: 'b' },
+        { label: 'C', prompt: 'c' },
+        { label: 'D', prompt: 'd' },
+      ]),
+    ).toEqual([
+      { label: 'Bigger headings', prompt: 'Make the headings bigger.' },
+      { label: 'A', prompt: 'a' },
+      { label: 'B', prompt: 'b' },
+      { label: 'C', prompt: 'c' },
+    ]);
+    expect(cleanSuggestions('not a list')).toEqual([]);
+    expect(designLanguageGuide()).toContain('## Knobs');
+    expect(agentSystemPrompt(DEFAULT_AGENT_BUDGETS)).toContain('suggest_next');
+  });
 });
 
 describe('generation sessions', () => {
@@ -364,6 +388,82 @@ describe('generation sessions', () => {
       source: 'ai',
       prompt: 'Redesign it as an editorial journal',
     });
+  });
+
+  it('ends a redesign with next steps and a knob, without another model call', async () => {
+    const context = setup(editorialRedesignSteps());
+    const { generation, sessionId } = await run(context, 'Redesign it as an editorial journal');
+    expect(generation.status).toBe('completed');
+    // Read, palette, structure, then the reply with suggest_next: four calls, none after it.
+    expect(generation.usage.modelCalls).toBe(4);
+    expect(context.model.faux.state.callCount).toBe(4);
+    const log = await events(context.store, generation.id);
+    const suggested = log.filter((event) => event.type === 'suggestions.updated');
+    expect(suggested).toHaveLength(1);
+    expect(suggested[0]).toMatchObject({ suggestions: EDITORIAL_NEXT_STEPS });
+    // Before the ending, so a panel has the chips when the run completes.
+    expect(log.findIndex((event) => event.type === 'suggestions.updated')).toBeLessThan(
+      log.findIndex((event) => event.type === 'session.completed'),
+    );
+    const session = await context.preview.get(sessionId, USER);
+    expect(JSON.parse(session.files['manifest.json'] ?? '{}')).toMatchObject({
+      knobs: [MASTHEAD_KNOB],
+    });
+    expect(session.files[THEME]).toContain('--masthead-size: 3.6rem;');
+  });
+
+  it('keeps going when suggest_next comes with other tools, and the last list wins', async () => {
+    const first = [
+      { label: 'One', prompt: 'First idea.' },
+      { label: 'Two', prompt: 'Second idea.' },
+    ];
+    const context = setup([
+      fauxAssistantMessage(
+        [fauxToolCall('suggest_next', { suggestions: first }), fauxToolCall('validate', {})],
+        { stopReason: 'toolUse' },
+      ),
+      fauxAssistantMessage(
+        [fauxText('Done.'), fauxToolCall('suggest_next', { suggestions: EDITORIAL_NEXT_STEPS })],
+        { stopReason: 'toolUse' },
+      ),
+    ]);
+    const { generation } = await run(context, 'Check it');
+    expect(generation.status).toBe('completed');
+    expect(generation.usage.modelCalls).toBe(2);
+    const log = await events(context.store, generation.id);
+    const lists = log.flatMap((event) =>
+      event.type === 'suggestions.updated' ? [event.suggestions] : [],
+    );
+    expect(lists).toEqual([first, EDITORIAL_NEXT_STEPS]);
+  });
+
+  it('asks again when the next steps repeat a label, and ends the run when they are fixed', async () => {
+    const context = setup([
+      fauxAssistantMessage(
+        [
+          fauxToolCall('suggest_next', {
+            suggestions: [
+              { label: 'Same', prompt: 'A.' },
+              { label: ' same ', prompt: 'B.' },
+            ],
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      ),
+      fauxAssistantMessage([fauxToolCall('suggest_next', { suggestions: EDITORIAL_NEXT_STEPS })], {
+        stopReason: 'toolUse',
+      }),
+    ]);
+    const { generation } = await run(context, 'Ideas');
+    expect(generation.status).toBe('completed');
+    expect(generation.usage.modelCalls).toBe(2);
+    const log = await events(context.store, generation.id);
+    expect(log.filter((event) => event.type === 'suggestions.updated')).toHaveLength(1);
+    expect(
+      log
+        .filter((event) => event.type === 'tool.completed')
+        .map((event) => event.type === 'tool.completed' && event.ok),
+    ).toEqual([false, true]);
   });
 
   it('reports failed transactions to the agent, which repairs them', async () => {

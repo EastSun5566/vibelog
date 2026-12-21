@@ -2,8 +2,11 @@
 export { syntheticContent, syntheticPost } from './synthetic.js';
 export {
   currentSequence,
+  EDITORIAL_NEXT_STEPS,
   editorialRedesignSteps,
+  inlinedFile,
   lastToolResult,
+  MASTHEAD_KNOB,
   scriptedAgentModel,
 } from './agent.js';
 export { formatPatch } from '../agent/patch.js';
