@@ -152,22 +152,26 @@ export function readKnobs(manifest: string | undefined): DesignKnob[] {
   if (!Array.isArray(knobs)) return [];
   const finite = (value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value);
-  return (knobs as Partial<Record<keyof DesignKnob, unknown>>[])
-    .filter(
-      (knob): knob is DesignKnob =>
-        typeof knob.label === 'string' &&
-        knob.label.trim() !== '' &&
-        typeof knob.token === 'string' &&
-        KNOB_TOKEN.test(knob.token) &&
-        typeof knob.unit === 'string' &&
-        KNOB_UNIT_SET.has(knob.unit) &&
-        finite(knob.min) &&
-        finite(knob.max) &&
-        finite(knob.step) &&
-        knob.min < knob.max &&
-        knob.step > 0,
-    )
-    .slice(0, KNOB_LIMIT);
+  return (
+    (knobs as Partial<Record<keyof DesignKnob, unknown>>[])
+      .filter(
+        (knob): knob is DesignKnob =>
+          typeof knob.label === 'string' &&
+          knob.label.trim() !== '' &&
+          typeof knob.token === 'string' &&
+          KNOB_TOKEN.test(knob.token) &&
+          typeof knob.unit === 'string' &&
+          KNOB_UNIT_SET.has(knob.unit) &&
+          finite(knob.min) &&
+          finite(knob.max) &&
+          finite(knob.step) &&
+          knob.min < knob.max &&
+          knob.step > 0,
+      )
+      // One slider per token, as the workspace check asks; an unsaved edit may still repeat one.
+      .filter((knob, index, all) => all.findIndex((other) => other.token === knob.token) === index)
+      .slice(0, KNOB_LIMIT)
+  );
 }
 
 const KNOB_VALUE = /^(-?(?:\d+\.?\d*|\.\d+))(rem|em|px|%)?$/u;

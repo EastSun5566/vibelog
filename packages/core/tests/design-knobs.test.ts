@@ -145,6 +145,9 @@ describe('design knobs (ADR-038)', () => {
     });
     expect(readKnobs(manifest)).toEqual([knob()]);
     expect(readKnobs('{')).toEqual([]);
+    expect(readKnobs(JSON.stringify({ knobs: [knob(), knob({ label: 'Again' })] }))).toEqual([
+      knob(),
+    ]);
     expect(readKnobs(undefined)).toEqual([]);
     expect(knobValue(CSS, knob())).toBe(2.4);
     expect(knobValue(CSS, knob({ unit: 'px' }))).toBeNull();
