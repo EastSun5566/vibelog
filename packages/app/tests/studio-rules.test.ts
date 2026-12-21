@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cssRules, designChanges } from '../src/studio-client/rules.js';
+import { cssRules, designChanges, matchable, universal } from '../src/studio-client/rules.js';
 import { PICK_LIMITS, PICKED_KINDS, readFrameMessage } from '../src/studio-client/protocol.js';
 import { PICK_LIMITS as CORE_PICK_LIMITS, PICKED_KINDS as CORE_KINDS } from '@vibelog/core';
 
@@ -29,6 +29,46 @@ describe('Studio CSS rules (ADR-039)', () => {
       ['', 'h1, .title:hover > a', ['--heading-size'], 7],
       ['@media (min-width: 40rem)', '.post .meta', [], 11],
       ['@supports (display: grid) @media print', 'a', ['--accent'], 13],
+    ]);
+  });
+
+  it('writes nested rules out against their parent', () => {
+    const nested = `.card { color: var(--text);
+  &:hover, &.lead { color: var(--accent) }
+  .meta { margin: 0 }
+  @media (min-width: 40rem) { padding: 1rem }
+}`;
+    expect(
+      cssRules(THEME, nested).map((rule) => [rule.context, rule.selector, rule.tokens, rule.body]),
+    ).toEqual([
+      ['', '.card', ['--text'], 'color: var(--text);'],
+      ['', ':is(.card):hover, :is(.card).lead', ['--accent'], 'color: var(--accent)'],
+      ['', ':is(.card) .meta', [], 'margin: 0'],
+      ['@media (min-width: 40rem)', '.card', [], 'padding: 1rem'],
+    ]);
+    // A change inside a nested rule is a change of that rule, not of its parent.
+    const changes = designChanges(
+      { [THEME]: nested },
+      { [THEME]: nested.replace('margin: 0', 'margin: 1rem') },
+    );
+    expect(changes.rules.map((item) => [item.change, item.selector])).toEqual([
+      ['changed', ':is(.card) .meta'],
+    ]);
+  });
+
+  it('leaves out selectors that say nothing about one element', () => {
+    expect(universal('*')).toBe(true);
+    expect(universal('*, *::before, *::after')).toBe(true);
+    expect(universal('*:not(.a)')).toBe(false);
+    expect(universal('.a *')).toBe(false);
+    const [star, long, plain] = cssRules(
+      THEME,
+      `* { margin: 0 }\n.${'x'.repeat(1100)} { color: red }\na { color: red }`,
+    );
+    expect([star, long, plain].map((rule) => rule && matchable(rule))).toEqual([
+      false,
+      false,
+      true,
     ]);
   });
 

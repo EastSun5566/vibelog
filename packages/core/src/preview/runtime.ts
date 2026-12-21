@@ -142,9 +142,9 @@ const kindOf = (element) => {
   if (element.closest('nav')) return ['nav', 'Navigation'];
   return ['other', element.localName + ' element'];
 };
-const stepOf = (element) => {
+const stepOf = (element, classes) => {
   let step = element.localName;
-  for (const name of [...element.classList].slice(0, 3)) step += '.' + CSS.escape(name);
+  if (classes) for (const name of [...element.classList].slice(0, 3)) step += '.' + CSS.escape(name);
   const parent = element.parentElement;
   if (parent) {
     const same = [...parent.children].filter((child) => child.localName === element.localName);
@@ -152,9 +152,10 @@ const stepOf = (element) => {
   }
   return step;
 };
-const targetOf = (element) => {
+// Always anchored at <body> or an id, so it names one element; without classes when too long.
+const pathOf = (element, classes) => {
   const steps = [];
-  for (let node = element; node && steps.length < 8; node = node.parentElement) {
+  for (let node = element; node; node = node.parentElement) {
     if (node === document.body || node === document.documentElement) {
       steps.unshift('body');
       break;
@@ -163,10 +164,16 @@ const targetOf = (element) => {
       steps.unshift('#' + CSS.escape(node.id));
       break;
     }
-    steps.unshift(stepOf(node));
+    steps.unshift(stepOf(node, classes));
   }
-  while (steps.length > 1 && steps.join(' > ').length > 512) steps.shift();
-  return steps.join(' > ').slice(0, 512);
+  return steps.join(' > ');
+};
+const targetOf = (element) => {
+  for (const classes of [true, false]) {
+    const path = pathOf(element, classes);
+    if (path.length <= 512) return path;
+  }
+  return null;
 };
 addEventListener('mousemove', (event) => {
   if (!picking) return;
@@ -179,12 +186,19 @@ addEventListener('click', (event) => {
   event.stopImmediatePropagation();
   const element = elementAt(event);
   if (!element) return;
+  const target = targetOf(element);
+  if (target === null) {
+    // Nested too deep to name in 512 characters: pick mode ends without a pick.
+    setPicking(false);
+    send({ type: 'vibe:pick-ended' });
+    return;
+  }
   picked = element;
   setPicking(false);
   const [kind, label] = kindOf(element);
   send({
     type: 'vibe:picked',
-    target: targetOf(element),
+    target,
     kind,
     label,
     tag: element.localName,
@@ -196,8 +210,39 @@ addEventListener('keydown', (event) => {
   setPicking(false);
   send({ type: 'vibe:pick-ended' });
 }, true);
-// States a static page is not in, and parts that are not elements: matched without them.
-const STATES = /::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button)\b|:(?:hover|focus-visible|focus-within|focus|active|visited|target)\b/gu;
+// States a static page is not in, and parts that are not elements. Outside parentheses a state is
+// dropped ('a:hover' styles the link when hovered); inside them it is a state the page is not in
+// at rest, whatever the pointer does ('a:not(:hover)' styles the link at rest). Parts that are
+// not elements are dropped; a selector that leaves invalid is matched as written.
+const STATE = /:(?:hover|focus-visible|focus-within|focus|active|visited|target)\b/uy;
+const PART = /::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button)\b/uy;
+const plainOf = (selector) => {
+  let out = '';
+  let depth = 0;
+  for (let index = 0; index < selector.length; ) {
+    const char = selector[index];
+    if (char === ':') {
+      PART.lastIndex = index;
+      const part = PART.exec(selector);
+      if (part) {
+        index += part[0].length;
+        continue;
+      }
+      STATE.lastIndex = index;
+      const state = STATE.exec(selector);
+      if (state) {
+        if (depth > 0) out += ':not(*)';
+        index += state[0].length;
+        continue;
+      }
+    }
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    out += char;
+    index += 1;
+  }
+  return out.trim();
+};
 const matches = (element, selector) => {
   try {
     return element.matches(selector);
@@ -219,8 +264,16 @@ const matchAll = (data) => {
   if (element && Array.isArray(data.selectors) && data.selectors.length <= 2000)
     data.selectors.forEach((selector, index) => {
       if (typeof selector !== 'string' || selector.length > 1024) return;
-      const plain = selector.replace(STATES, '').trim();
-      if (!plain) return;
+      const stripped = plainOf(selector);
+      let plain = selector;
+      try {
+        if (stripped) {
+          document.documentElement.matches(stripped);
+          plain = stripped;
+        }
+      } catch {
+        plain = selector;
+      }
       if (matches(element, plain)) direct.push(index);
       else {
         for (let node = element.parentElement; node; node = node.parentElement)

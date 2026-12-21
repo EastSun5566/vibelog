@@ -691,16 +691,19 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   - A "Select" toggle in the preview bar sends `vibe:pick`. In pick mode the runtime outlines the
     element under the pointer (a `div[data-vibe-pick]` styled by an adopted sheet) and captures
     the click, so links do not navigate; Esc ends pick mode. A click answers `vibe:picked` with a
-    selector path (at most 8 steps of `tag.class:nth-of-type(n)` from the nearest `id` or
-    `<body>`, ≤ 512 characters), a kind and label read from the platform's markup ("Page title",
+    selector path (steps of `tag.class:nth-of-type(n)` from the nearest `id` or `<body>`, without
+    the classes when that passes 512 characters; an element too deep even then is not picked), a kind and label read from the platform's markup ("Page title",
     "Heading in a post", "Code block", "Link"…), and the start of its text. The Studio validates
     every field (`readFrameMessage`) and shows them only as text.
   - The Studio parses every stylesheet with the CSS editor's parser (`rules.ts`: selectors,
-    at-rule context, `var()` tokens, lines) and sends `vibe:match {id, target, selectors}`; the
+    at-rule context, `var()` tokens, lines; a nested rule is written out against its parent, `&`
+    as `:is(parent)`) and sends `vibe:match {id, target, selectors}`; the
     frame finds the element, keeps it outlined and answers the indexes of the selectors it
     matches, and of those only an ancestor matches, after stripping pseudo-elements and states
-    such as `:hover`. Matches wait for the page of the current design and run again after each
-    preview update on the same route; a new route clears the selection.
+    such as `:hover` outside parentheses; inside them a state counts as not active, so
+    `a:not(:hover)` matches a link at rest wherever the pointer is. A match waits for the page of the current design on its own route, and is dropped
+    when another route loads or the selection is cleared; the selection is matched again after
+    each preview update on the same route, and a new route clears it.
   - A card at the top of the Style panel shows the element, the knobs (ADR-038) whose token its
     rules read, links to the base controls it follows (accent, typeface, theme), its rules with a
     link to their line in Source, and "Ask AI about this element". Rules for `*` are left out.
@@ -711,7 +714,8 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   - After every run the AI panel lists what changed, rule by rule (`designChanges`), with changed
     `:root` tokens ("affects the whole design") and changed templates. For a scoped run it matches
     the changed selectors against the element and marks each rule "this element", "a parent" or
-    "outside your selection".
+    "outside your selection"; `*` rules read "every element", and a selector the frame does not
+    match (over its limits) "not checked".
   - Leaving the Studio with unsaved changes asks first (`beforeunload`).
 - **Why prompt and check, not enforcement**: a validator cannot tell a needed shared change from a
   stray one, and refusing a run costs the writer more than Undo. The list makes a stray change

@@ -6,7 +6,7 @@ import { AiPanel } from './AiPanel.js';
 import { api, ApiError } from './api.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
 import { PICK_LIMITS, readFrameMessage, routeOf } from './protocol.js';
-import { cssRules, type CssRule } from './rules.js';
+import { cssRules, matchable, type CssRule } from './rules.js';
 import { SelectionCard, scopeSelectors, type ElementSelection } from './Selection.js';
 import { StylePanel } from './StylePanel.js';
 import { readKnobs, REQUIRED_TOKENS, stylesheetOf, type BlogDna } from './style.js';
@@ -46,17 +46,13 @@ export type Matcher = (
   selectors: string[],
 ) => Promise<MatchResult | null>;
 
-/** `*`, `*::before` and the like: they match every element, so they say nothing about one. */
-const universal = (selector: string) =>
-  selector.split(',').every((part) => /^\*(?:::?[\w-]+)*$/u.test(part.trim()));
-
 /** Every rule of the design's stylesheets, as many as the frame matches at once. */
 function designRules(files: Readonly<Record<string, string>>): CssRule[] {
   return Object.keys(files)
     .filter((path) => path.endsWith('.css'))
     .sort()
     .flatMap((path) => cssRules(path, files[path] ?? ''))
-    .filter((rule) => rule.selector.length <= PICK_LIMITS.selector && !universal(rule.selector))
+    .filter(matchable)
     .slice(0, PICK_LIMITS.selectors);
 }
 const rulesAt = (rules: readonly CssRule[], indexes: readonly number[]) =>
@@ -130,10 +126,17 @@ export function Studio({
   // ---- Matching selectors in the frame (ADR-039). ----
   /** The sequence of the page the frame shows; matches wait for the current one. */
   const pageSequence = useRef<number | null>(null);
+  /** Matches waiting for the frame: each for one route, for the selection or a run's review. */
   const matching = useRef(
     new Map<
       number,
-      { target: string; selectors: string[]; resolve: (result: MatchResult | null) => void }
+      {
+        route: string;
+        target: string;
+        selectors: string[];
+        selection: boolean;
+        resolve: (result: MatchResult | null) => void;
+      }
     >(),
   );
   const matchCount = useRef(0);
@@ -143,22 +146,43 @@ export function Studio({
       '*',
     );
   };
-  const match = useCallback<Matcher>(
-    (on, target, selectors) =>
-      new Promise((resolve) => {
+  const request = useCallback(
+    (on: string, target: string, selectors: string[], selection: boolean) =>
+      new Promise<MatchResult | null>((resolve) => {
         if (routeOf(routeRef.current) !== routeOf(on)) {
           resolve(null);
           return;
         }
         matchCount.current += 1;
         const id = matchCount.current;
-        const request = { target, selectors: selectors.slice(0, PICK_LIMITS.selectors), resolve };
+        const request = {
+          route: routeOf(on),
+          target,
+          selectors: selectors.slice(0, PICK_LIMITS.selectors),
+          selection,
+          resolve,
+        };
         matching.current.set(id, request);
         if (pageSequence.current === sessionRef.current?.sequence) postMatch(id, request);
         setTimeout(() => {
           if (matching.current.delete(id)) resolve(null);
         }, MATCH_TIMEOUT_MS);
       }),
+    [],
+  );
+  const match = useCallback<Matcher>(
+    (on, target, selectors) => request(on, target, selectors, false),
+    [request],
+  );
+  /** Drops waiting matches, e.g. those of a cleared selection: their answers are not wanted. */
+  const dropMatches = useCallback(
+    (keep: (item: { route: string; selection: boolean }) => boolean) => {
+      for (const [id, item] of matching.current)
+        if (!keep(item)) {
+          matching.current.delete(id);
+          item.resolve(null);
+        }
+    },
     [],
   );
   /** Matches the selection again against the page and the files as they are now. */
@@ -170,10 +194,11 @@ export function Studio({
     const rules = designRules({ ...current.files, ...buffersRef.current });
     rematches.current += 1;
     const turn = rematches.current;
-    void match(
+    void request(
       picked.route,
       picked.target,
       rules.map((rule) => rule.selector),
+      true,
     ).then((result) => {
       if (!result || turn !== rematches.current) return;
       setSelection((value) =>
@@ -187,17 +212,19 @@ export function Studio({
           : value,
       );
     });
-  }, [match]);
+  }, [request]);
   const clearSelection = useCallback(() => {
     selectionRef.current = null;
     rematches.current += 1;
     setSelection(null);
+    // A match still waiting would outline the element again on the next page.
+    dropMatches((item) => !item.selection);
     // An empty target outlines nothing.
     frame.current?.contentWindow?.postMessage(
       { type: 'vibe:match', id: 0, target: '', selectors: [] },
       '*',
     );
-  }, []);
+  }, [dropMatches]);
 
   const fail = useCallback((cause: unknown) => {
     setStatus('error');
@@ -460,7 +487,9 @@ export function Studio({
       routeRef.current = message.path;
       if (current && message.sequence === current.sequence) {
         // The page is current: answer the matches that waited for it, follow the selection.
-        for (const [id, request] of matching.current) postMatch(id, request);
+        // A match for another route has nothing to find here.
+        dropMatches((item) => item.route === path);
+        for (const [id, item] of matching.current) postMatch(id, item);
         if (pickingRef.current)
           frame.current?.contentWindow?.postMessage({ type: 'vibe:pick', on: true }, '*');
         const picked = selectionRef.current;
@@ -484,7 +513,7 @@ export function Studio({
     return () => {
       window.removeEventListener('message', onMessage);
     };
-  }, [route, rematch, clearSelection]);
+  }, [route, rematch, clearSelection, dropMatches]);
 
   // Pick mode follows the toggle; the AI's run turns it off (ADR-039).
   useEffect(() => {

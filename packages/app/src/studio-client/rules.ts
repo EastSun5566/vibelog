@@ -5,6 +5,7 @@
  * parser its CSS editor uses, and the frame only matches selectors.
  */
 import { cssLanguage } from '@codemirror/lang-css';
+import { PICK_LIMITS } from './protocol.js';
 
 type SyntaxNode = ReturnType<typeof cssLanguage.parser.parse>['topNode'];
 
@@ -40,47 +41,101 @@ function blockOf(node: SyntaxNode): SyntaxNode | null {
   return node.getChild('Block');
 }
 
-/** Every rule of a stylesheet, at-rule blocks included; keyframes are not rules of elements. */
+/** Splits a selector list at its top-level commas. */
+function selectorParts(selector: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < selector.length; index += 1) {
+    const char = selector[index];
+    if (char === '(' || char === '[') depth += 1;
+    else if (char === ')' || char === ']') depth -= 1;
+    else if (char === ',' && depth === 0) {
+      parts.push(selector.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  parts.push(selector.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+/** A nested rule's selector as a plain one: `&` is its parent, a bare one is a descendant. */
+function nested(parent: string, selector: string): string {
+  const outer = `:is(${parent})`;
+  return selectorParts(selector)
+    .map((part) => (part.includes('&') ? part.replaceAll('&', outer) : `${outer} ${part}`))
+    .join(', ');
+}
+
+const STATEMENTS = new Set(['RuleSet', ...AT_RULES]);
+
+/**
+ * Every rule of a stylesheet, at-rule blocks and nested rules included (a nested selector is
+ * written out against its parent); keyframes are not rules of elements.
+ */
 export function cssRules(path: string, css: string): CssRule[] {
   const rules: CssRule[] = [];
   const tree = cssLanguage.parser.parse(css);
   const lineAt = (offset: number) => css.slice(0, offset).split('\n').length;
-  tree.iterate({
-    enter(ref) {
-      if (ref.name === 'KeyframesStatement') return false;
-      if (ref.name !== 'RuleSet') return undefined;
-      const node = ref.node;
-      const block = blockOf(node);
-      if (!block) return false;
-      const contexts: string[] = [];
-      for (let parent = node.parent; parent; parent = parent.parent) {
-        if (!AT_RULES.has(parent.name)) continue;
-        const inner = blockOf(parent);
-        contexts.unshift(tidy(css.slice(parent.from, inner ? inner.from : parent.to)));
+  /** A block's own declarations, without the rules and at-rules nested in it. */
+  const own = (block: SyntaxNode) => {
+    let text = '';
+    let from = block.from + 1;
+    for (let child = block.firstChild; child; child = child.nextSibling)
+      if (STATEMENTS.has(child.name)) {
+        text += css.slice(from, child.from);
+        from = child.to;
       }
-      const body = css.slice(block.from + 1, block.to - 1);
-      const tokens = [
-        ...new Set(
-          [...body.replace(/\/\*[\s\S]*?\*\//gu, '').matchAll(/var\(\s*(--[\w-]+)/gu)].flatMap(
-            (match) => (match[1] ? [match[1]] : []),
-          ),
+    return text + css.slice(from, Math.max(from, block.to - 1));
+  };
+  const add = (selector: string, contexts: readonly string[], block: SyntaxNode, at: number) => {
+    const body = own(block);
+    const tokens = [
+      ...new Set(
+        [...body.replace(/\/\*[\s\S]*?\*\//gu, '').matchAll(/var\(\s*(--[\w-]+)/gu)].flatMap(
+          (match) => (match[1] ? [match[1]] : []),
         ),
-      ];
-      const selector = tidy(css.slice(node.from, block.from));
-      if (selector)
-        rules.push({
-          path,
-          selector,
-          context: contexts.join(' '),
-          tokens,
-          body: tidy(body),
-          line: lineAt(node.from),
-        });
-      return false;
-    },
-  });
+      ),
+    ];
+    rules.push({
+      path,
+      selector,
+      context: contexts.join(' '),
+      tokens,
+      body: tidy(body),
+      line: lineAt(at),
+    });
+  };
+  const walk = (node: SyntaxNode, parent: string, contexts: readonly string[]) => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.name === 'KeyframesStatement') continue;
+      const block = blockOf(child);
+      if (!block) continue;
+      if (child.name === 'RuleSet') {
+        const written = tidy(css.slice(child.from, block.from));
+        if (!written) continue;
+        const selector = parent ? nested(parent, written) : written;
+        add(selector, contexts, block, child.from);
+        walk(block, selector, contexts);
+      } else if (AT_RULES.has(child.name)) {
+        const inner = [...contexts, tidy(css.slice(child.from, block.from))];
+        // `.card { @media (…) { padding: 0 } }`: declarations of the rule around it.
+        if (parent && block.getChild('Declaration')) add(parent, inner, block, child.from);
+        walk(block, parent, inner);
+      }
+    }
+  };
+  walk(tree.topNode, '', []);
   return rules;
 }
+
+/** `*`, `*::before` and the like: they match every element, so they say nothing about one. */
+export const universal = (selector: string) =>
+  selectorParts(selector).every((part) => /^\*(?:::?[\w-]+)*$/u.test(part));
+
+/** Whether the frame can match a rule's selector against an element (ADR-039). */
+export const matchable = (rule: CssRule) =>
+  rule.selector.length <= PICK_LIMITS.selector && !universal(rule.selector);
 
 const ROOT = /^(?:html)?:root$/u;
 

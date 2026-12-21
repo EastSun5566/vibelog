@@ -9,7 +9,14 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api.js';
 import { applyFileDelta, draftLines, type ChangeDraft } from './drafts.js';
-import { designChanges, type DesignChanges, type RuleChange } from './rules.js';
+import { PICK_LIMITS } from './protocol.js';
+import {
+  designChanges,
+  matchable,
+  universal,
+  type DesignChanges,
+  type RuleChange,
+} from './rules.js';
 import type { Matcher } from './Studio.js';
 import { draftStylesheets } from './style-draft.js';
 
@@ -47,8 +54,11 @@ export interface AiPanelProps {
   match?: Matcher;
 }
 
-/** Where a changed rule stands against the picked element. */
-type Reach = 'inside' | 'parent' | 'outside';
+/**
+ * Where a changed rule stands against the picked element; `every` for `*` rules, which reach all
+ * elements, and `unchecked` for one the frame cannot match (too long, or past its limit).
+ */
+type Reach = 'inside' | 'parent' | 'outside' | 'every' | 'unchecked';
 interface RunChanges {
   changes: DesignChanges;
   /** For a scoped run: each rule's reach, in the order of `changes.rules`; null if unchecked. */
@@ -63,6 +73,8 @@ const REACH_TEXT: Record<Reach, string> = {
   inside: 'this element',
   parent: 'a parent: may reach more',
   outside: 'outside your selection',
+  every: 'every element',
+  unchecked: 'not checked',
 };
 
 const CHANGE_TEXT: Record<RuleChange['change'], string> = {
@@ -187,19 +199,26 @@ export function AiPanel(props: AiPanelProps) {
     const scoped = start.scope;
     setChanged({ changes, reach: null, label: scoped?.label ?? null });
     if (!scoped || !changes.rules.length || !matcher.current) return;
+    // The same rules the selection matches: `*` rules and unmatchable selectors are not sent.
+    const checked = changes.rules
+      .flatMap((item, index) => (matchable(item.rule) ? [index] : []))
+      .slice(0, PICK_LIMITS.selectors);
     const result = await matcher.current(
       scoped.route,
       scoped.target,
-      changes.rules.map((item) => item.selector),
+      checked.map((index) => changes.rules[index]?.selector ?? ''),
     );
     if (!result?.found) return;
-    const reach = changes.rules.map((_, index): Reach =>
-      result.direct.includes(index)
-        ? 'inside'
-        : result.inherited.includes(index)
-          ? 'parent'
-          : 'outside',
+    const reach = changes.rules.map((item): Reach =>
+      universal(item.selector) ? 'every' : 'unchecked',
     );
+    checked.forEach((index, position) => {
+      reach[index] = result.direct.includes(position)
+        ? 'inside'
+        : result.inherited.includes(position)
+          ? 'parent'
+          : 'outside';
+    });
     setChanged((current) => (current?.changes === changes ? { ...current, reach } : current));
   }, []);
 

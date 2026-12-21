@@ -970,6 +970,71 @@ try {
     );
   });
 
+  await check('the frame matches rules at rest and names deep elements exactly', async () => {
+    /** Posts a message to the frame as the Studio does and waits for the answer of that type. */
+    const ask = (message: Record<string, unknown>, answer: string) =>
+      page.evaluate(
+        ([sent, type]) =>
+          new Promise<Record<string, unknown>>((resolve) => {
+            const frame = document.querySelector<HTMLIFrameElement>('.studio-stage iframe');
+            // No named functions in here: the test runner's transform would wrap them.
+            addEventListener('message', (event: MessageEvent) => {
+              const data = event.data as Record<string, unknown> | null;
+              if (data?.type === type && data.id === sent.id) resolve(data);
+            });
+            frame?.contentWindow?.postMessage(sent, '*');
+          }),
+        [message, answer] as const,
+      );
+    const matched = await ask(
+      {
+        type: 'vibe:match',
+        id: 9001,
+        target: 'body',
+        selectors: ['body:hover', 'body:not(:hover)', 'body:is(:focus, :hover)', 'main'],
+      },
+      'vibe:matched',
+    );
+    assert(
+      JSON.stringify(matched.direct) === '[0,1]',
+      `matched at rest: ${JSON.stringify(matched)}`,
+    );
+    // Two identical subtrees, deeper than any short path: the pick names the second one.
+    await studio.preview().evaluate(() => {
+      for (let copy = 0; copy < 2; copy += 1) {
+        const root = document.createElement('div');
+        let node = root;
+        for (let depth = 0; depth < 12; depth += 1) {
+          const child = document.createElement('div');
+          child.className = 'deep';
+          node.append(child);
+          node = child;
+        }
+        node.textContent = 'deep text';
+        document.querySelector('main')?.prepend(root);
+      }
+    });
+    const picked = page.evaluate(
+      () =>
+        new Promise<string>((resolve) => {
+          addEventListener('message', (event: MessageEvent) => {
+            const data = event.data as { type?: unknown; target?: unknown } | null;
+            if (data?.type === 'vibe:picked') resolve(String(data.target));
+          });
+        }),
+    );
+    await selectButton.click();
+    await studio.preview().locator('main > div:nth-of-type(2) .deep:not(:has(.deep))').click();
+    const target = await picked;
+    const same = await studio.preview().evaluate((path) => {
+      const second = document.querySelectorAll('main > div')[1];
+      return document.querySelector(path) === second?.querySelector('.deep:not(:has(.deep))');
+    }, target);
+    assert(target.startsWith('body') || target.startsWith('#'), `unanchored: ${target}`);
+    assert(same, `the path names another element: ${target}`);
+    await page.getByRole('button', { name: 'Clear selection' }).click();
+  });
+
   await check('a scoped AI request names the element; changes outside it are marked', async () => {
     const THEME = 'styles/theme.css';
     let request = '';
