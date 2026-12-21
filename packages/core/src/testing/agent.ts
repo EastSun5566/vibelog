@@ -45,6 +45,19 @@ export function lastToolResult(context: TranscriptContext): Record<string, unkno
   return null;
 }
 
+/** A file of the design as the first message inlined it, or null when it was not inlined. */
+export function inlinedFile(context: TranscriptContext, path: string): string | null {
+  for (const message of context.messages) {
+    if (message.role !== 'user' || typeof message.content !== 'string') continue;
+    const start = message.content.indexOf(`\n--- ${path}\n`);
+    if (start === -1) continue;
+    const rest = message.content.slice(start + path.length + 6);
+    const end = rest.indexOf('\n--- ');
+    return end === -1 ? rest : rest.slice(0, end);
+  }
+  return null;
+}
+
 /** The workspace sequence the newest tool result reported, or the one in the first message. */
 export function currentSequence(context: TranscriptContext): number {
   const result = lastToolResult(context);
@@ -63,7 +76,7 @@ const THEME = 'styles/theme.css';
 const EDITORIAL_CSS = `
 /* Editorial front page */
 .masthead { padding-block: 3rem 2rem; margin-block-end: 2rem; border-block-end: 3px double var(--text); text-align: center; }
-.masthead h1 { margin: 0.2em 0; font-size: clamp(2.4rem, 6vw, 4.2rem); letter-spacing: -0.02em; line-height: 1.1; }
+.masthead h1 { margin: 0.2em 0; font-size: clamp(2.4rem, 6vw, var(--masthead-size)); letter-spacing: -0.02em; line-height: 1.1; }
 .masthead-kicker { margin: 0; color: var(--muted); font-size: 0.8rem; letter-spacing: 0.2em; text-transform: uppercase; }
 .masthead-description { margin: 0; color: var(--muted); font-style: italic; }
 .front-page { display: grid; gap: 2rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); }
@@ -86,9 +99,30 @@ const EDITORIAL_HOME = `<section class="masthead">
 <vibe-pagination></vibe-pagination>
 `;
 
+/** The knob the editorial redesign offers for its masthead (ADR-038). */
+export const MASTHEAD_KNOB = {
+  label: 'Masthead size',
+  token: '--masthead-size',
+  min: 2.4,
+  max: 5,
+  step: 0.2,
+  unit: 'rem',
+} as const;
+
+/** The next steps the editorial redesign offers when it is done (ADR-038). */
+export const EDITORIAL_NEXT_STEPS = [
+  { label: 'Quieter masthead', prompt: 'Make the masthead smaller and less bold.' },
+  {
+    label: 'Serif headings only',
+    prompt: 'Use the serif only for headings, and a sans for body text.',
+  },
+  { label: 'Wider lead story', prompt: 'Give the lead story a wider image and a larger excerpt.' },
+];
+
 /**
  * A two-step "editorial" redesign of the bundled default design, the way a real agent is asked
- * to work: read, a small palette change first, then the structural change, then a summary.
+ * to work: read, a small palette change first, then the structural change with a knob for the
+ * masthead, then a summary with next steps.
  */
 export function editorialRedesignSteps(): FauxResponseStep[] {
   let theme = '';
@@ -123,22 +157,42 @@ export function editorialRedesignSteps(): FauxResponseStep[] {
         { stopReason: 'toolUse' },
       );
     },
-    (context) =>
-      fauxAssistantMessage(
+    (context) => {
+      // The knob needs the manifest, which the first message has for a design of this size.
+      const manifest = inlinedFile(context, 'manifest.json');
+      const knobs = manifest
+        ? [
+            {
+              type: 'write' as const,
+              path: 'manifest.json',
+              content: `${JSON.stringify({ ...(JSON.parse(manifest) as object), knobs: [MASTHEAD_KNOB] }, null, 2)}\n`,
+            },
+          ]
+        : [];
+      const root = theme.replace(':root {', ':root {\n  --masthead-size: 3.6rem;');
+      return fauxAssistantMessage(
         [
           fauxText('Now an editorial front page with a lead story.'),
           fauxToolCall('apply_changes', {
             expectedSequence: currentSequence(context),
             patch: formatPatch([
               { type: 'write', path: 'templates/home.liquid', content: EDITORIAL_HOME },
-              { type: 'write', path: THEME, content: `${theme}${EDITORIAL_CSS}` },
+              { type: 'write', path: THEME, content: `${root}${EDITORIAL_CSS}` },
+              ...knobs,
             ]),
           }),
         ],
         { stopReason: 'toolUse' },
-      ),
+      );
+    },
     fauxAssistantMessage(
-      'The blog now has a warm paper palette, serif type and an editorial front page with the newest post as the lead.',
+      [
+        fauxText(
+          'The blog now has a warm paper palette, serif type and an editorial front page with the newest post as the lead.',
+        ),
+        fauxToolCall('suggest_next', { suggestions: EDITORIAL_NEXT_STEPS }),
+      ],
+      { stopReason: 'toolUse' },
     ),
   ];
 }

@@ -1,6 +1,7 @@
 import { GLOBAL_NAMES, SCOPE_NAMES } from './context.js';
 import type { RouteKind } from '../routes/manifest.js';
 import { checkCodeBlockContrast } from '../security/code-blocks.js';
+import { checkDesignKnobs } from '../security/design-knobs.js';
 import { checkDesignTokens } from '../security/design-tokens.js';
 import { checkStylesheet } from '../security/css.js';
 import { error, hasErrors, type Diagnostic } from '../shared/diagnostics.js';
@@ -103,7 +104,11 @@ export function compileDesign(workspace: DesignWorkspace): CompileResult {
   }
   if (!compiled.templates || hasErrors(diagnostics)) return { design: null, diagnostics };
   const stylesheets = manifest.styles.map((path) => ({ path, css: workspace.files[path] ?? '' }));
-  diagnostics.push(...checkCodeBlockContrast(stylesheets), ...checkDesignTokens(stylesheets));
+  diagnostics.push(
+    ...checkCodeBlockContrast(stylesheets),
+    ...checkDesignTokens(stylesheets),
+    ...checkDesignKnobs(manifest.knobs, stylesheets),
+  );
 
   diagnostics.push(...checkBindings(compiled.templates, manifest.layout, new Set(GLOBAL_NAMES)));
   for (const kind of ROUTE_KINDS)

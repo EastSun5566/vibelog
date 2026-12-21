@@ -1,9 +1,17 @@
 export * from './content/index.js';
-export type { DesignManifest, DesignWorkspace, WorkspaceCheck } from './design/workspace.js';
+export type {
+  DesignKnob,
+  DesignManifest,
+  DesignWorkspace,
+  WorkspaceCheck,
+} from './design/workspace.js';
 export {
+  KNOB_UNITS,
+  MAX_KNOBS,
   WORKSPACE_LIMITS,
   checkWorkspace,
   checkWorkspacePath,
+  knobSchema,
   manifestSchema,
   workspaceHash,
 } from './design/workspace.js';
@@ -17,9 +25,12 @@ export {
   DEFAULT_CONTENT_WIDTH,
   directionValues,
   FONTS,
+  knobValue,
+  readKnobs,
   stylesheetOf,
   themeTraits,
   THEMES,
+  writeKnob,
   writeRootTokens,
 } from './design/style.js';
 export type { BlogDirection, BlogDna, BlogDnaNote, Theme } from './design/style.js';
@@ -73,6 +84,7 @@ export {
   readRootTokens,
   type DesignToken,
 } from './security/design-tokens.js';
+export { checkDesignKnobs } from './security/design-knobs.js';
 export { DiagnosticError } from './shared/diagnostics.js';
 export type { Diagnostic, DiagnosticSeverity } from './shared/diagnostics.js';
 export * from './publisher/index.js';

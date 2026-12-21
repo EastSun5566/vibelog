@@ -707,14 +707,15 @@ try {
     const steps = await page.locator('.studio-ai-activity > li').allInnerTexts();
     assert(
       steps.join('|') ===
-        'Reading styles/theme.css|Updating styles/theme.css|Updating templates/home.liquid, styles/theme.css',
+        'Reading styles/theme.css|Updating styles/theme.css|Updating templates/home.liquid, styles/theme.css, manifest.json|Suggesting next steps',
       `activity: ${steps.join('|')}`,
     );
     const drafted = await page.evaluate(() =>
       [...(window as unknown as { draftsSeen: Set<string> }).draftsSeen].sort(),
     );
     assert(
-      drafted.join('|') === 'styles/theme.css|templates/home.liquid',
+      // The small manifest change may finish before the panel draws it.
+      ['styles/theme.css', 'templates/home.liquid'].every((path) => drafted.includes(path)),
       `changes shown while written: ${drafted.join('|')}`,
     );
     assert((await page.locator('.studio-ai-drafts').count()) === 0, 'drafts left after the run');
@@ -727,6 +728,23 @@ try {
       () => document.querySelector('.studio-status')?.textContent === 'Saved',
     );
     assert((await page.locator('.studio-editor[inert]').count()) === 0, 'editor still locked');
+    // The run's own next steps replace the starting ideas; a click fills the prompt (ADR-038).
+    const next = page.getByRole('group', { name: 'Next steps' });
+    const offered = await next.getByRole('button').allInnerTexts();
+    assert(
+      offered.join('|') === 'Quieter masthead|Serif headings only|Wider lead story',
+      `next steps: ${offered.join('|')}`,
+    );
+    assert((await page.getByRole('group', { name: 'Ideas' }).count()) === 0, 'ideas still shown');
+    const prompt = page.getByLabel('Describe the design you want');
+    await prompt.fill('');
+    await next.getByRole('button', { name: 'Quieter masthead' }).click();
+    assert(
+      (await prompt.inputValue()) === 'Make the masthead smaller and less bold.',
+      `prompt: ${await prompt.inputValue()}`,
+    );
+    assert((await runStatus()) === 'completed', 'a next step started a run');
+    await prompt.fill('');
     await page.getByRole('tab', { name: 'History' }).click();
     const top = await page.locator('.studio-history > li').first().innerText();
     assert(top.includes('ai') && top.includes('editorial journal'), `history: ${top}`);
@@ -856,6 +874,25 @@ try {
     await card.getByRole('button', { name: 'Default look' }).click();
     await studio.nextPage(before);
     assert((await token()) === '#ffffff', `default: ${await token()}`);
+  });
+
+  await check('a knob the AI added moves its token in the preview', async () => {
+    const size = () =>
+      studio
+        .preview()
+        .evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue('--masthead-size').trim(),
+        );
+    await page.getByRole('tab', { name: 'Style' }).click();
+    const slider = page.getByRole('slider', { name: 'Masthead size' });
+    assert((await slider.inputValue()) === '3.6', `knob at ${await slider.inputValue()}`);
+    assert((await size()) === '3.6rem', `token ${await size()}`);
+    const before = await studio.sequence();
+    await slider.fill('4.4');
+    await studio.nextPage(before);
+    assert((await size()) === '4.4rem', `moved to ${await size()}`);
+    const shown = await page.locator('.style-knob output').innerText();
+    assert(shown === '4.4rem', `shown ${shown}`);
   });
 
   await check('Shuffle all and the dice change the look', async () => {
