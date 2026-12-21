@@ -649,3 +649,76 @@ button[aria-current='true'] {
   color: var(--warn);
   font-style: normal;
 }
+
+/* Readability (ADR-040) */
+.readability-ok {
+  flex-shrink: 0;
+  margin: 16px 16px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.readability-ok::before {
+  content: '✓ ';
+  color: #1a7f37;
+}
+.readability {
+  flex-shrink: 0;
+  display: grid;
+  gap: 8px;
+  margin: 16px 16px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  background: #fff8e6;
+}
+.readability header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.readability h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.readability h3 small {
+  color: var(--warn);
+  font-weight: 400;
+}
+.readability ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.readability li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+.readability li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.readability-actions {
+  display: flex;
+  gap: 6px;
+}
+.studio-ai-readability {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.studio-ai-readability h4 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+.studio-ai-readability ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}

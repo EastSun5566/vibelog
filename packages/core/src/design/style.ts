@@ -24,8 +24,15 @@ export const FONTS: Readonly<Record<FontKey, { label: string; stack: string }>> 
   },
   mono: {
     label: 'Mono',
-    stack: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    // Monospace fonts have no CJK glyphs: a CJK sans follows them (ADR-040).
+    stack:
+      'ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans TC", "PingFang TC", monospace',
   },
+};
+
+/** Stacks a font had before, still recognised as that font when a design was saved with them. */
+export const PREVIOUS_FONT_STACKS: Readonly<Partial<Record<FontKey, readonly string[]>>> = {
+  mono: ['ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'],
 };
 
 export const NEUTRALS: Readonly<Record<Mode, RootValues>> = {

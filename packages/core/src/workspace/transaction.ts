@@ -5,6 +5,7 @@ import type { Renderer } from '../renderer/renderer.js';
 import type { RouteKind, SiteRoute } from '../routes/manifest.js';
 import { CODE_BLOCK_CONTRAST } from '../security/code-blocks.js';
 import { TOKEN_REGRESSIONS } from '../security/design-tokens.js';
+import { newReadabilityIssues } from '../security/readability.js';
 import {
   newWriterText,
   WRITER_TEXT_FILTERS,
@@ -60,6 +61,11 @@ export interface TransactionInput {
    * than words in `request`, the writer's own request (ADR-035).
    */
   writerText?: { request: string };
+  /**
+   * Set for changes by VibeLog's AI: the change may not add a readability issue for a blog in
+   * `language` (ADR-040). The writer's own changes only see them in the Style panel.
+   */
+  readability?: { language: string };
 }
 
 export function initialWorkspaceState(workspace: DesignWorkspace): WorkspaceState {
@@ -209,7 +215,8 @@ function writerTextError(entry: WriterTextEntry): Diagnostic {
  * 5. one route of each kind is rendered, which also checks the structural rules
  *    (one `vibe-outlet`, one `vibe-post-content` on posts, the final document checks), and code
  *    blocks the change makes unreadable and design tokens it breaks are refused;
- *    a change by the AI that adds words the writer did not write is refused too (ADR-035);
+ *    a change by the AI that adds words the writer did not write is refused too (ADR-035), and so
+ *    is one that adds a readability issue (ADR-040);
  * 6. the new state is accepted with the next sequence, or nothing changes.
  *
  * Templates and CSS can change together, so a design never passes through a broken half-step.
@@ -221,6 +228,7 @@ export async function applyTransaction({
   content,
   siteUrl,
   writerText,
+  readability,
 }: TransactionInput): Promise<TransactionResult> {
   const reject = (conflict: boolean, diagnostics: Diagnostic[]): TransactionResult => ({
     ok: false,
@@ -254,6 +262,16 @@ export async function applyTransaction({
       renderer.writerText(workspace),
     ]);
     const added = newWriterText(before, after, writerText.request).map(writerTextError);
+    if (added.length) return reject(false, [...diagnostics, ...added]);
+  }
+  if (readability) {
+    const [before, after] = await Promise.all([
+      renderer.readability(state.workspace, readability.language),
+      renderer.readability(workspace, readability.language),
+    ]);
+    const added = newReadabilityIssues(before, after).map((issue) =>
+      error(issue.code, issue.message, issue.path, { line: issue.line }),
+    );
     if (added.length) return reject(false, [...diagnostics, ...added]);
   }
 

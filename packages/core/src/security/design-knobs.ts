@@ -23,7 +23,7 @@ const PAGE_SELECTORS = new Set(['html', 'body', ':root']);
  * The smallest `min` per unit: body text where the page's own font size reads the token, other
  * text, and line heights. A plain number in a font size is taken as a factor of 1em.
  */
-const FLOORS = {
+export const FLOORS = {
   page: { rem: 1, em: 1, px: 16, '%': 100, '': 1 },
   text: { rem: 0.75, em: 0.75, px: 12, '%': 75, '': 0.75 },
   lineHeight: { rem: 1.2, em: 1.2, px: null, '%': 120, '': 1.2 },

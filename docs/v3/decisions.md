@@ -725,3 +725,60 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   stop matching after a structural change (the card then says so); the AI's scope is advisory;
   "What changed" is not shown for a run the page reattached to after a reload. The published
   `@vibelog/core` 2.0.0 has no scope; the app uses the workspace's core.
+
+## ADR-040: Readability checks, with fixes in the Style panel
+
+- **Context**: Only two readability rules existed: `--text` and `--accent` contrast on
+  `--background` (a warning in the token check) and the knob floors (ADR-038). Nothing measured
+  secondary text, colors on raised areas, literal font sizes, line height, line length or, for a
+  Chinese, Japanese or Korean blog, whether the body font stack names a CJK font (the Terminal
+  theme's did not). The UX research asked for checks that need no browser, shown as "problems
+  found and fixed" with values before and after.
+- **Decision**:
+  - `readability(stylesheets, language)` in core (`security/readability.ts`) returns issues with a
+    code, an English message for the agent, the path, the line where there is one, the measured
+    value, what it needs and, where a token value resolves it, a `fix`:
+    - `readability.contrast`: `--text` and `--muted` at least 4.5:1 (WCAG 1.4.3), `--accent` at
+      least 3:1 (as the Style panel warns), each on `--background` and on `--surface`. Colors are
+      read from the first `:root` rule as the panel reads them; translucent or computed colors
+      cannot be decided and are skipped. The fix moves the token's lightness, keeping hue and
+      saturation, in steps of 0.5% until it reaches the minimum on every background.
+    - `readability.font-size`: literal sizes (px, rem, em, %, `clamp()`'s minimum, `x-small` and
+      `xx-small`) use the knob floors: 1rem on `html`, `body`, `:root` and `.vibe-post-content`,
+      0.75rem elsewhere, em and % taken against 1rem. No fix: Source or the AI.
+    - `readability.line-height`: body text (the same four selectors) at least 1.5 (WCAG 1.4.8),
+      1.6 for a CJK language; `normal` counts as 1.2. No fix.
+    - `readability.line-length`: `--content-width` over the body font size, at about one
+      character per em for CJK and two for Latin text: 20–50 CJK characters, 40–100 Latin. WCAG
+      1.4.8 (AAA) asks for at most 80 (40 CJK); the bounds are looser because the estimate is
+      rough and the column also holds code and images. The fix is the widest (or narrowest) width
+      in range, in steps of 0.5rem.
+    - `readability.cjk-font`: for `zh`, `ja` and `ko`, `--font-body` names a known CJK family. The
+      fix adds the families for the language (TC for `zh-TW`, `zh-HK`, `zh-Hant`; SC for other
+      Chinese; JP; KR), serif or sans by the stack's generic family, before the generic families.
+  - The check parses untrusted CSS, so it runs as a render job (`Renderer.readability`, cached by
+    workspace hash and language). The contrast warning moved out of `checkDesignTokens` into it.
+  - **AI changes only are refused**: `applyTransaction` takes `readability: { language }` for the
+    agent's changes (beside `writerText`, ADR-035) and refuses a change whose report has an issue
+    the design before it did not have (keyed by code, path, selector, token and background). A
+    worse value of an issue the design already had is not refused. The writer's own edits are
+    never refused by it. The agent's request lists the design's issues (at most 12), and the
+    system prompt says that a change adding one is refused.
+  - `GET /api/sessions/:id/readability` answers the report for the session's current design and
+    its sequence. A card at the top of the Style panel shows it 300 ms after each new sequence:
+    each issue in plain words ("Secondary text on the background: 3.1:1, needs 4.5:1"), "Fix"
+    where there is a fix (written to the first `:root` rule like the other controls, so preview,
+    undo and save work as usual), "Fix all", and "Open in Source" and "Ask AI" otherwise. With
+    no issues: "Readable: no problems found."
+  - The AI panel keeps the report from the start of a run and, when the run ends, lists
+    "Readability fixed" (contrast as before → after, the rest as "was X, now meets Y") and
+    "Still to fix".
+  - The Mono stack (and so the Terminal theme) gains `"Noto Sans TC", "PingFang TC"` before
+    `monospace`; the Style panel still recognises the old stack as Mono.
+- **Why AI only**: the writer decides their own design, and a refused edit while typing would
+  stop them; the AI should not make a blog harder to read, and a refusal costs it one more turn.
+- **Limits**: no browser rendering, so computed styles, overflow, wide tables and images are not
+  checked; only literal values and the first `:root` rule's tokens are read; em is taken against
+  1rem; line length is an estimate from average character widths; colors set outside the tokens,
+  and colors that are not solid, are not measured. The published `@vibelog/core` 2.0.0 has no
+  readability check; the app uses the workspace's core.

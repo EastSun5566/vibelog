@@ -6,6 +6,7 @@ import { AiPanel } from './AiPanel.js';
 import { api, ApiError } from './api.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
 import { PICK_LIMITS, readFrameMessage, routeOf } from './protocol.js';
+import { ReadabilityCard, type ReadabilityReport } from './Readability.js';
 import { cssRules, matchable, type CssRule } from './rules.js';
 import { SelectionCard, scopeSelectors, type ElementSelection } from './Selection.js';
 import { StylePanel } from './StylePanel.js';
@@ -22,6 +23,8 @@ type Panel = 'ai' | 'style' | 'source' | 'diagnostics' | 'history';
 /** Brings a design back to the Style panel's variables while keeping how it looks. */
 const RECONNECT_PROMPT = `Keep the look exactly as it is, but make the quick style controls work again: declare ${REQUIRED_TOKENS.join(', ')} with the current colors and body font in the first :root rule of the main stylesheet, and use them with var() wherever the design sets the page background, text color, link color and body font.`;
 type Status = 'loading' | 'idle' | 'applying' | 'invalid' | 'saving' | 'error';
+/** How long a sequence stays before its readability is measured, so typing does not flood. */
+const READABILITY_DELAY_MS = 300;
 
 /** Where the preview frame should be: changes when the Studio, not the frame, moves it. */
 interface Target {
@@ -94,6 +97,8 @@ export function Studio({
   const [aiRequest, setAiRequest] = useState<{ prompt: string; key: number } | null>(null);
   /** An AI generation holds the session: the editor and the revision actions wait. */
   const [generating, setGenerating] = useState(false);
+  /** What the current design's CSS gets wrong for reading (ADR-040). */
+  const [readability, setReadability] = useState<ReadabilityReport | null>(null);
   /** Pick mode in the preview, and the element picked (ADR-039). */
   const [picking, setPicking] = useState(false);
   const [selection, setSelection] = useState<ElementSelection | null>(null);
@@ -104,6 +109,23 @@ export function Studio({
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const sessionId = session?.id;
+  const sequence = session?.sequence;
+  useEffect(() => {
+    if (sessionId === undefined || sequence === undefined) return undefined;
+    const timeout = setTimeout(() => {
+      api.readability(sessionId).then(
+        (report) => {
+          // An answer for an older sequence is dropped: a newer request follows.
+          if (report.sequence === sessionRef.current?.sequence) setReadability(report);
+        },
+        () => undefined,
+      );
+    }, READABILITY_DELAY_MS);
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [sessionId, sequence]);
   const buffersRef = useRef(buffers);
   buffersRef.current = buffers;
   const frame = useRef<HTMLIFrameElement>(null);
@@ -651,7 +673,12 @@ export function Studio({
     });
   };
 
-  const openDiagnostic = (item: Diagnostic) => {
+  const askAiWith = (prompt: string) => {
+    setPanel('ai');
+    setAiRequest((current) => ({ prompt, key: (current?.key ?? 0) + 1 }));
+  };
+
+  const openDiagnostic = (item: Pick<Diagnostic, 'path' | 'line'>) => {
     if (!item.path || session?.files[item.path] === undefined) return;
     setSelected(item.path);
     setPanel('source');
@@ -775,10 +802,23 @@ export function Studio({
               scope={scope}
               onClearScope={clearSelection}
               match={match}
+              readability={readability}
+              stylesheet={stylesheet}
             />
           </div>
         ) : null}
         <div className="studio-panel" hidden={panel !== 'style'}>
+          <ReadabilityCard
+            report={readability}
+            stylesheet={stylesheet}
+            css={buffers[stylesheet] ?? session.files[stylesheet]}
+            disabled={generating || status === 'saving'}
+            onFix={(css) => {
+              replaceFile(stylesheet, css);
+            }}
+            onOpen={openDiagnostic}
+            {...(ai ? { onAsk: askAiWith } : {})}
+          />
           {selection ? (
             <SelectionCard
               selection={selection}
@@ -810,11 +850,7 @@ export function Studio({
             {...(ai
               ? {
                   onReconnect: () => {
-                    setPanel('ai');
-                    setAiRequest((current) => ({
-                      prompt: RECONNECT_PROMPT,
-                      key: (current?.key ?? 0) + 1,
-                    }));
+                    askAiWith(RECONNECT_PROMPT);
                   },
                 }
               : {})}

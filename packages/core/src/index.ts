@@ -85,6 +85,17 @@ export {
   type DesignToken,
 } from './security/design-tokens.js';
 export { checkDesignKnobs } from './security/design-knobs.js';
+export {
+  readability,
+  newReadabilityIssues,
+  isCjk,
+  READABILITY_CJK_FONT,
+  READABILITY_CONTRAST,
+  READABILITY_FONT_SIZE,
+  READABILITY_LINE_HEIGHT,
+  READABILITY_LINE_LENGTH,
+  type ReadabilityIssue,
+} from './security/readability.js';
 export { DiagnosticError } from './shared/diagnostics.js';
 export type { Diagnostic, DiagnosticSeverity } from './shared/diagnostics.js';
 export * from './publisher/index.js';

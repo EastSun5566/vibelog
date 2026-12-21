@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { loadBundledDesign } from '../src/design/defaults.js';
 import {
   DESIGN_TOKENS,
-  TOKEN_CONTRAST,
   TOKEN_LITERAL_COLOR,
   TOKEN_MISSING,
   TOKEN_UNUSED,
@@ -87,19 +86,6 @@ describe('design token contract', () => {
     });
     expect(found?.message).toContain('2 declarations');
     expect(found?.message).toContain('.card');
-  });
-
-  it('warns when text or links are hard to read on the background', () => {
-    const found = check(
-      `:root { --background: #ffffff; --text: #bbbbbb; --accent: #dddddd; --font-body: serif; } ${USE}`,
-    );
-    expect(found.filter((item) => item.code === TOKEN_CONTRAST)).toHaveLength(2);
-    // Colors given through other tokens are resolved; undecidable ones are skipped.
-    expect(
-      codes(
-        `:root { --ink: #111111; --background: #ffffff; --text: var(--ink); --accent: color-mix(in srgb, red, blue); --font-body: serif; } ${USE}`,
-      ),
-    ).toEqual([]);
   });
 
   it('skips stylesheets it cannot parse', () => {

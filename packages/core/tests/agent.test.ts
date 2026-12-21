@@ -958,6 +958,33 @@ describe('generation event store', () => {
   });
 });
 
+describe('readability in the request (ADR-040)', () => {
+  it('lists the issues the design already has, at most 12', async () => {
+    const state = initialWorkspaceState(await loadBundledDesign());
+    expect(
+      agentUserMessage({ prompt: 'Calmer', state, currentRoute: '/', readability: [] }),
+    ).not.toContain('Readability problems');
+    const issue = (index: number) => ({
+      code: 'readability.font-size',
+      message: `font-size 8px on .s${String(index)} is below 12px.`,
+      path: 'styles/theme.css',
+      value: '8px',
+      target: '12px',
+    });
+    const message = agentUserMessage({
+      prompt: 'Easier to read',
+      state,
+      currentRoute: '/',
+      readability: Array.from({ length: 14 }, (_, index) => issue(index)),
+    });
+    expect(message).toContain(
+      'Readability problems the design already has:\n- font-size 8px on .s0',
+    );
+    expect(message).toContain('- font-size 8px on .s11 is below 12px.\n- and 2 more');
+    expect(message).not.toContain('.s12 ');
+  });
+});
+
 describe('scoped requests (ADR-039)', () => {
   it('adds the selected element to the request only when there is one', async () => {
     const state = initialWorkspaceState(await loadBundledDesign());

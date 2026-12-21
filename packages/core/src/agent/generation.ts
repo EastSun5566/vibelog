@@ -451,6 +451,11 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
     };
     const stopRequested = async () => controller.signal.aborted || (await shouldStop());
 
+    // What the design already gets wrong, so "easier to read" can fix it; optional.
+    const readability = await preview
+      .readability(previewSessionId, generation.ownerId)
+      .then(({ issues }) => issues)
+      .catch(() => []);
     const messages: Message[] = [
       {
         role: 'user',
@@ -459,6 +464,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
           state: current,
           currentRoute: start.currentRoute,
           scope: generation.scope ?? null,
+          readability,
         }),
         timestamp: Date.now(),
       },
