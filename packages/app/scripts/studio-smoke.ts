@@ -895,6 +895,141 @@ try {
     assert(shown === '4.4rem', `shown ${shown}`);
   });
 
+  // ---- Selecting an element in the preview (ADR-039). ----
+  const selectButton = page.getByRole('button', { name: 'Select', exact: true });
+  const card = page.locator('.studio-panel:not([hidden]) .selection');
+  /** Turns pick mode on and clicks an element of the preview. */
+  const pick = async (selector: string) => {
+    await selectButton.click();
+    assert((await selectButton.getAttribute('aria-pressed')) === 'true', 'pick mode not on');
+    await studio.preview().locator(selector).first().click();
+    await page.waitForFunction(
+      () => document.querySelector('.selection-rules, .selection .studio-empty') !== null,
+    );
+  };
+
+  await check('picking an element shows what styles it, with its own controls', async () => {
+    await page.getByRole('tab', { name: 'Style' }).click();
+    await pick('.masthead h1');
+    assert((await selectButton.getAttribute('aria-pressed')) === 'false', 'pick mode stayed on');
+    const text = await card.innerText();
+    assert(text.includes('Selected: Page title'), `card: ${text}`);
+    const rules = await card.locator('.selection-rules code').allInnerTexts();
+    assert(rules.includes('.masthead h1'), `rules: ${rules.join('|')}`);
+    assert(
+      (await card.getByRole('button', { name: 'Typeface' }).count()) === 1,
+      'no link to the typeface',
+    );
+    assert(
+      (await studio.preview().locator('[data-vibe-pick][data-on]').count()) === 1,
+      'the element is not outlined',
+    );
+    // The knob its rule reads, right in the card; the selection follows the reloaded page.
+    const slider = card.getByRole('slider', { name: 'Masthead size' });
+    const before = await studio.sequence();
+    await slider.fill('4');
+    await studio.nextPage(before);
+    const size = await studio
+      .preview()
+      .evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--masthead-size').trim(),
+      );
+    assert(size === '4rem', `token ${size}`);
+    await page.waitForFunction(
+      () => document.querySelector('[data-vibe-pick]')?.isConnected !== false,
+    );
+    assert((await card.locator('.style-note').count()) === 0, 'element lost after the update');
+    const line = await card.locator('.selection-open').first().innerText();
+    await card.locator('.selection-open').first().click();
+    assert(
+      (await page.getByRole('tab', { name: 'Source' }).getAttribute('aria-selected')) === 'true',
+      'Open in Source did not open the source',
+    );
+    assert(line.startsWith('styles/theme.css:'), `rule at ${line}`);
+  });
+
+  await check('in pick mode a link is picked, not followed; Esc ends pick mode', async () => {
+    await page.getByRole('tab', { name: 'Style' }).click();
+    const pages = await page.evaluate(() => window.__vibe.pages.length);
+    await pick('main a[href]');
+    // A post's title link reads as its heading: the link styles live under it.
+    assert(/Selected: (?:Link|Heading)/u.test(await card.innerText()), await card.innerText());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const after = await page.evaluate(() => window.__vibe.pages.slice(-1)[0]?.path);
+    assert(
+      (await page.evaluate(() => window.__vibe.pages.length)) === pages && after === '/',
+      `the link was followed to ${String(after)}`,
+    );
+    await selectButton.click();
+    await studio.preview().locator('body').press('Escape');
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('.studio-preview-bar button')]
+          .find((button) => button.textContent?.includes('Select'))
+          ?.getAttribute('aria-pressed') === 'false',
+    );
+  });
+
+  await check('a scoped AI request names the element; changes outside it are marked', async () => {
+    const THEME = 'styles/theme.css';
+    let request = '';
+    script = () =>
+      scriptedAgentModel([
+        (context) => {
+          const first = context.messages.find((message) => message.role === 'user');
+          request = typeof first?.content === 'string' ? first.content : '';
+          return fauxAssistantMessage(
+            [fauxText('Reading the styles.'), fauxToolCall('read_file', { path: THEME })],
+            { stopReason: 'toolUse' },
+          );
+        },
+        (context) => {
+          const read = lastToolResult(context);
+          const original = typeof read?.content === 'string' ? read.content : '';
+          const content = original
+            .replace('.masthead h1 { margin: 0.2em 0;', '.masthead h1 { margin: 0.4em 0;')
+            .replace('.masthead-kicker { margin: 0;', '.masthead-kicker { margin: 0 0 0.5em;');
+          return fauxAssistantMessage(
+            [
+              fauxText('Giving the title more room.'),
+              fauxToolCall('apply_changes', {
+                expectedSequence: currentSequence(context),
+                patch: formatPatch([{ type: 'write', path: THEME, content }]),
+              }),
+            ],
+            { stopReason: 'toolUse' },
+          );
+        },
+        fauxAssistantMessage('More room around the title.'),
+      ]);
+    await page.getByRole('tab', { name: 'Style' }).click();
+    await pick('.masthead h1');
+    await card.getByRole('button', { name: 'Ask AI about this element' }).click();
+    const chip = await page.locator('.studio-ai-scope').innerText();
+    assert(chip.includes('Only: Page title'), `chip: ${chip}`);
+    await page.getByLabel('Describe the design you want').fill('More room around the title');
+    await page.getByRole('button', { name: 'Generate' }).click();
+    await page.waitForSelector('.studio-ai-run[data-status="completed"]');
+    assert(
+      request.includes('The writer selected one element') && request.includes('.masthead h1'),
+      `request: ${request.slice(0, 300)}`,
+    );
+    await page.waitForSelector('.studio-ai-changes li[data-reach="outside"]', { timeout: 15_000 });
+    const listed = await page.locator('.studio-ai-changes li').allInnerTexts();
+    const of = (selector: string) => listed.find((item) => item.includes(` ${selector} `)) ?? '';
+    assert(of('.masthead h1').includes('this element'), `title: ${listed.join(' | ')}`);
+    assert(
+      of('.masthead-kicker').includes('outside your selection'),
+      `kicker: ${listed.join(' | ')}`,
+    );
+    await page.locator('.studio-ai-scope').getByRole('button').click();
+    assert((await page.locator('.selection').count()) === 0, 'selection not cleared');
+    await page.waitForFunction(
+      () => document.querySelector('.studio-status')?.textContent === 'Saved',
+    );
+    await page.getByRole('tab', { name: 'Style' }).click();
+  });
+
   await check('Shuffle all and the dice change the look', async () => {
     const look = () =>
       studio.preview().evaluate(() => {

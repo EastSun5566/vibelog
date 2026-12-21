@@ -21,7 +21,12 @@ import {
   type GenerationStore,
 } from '../src/agent/generation.js';
 import { contentProfile, routeContext } from '../src/agent/profile.js';
-import { agentSystemPrompt, agentUserMessage, DEFAULT_AGENT_BUDGETS } from '../src/agent/prompt.js';
+import {
+  agentSystemPrompt,
+  agentUserMessage,
+  cleanScope,
+  DEFAULT_AGENT_BUDGETS,
+} from '../src/agent/prompt.js';
 import { formatPatch } from '../src/agent/patch.js';
 import { cleanSuggestions, runAgentTool, type AgentWorkspace } from '../src/agent/tools.js';
 import type { ContentSnapshot } from '../src/content/index.js';
@@ -950,5 +955,67 @@ describe('generation event store', () => {
     await store.update({ ...generation, status: 'failed' });
     await store.update(generation);
     expect((await store.get('g'))?.status).toBe('failed');
+  });
+});
+
+describe('scoped requests (ADR-039)', () => {
+  it('adds the selected element to the request only when there is one', async () => {
+    const state = initialWorkspaceState(await loadBundledDesign());
+    const plain = agentUserMessage({ prompt: 'Bigger', state, currentRoute: '/' });
+    expect(plain).not.toContain('selected one element');
+    const scope = cleanScope({
+      route: '/blog/hello/',
+      target: 'body > main > article > h1',
+      label: 'Page title',
+      text: 'Hello\u0007 world',
+      selectors: ['.article-header h1', '.article-header h1', '', 42, 'h1'],
+    });
+    expect(scope).toEqual({
+      route: '/blog/hello/',
+      target: 'body > main > article > h1',
+      label: 'Page title',
+      text: 'Hello world',
+      selectors: ['.article-header h1', 'h1'],
+    });
+    const scoped = agentUserMessage({ prompt: 'Bigger', state, currentRoute: '/', scope });
+    expect(scoped).toContain(
+      'on /blog/hello/: the Page title, `body > main > article > h1`, with the text "Hello world".',
+    );
+    expect(scoped).toContain('- `.article-header h1`\n- `h1`');
+    expect(scoped.indexOf('selected one element')).toBeLessThan(scoped.indexOf('Current design:'));
+  });
+
+  it('drops a scope that names no element and keeps at most 24 selectors', () => {
+    expect(cleanScope(null)).toBeNull();
+    expect(cleanScope({ route: 'x', target: 'h1', label: 'Title' })).toBeNull();
+    expect(cleanScope({ route: '/', target: '', label: 'Title' })).toBeNull();
+    const many = cleanScope({
+      route: '/',
+      target: 'h1',
+      label: 'Title',
+      selectors: Array.from({ length: 40 }, (_, index) => `.s${String(index)}`),
+    });
+    expect(many?.selectors).toHaveLength(24);
+  });
+
+  it('stores the scope with the generation and sends it to the agent', async () => {
+    let request = '';
+    const context = setup([
+      (transcript) => {
+        const first = transcript.messages.find((message) => message.role === 'user');
+        request = typeof first?.content === 'string' ? first.content : '';
+        return fauxAssistantMessage('Nothing to change.');
+      },
+    ]);
+    const { session } = await context.preview.open({ userId: USER, blogId: BLOG });
+    const started = await context.generations.start({
+      previewSessionId: session.id,
+      userId: USER,
+      prompt: 'Make it bigger',
+      scope: { route: '/', target: 'body > h1', label: 'Page title', text: '', selectors: ['h1'] },
+    });
+    const generation = await context.generations.finished(started.id);
+    expect(generation?.scope).toMatchObject({ target: 'body > h1', selectors: ['h1'] });
+    expect(request).toContain('the Page title, `body > h1`.');
   });
 });

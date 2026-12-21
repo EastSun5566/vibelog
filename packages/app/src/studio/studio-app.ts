@@ -6,6 +6,7 @@ import {
   isTerminalEvent,
   MAX_CHANGES,
   MAX_STYLE_DRAFT_LENGTH,
+  SCOPE_LIMITS,
   PreviewError,
   type BlogDna,
   type GenerationEvent,
@@ -76,6 +77,18 @@ const schemas = {
   generate: z.object({
     prompt: z.string().trim().min(1).max(4000),
     discard: z.boolean().optional(),
+    /** The element the writer picked in the preview (ADR-039). */
+    scope: z
+      .object({
+        route: z.string().min(1).max(SCOPE_LIMITS.route).startsWith('/'),
+        target: z.string().min(1).max(SCOPE_LIMITS.target),
+        label: z.string().min(1).max(SCOPE_LIMITS.label),
+        text: z.string().max(SCOPE_LIMITS.text),
+        selectors: z
+          .array(z.string().min(1).max(SCOPE_LIMITS.selector))
+          .max(SCOPE_LIMITS.selectors),
+      })
+      .optional(),
   }),
 };
 
@@ -346,6 +359,7 @@ export function createStudioApp(
               userId: c.get('user').userId,
               prompt: input.prompt,
               discard: input.discard,
+              scope: input.scope ?? null,
             }),
           },
           202,

@@ -3,6 +3,7 @@ import type {
   Diagnostic,
   FileDiff,
   Generation,
+  GenerationScope,
   PreviewSessionView,
   WorkspaceChange,
 } from '@vibelog/core';
@@ -70,8 +71,12 @@ export const api = {
   diff: (id: string, revisionId: string) =>
     request<{ files: FileDiff[] }>(`api/sessions/${id}/revisions/${revisionId}/diff`),
   discard: (id: string) => post<{ session: PreviewSessionView }>(`api/sessions/${id}/discard`, {}),
-  generate: (id: string, prompt: string, discard: boolean) =>
-    post<{ generation: Generation }>(`api/sessions/${id}/generations`, { prompt, discard }),
+  generate: (id: string, prompt: string, discard: boolean, scope: GenerationScope | null = null) =>
+    post<{ generation: Generation }>(`api/sessions/${id}/generations`, {
+      prompt,
+      discard,
+      ...(scope ? { scope } : {}),
+    }),
   generation: (id: string) => request<{ generation: Generation }>(`api/generations/${id}`),
   cancel: (id: string) => post<{ generation: Generation }>(`api/generations/${id}/cancel`, {}),
   accept: (id: string) => post<{ generation: Generation }>(`api/generations/${id}/accept`, {}),

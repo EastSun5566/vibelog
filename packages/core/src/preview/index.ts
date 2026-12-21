@@ -1,7 +1,13 @@
 export { diffWorkspaces } from './diff.js';
 export type { DiffLine, FileDiff } from './diff.js';
-export { MAX_STYLE_DRAFT_LENGTH, PREVIEW_RUNTIME_PATH, previewRuntimeScript } from './runtime.js';
-export type { PreviewFrameMessage, PreviewParentMessage } from './runtime.js';
+export {
+  MAX_STYLE_DRAFT_LENGTH,
+  PICK_LIMITS,
+  PICKED_KINDS,
+  PREVIEW_RUNTIME_PATH,
+  previewRuntimeScript,
+} from './runtime.js';
+export type { PickedKind, PreviewFrameMessage, PreviewParentMessage } from './runtime.js';
 export { createPreviewSearchCache } from './search.js';
 export type { PreviewSearchCache } from './search.js';
 export {

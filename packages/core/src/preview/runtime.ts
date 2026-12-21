@@ -8,6 +8,12 @@
  *   `vibe:style-draft`, CSS the design agent is still writing (ADR-034). The Studio sends only CSS
  *   the server checked with the design CSS policy; the frame adopts it as a constructed stylesheet
  *   after the page's own, and drops it with `css: ''` or the next page load.
+ * - pick mode (ADR-039): `vibe:pick` turns it on or off; while on, the element under the pointer
+ *   is outlined and a click selects it instead of following links, answered with `vibe:picked`
+ *   (a selector path, what the element is and a short excerpt) or, on Escape, `vibe:pick-ended`.
+ *   `vibe:match` finds an element by such a path, outlines it, and answers `vibe:matched` with
+ *   the selectors it matches and those only an ancestor matches. The frame cannot read the
+ *   stylesheets (its origin is opaque), so the Studio parses them and sends the selectors.
  *
  * Links that leave the preview are not followed, so the frame cannot be navigated to other
  * sites. The page's own CSP (`script-src 'self'`) still applies; designs cannot add scripts.
@@ -17,7 +23,52 @@ export const PREVIEW_RUNTIME_PATH = '/__vibe/preview.js';
 /** Messages the preview frame sends. The Studio must validate them; this is their shape. */
 export type PreviewFrameMessage =
   | { type: 'vibe:page'; path: string; title: string; sequence: number }
-  | { type: 'vibe:scroll'; y: number };
+  | { type: 'vibe:scroll'; y: number }
+  | {
+      type: 'vibe:picked';
+      /** A selector path to the element, e.g. `body > main > article > h1`. */
+      target: string;
+      kind: PickedKind;
+      /** What the element is, for the writer, e.g. "Page title". */
+      label: string;
+      tag: string;
+      /** The start of the element's text. */
+      text: string;
+    }
+  | { type: 'vibe:pick-ended' }
+  | {
+      type: 'vibe:matched';
+      id: number;
+      found: boolean;
+      /** Indexes of the selectors the element matches. */
+      direct: number[];
+      /** Indexes of the selectors that only one of its ancestors matches. */
+      inherited: number[];
+    };
+
+/** What a picked element is, read from the platform's markup (ADR-039). */
+export const PICKED_KINDS = [
+  'code',
+  'image',
+  'title',
+  'post-heading',
+  'heading',
+  'link',
+  'post-text',
+  'header',
+  'footer',
+  'nav',
+  'other',
+] as const;
+export type PickedKind = (typeof PICKED_KINDS)[number];
+
+/** Bounds of the pick messages, for the frame and for the Studio that checks them. */
+export const PICK_LIMITS = {
+  target: 512,
+  text: 80,
+  selectors: 2000,
+  selector: 1024,
+} as const;
 
 /**
  * Longest draft stylesheet, in UTF-16 code units: the frame adopts no longer one, and the
@@ -28,7 +79,160 @@ export const MAX_STYLE_DRAFT_LENGTH = 512 * 1024;
 /** The messages the preview frame accepts. */
 export type PreviewParentMessage =
   | { type: 'vibe:scroll-to'; y: number }
-  | { type: 'vibe:style-draft'; css: string };
+  | { type: 'vibe:style-draft'; css: string }
+  | { type: 'vibe:pick'; on: boolean }
+  | { type: 'vibe:match'; id: number; target: string; selectors: string[] };
+
+/**
+ * Pick mode (ADR-039), appended to the runtime. Plain JavaScript in a raw string: no template
+ * substitutions, so its regular expressions keep their backslashes.
+ */
+const PICK_RUNTIME = String.raw`
+let picking = false;
+let picked = null;
+let shown = null;
+const outline = document.createElement('div');
+outline.setAttribute('data-vibe-pick', '');
+const pickSheet = new CSSStyleSheet();
+pickSheet.replaceSync('[data-vibe-pick]{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;pointer-events:none;border:2px solid #2f5bea;border-radius:2px;background:rgba(47,91,234,.08)}[data-vibe-pick][data-on]{display:block}html[data-vibe-picking],html[data-vibe-picking] *{cursor:crosshair!important}');
+const place = () => {
+  if (!shown || !shown.isConnected) {
+    outline.removeAttribute('data-on');
+    return;
+  }
+  const box = shown.getBoundingClientRect();
+  outline.style.top = box.top + 'px';
+  outline.style.left = box.left + 'px';
+  outline.style.width = box.width + 'px';
+  outline.style.height = box.height + 'px';
+  outline.setAttribute('data-on', '');
+};
+const show = (element) => {
+  if (!document.adoptedStyleSheets.includes(pickSheet))
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, pickSheet];
+  if (!outline.isConnected) document.documentElement.append(outline);
+  shown = element;
+  place();
+};
+addEventListener('scroll', place, { passive: true });
+addEventListener('resize', place);
+const setPicking = (on) => {
+  picking = on;
+  document.documentElement.toggleAttribute('data-vibe-picking', on);
+  if (!on) show(picked);
+};
+const MEANINGFUL = 'pre, .vibe-code, figure, img, h1, h2, h3, h4, h5, h6, a';
+const elementAt = (event) => {
+  const element = event.target instanceof Element ? event.target : null;
+  if (!element || element === outline || element === document.documentElement || element === document.body)
+    return null;
+  return element.closest(MEANINGFUL) ?? element;
+};
+const kindOf = (element) => {
+  if (element.closest('pre, .vibe-code')) return ['code', 'Code block'];
+  if (element.closest('figure, img, picture')) return ['image', 'Image'];
+  const inPost = element.closest('.vibe-post-content') !== null;
+  const heading = element.closest('h1, h2, h3, h4, h5, h6');
+  if (heading && heading.localName === 'h1') return ['title', 'Page title'];
+  if (heading) return inPost ? ['post-heading', 'Heading in a post'] : ['heading', 'Heading'];
+  if (element.closest('a')) return ['link', 'Link'];
+  if (inPost) return ['post-text', 'Post text'];
+  if (element.closest('header, [role=banner]')) return ['header', 'Site header'];
+  if (element.closest('footer, [role=contentinfo]')) return ['footer', 'Site footer'];
+  if (element.closest('nav')) return ['nav', 'Navigation'];
+  return ['other', element.localName + ' element'];
+};
+const stepOf = (element) => {
+  let step = element.localName;
+  for (const name of [...element.classList].slice(0, 3)) step += '.' + CSS.escape(name);
+  const parent = element.parentElement;
+  if (parent) {
+    const same = [...parent.children].filter((child) => child.localName === element.localName);
+    if (same.length > 1) step += ':nth-of-type(' + (same.indexOf(element) + 1) + ')';
+  }
+  return step;
+};
+const targetOf = (element) => {
+  const steps = [];
+  for (let node = element; node && steps.length < 8; node = node.parentElement) {
+    if (node === document.body || node === document.documentElement) {
+      steps.unshift('body');
+      break;
+    }
+    if (node.id && node.id.length <= 64) {
+      steps.unshift('#' + CSS.escape(node.id));
+      break;
+    }
+    steps.unshift(stepOf(node));
+  }
+  while (steps.length > 1 && steps.join(' > ').length > 512) steps.shift();
+  return steps.join(' > ').slice(0, 512);
+};
+addEventListener('mousemove', (event) => {
+  if (!picking) return;
+  const element = elementAt(event);
+  if (element) show(element);
+}, { capture: true, passive: true });
+addEventListener('click', (event) => {
+  if (!picking) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const element = elementAt(event);
+  if (!element) return;
+  picked = element;
+  setPicking(false);
+  const [kind, label] = kindOf(element);
+  send({
+    type: 'vibe:picked',
+    target: targetOf(element),
+    kind,
+    label,
+    tag: element.localName,
+    text: (element.textContent || element.getAttribute('alt') || '').replace(/\s+/gu, ' ').trim().slice(0, 80),
+  });
+}, true);
+addEventListener('keydown', (event) => {
+  if (!picking || event.key !== 'Escape') return;
+  setPicking(false);
+  send({ type: 'vibe:pick-ended' });
+}, true);
+// States a static page is not in, and parts that are not elements: matched without them.
+const STATES = /::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button)\b|:(?:hover|focus-visible|focus-within|focus|active|visited|target)\b/gu;
+const matches = (element, selector) => {
+  try {
+    return element.matches(selector);
+  } catch {
+    return false;
+  }
+};
+const matchAll = (data) => {
+  let element = null;
+  try {
+    element = typeof data.target === 'string' && data.target.length <= 512 ? document.querySelector(data.target) : null;
+  } catch {
+    element = null;
+  }
+  picked = element;
+  show(element);
+  const direct = [];
+  const inherited = [];
+  if (element && Array.isArray(data.selectors) && data.selectors.length <= 2000)
+    data.selectors.forEach((selector, index) => {
+      if (typeof selector !== 'string' || selector.length > 1024) return;
+      const plain = selector.replace(STATES, '').trim();
+      if (!plain) return;
+      if (matches(element, plain)) direct.push(index);
+      else {
+        for (let node = element.parentElement; node; node = node.parentElement)
+          if (matches(node, plain)) {
+            inherited.push(index);
+            break;
+          }
+      }
+    });
+  send({ type: 'vibe:matched', id: data.id, found: element !== null, direct, inherited });
+};
+`;
 
 /**
  * The runtime's source for one Studio origin. The origin comes from server configuration, never
@@ -47,7 +251,7 @@ const routeOf = (url) =>
     ? url.pathname.slice(prefix.length) + url.search + url.hash
     : null;
 const send = (message) => window.parent.postMessage(message, studio);
-send({ type: 'vibe:page', path: routeOf(new URL(location.href)) ?? '/', title: document.title, sequence });
+${PICK_RUNTIME}send({ type: 'vibe:page', path: routeOf(new URL(location.href)) ?? '/', title: document.title, sequence });
 let pending = false;
 addEventListener('scroll', () => {
   if (pending) return;
@@ -76,6 +280,14 @@ const showDraft = (css) => {
 addEventListener('message', (event) => {
   if (event.source !== window.parent || event.origin !== studio) return;
   const data = event.data;
+  if (data && data.type === 'vibe:pick') {
+    setPicking(data.on === true);
+    return;
+  }
+  if (data && data.type === 'vibe:match') {
+    if (Number.isSafeInteger(data.id)) matchAll(data);
+    return;
+  }
   if (data && data.type === 'vibe:style-draft') {
     if (typeof data.css === 'string' && data.css.length <= ${String(MAX_STYLE_DRAFT_LENGTH)}) showDraft(data.css);
     return;

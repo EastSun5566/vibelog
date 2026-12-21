@@ -1,4 +1,45 @@
-import type { PreviewFrameMessage } from '@vibelog/core';
+import type { PickedKind, PreviewFrameMessage } from '@vibelog/core';
+
+/**
+ * `PICK_LIMITS` and `PICKED_KINDS` of the preview runtime in core, which the client bundle cannot
+ * import (the package's main entry is for Node). A test keeps them equal.
+ */
+export const PICK_LIMITS = { target: 512, text: 80, selectors: 2000, selector: 1024 } as const;
+export const PICKED_KINDS: readonly PickedKind[] = [
+  'code',
+  'image',
+  'title',
+  'post-heading',
+  'heading',
+  'link',
+  'post-text',
+  'header',
+  'footer',
+  'nav',
+  'other',
+];
+
+/** One line of text from the frame: no control or format characters, at most `max` long. */
+const line = (value: unknown, max: number): string | null =>
+  typeof value === 'string' && value.length <= max * 2
+    ? value
+        .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .slice(0, max)
+    : null;
+const indexes = (value: unknown): number[] | null =>
+  Array.isArray(value) &&
+  value.length <= PICK_LIMITS.selectors &&
+  value.every(
+    (item) =>
+      typeof item === 'number' &&
+      Number.isSafeInteger(item) &&
+      item >= 0 &&
+      item < PICK_LIMITS.selectors,
+  )
+    ? (value as number[])
+    : null;
 
 /**
  * Reads a message from the preview frame, or returns null. Only the frame itself is trusted as a
@@ -27,6 +68,28 @@ export function readFrameMessage(
     )
       return null;
     return { type: 'vibe:page', path, title, sequence };
+  }
+  if (message.type === 'vibe:picked') {
+    const target = line(message.target, PICK_LIMITS.target);
+    const label = line(message.label, 60);
+    const tag =
+      typeof message.tag === 'string' && /^[a-z][a-z0-9-]{0,31}$/u.test(message.tag)
+        ? message.tag
+        : null;
+    const text = line(message.text, PICK_LIMITS.text);
+    const kind = PICKED_KINDS.find((item) => item === message.kind);
+    if (!target || !label || !tag || text === null || !kind) return null;
+    return { type: 'vibe:picked', target, kind, label, tag, text };
+  }
+  if (message.type === 'vibe:pick-ended') return { type: 'vibe:pick-ended' };
+  if (message.type === 'vibe:matched') {
+    const { id, found } = message;
+    const direct = indexes(message.direct);
+    const inherited = indexes(message.inherited);
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || typeof found !== 'boolean')
+      return null;
+    if (!direct || !inherited) return null;
+    return { type: 'vibe:matched', id, found, direct, inherited };
   }
   if (message.type === 'vibe:scroll') {
     const { y } = message;

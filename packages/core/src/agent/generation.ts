@@ -14,8 +14,10 @@ import type { AgentModel } from './model.js';
 import {
   agentSystemPrompt,
   agentUserMessage,
+  cleanScope,
   DEFAULT_AGENT_BUDGETS,
   type AgentBudgets,
+  type GenerationScope,
 } from './prompt.js';
 import {
   AGENT_TOOLS,
@@ -110,6 +112,8 @@ export interface Generation {
   provider: string;
   model: string;
   prompt: string;
+  /** The element the writer picked for this request (ADR-039); absent for older runs. */
+  scope?: GenerationScope | null;
   engineVersion: string;
   status: GenerationStatus;
   createdAt: string;
@@ -215,6 +219,8 @@ export interface GenerationService {
     prompt: string;
     /** Drop the session's unsaved edits first. */
     discard?: boolean;
+    /** An element the request is about; cleaned with `cleanScope`. */
+    scope?: GenerationScope | null;
   }): Promise<Generation>;
   get(id: string, userId: string): Promise<Generation>;
   /** Requests cancellation; the run stops at its next step and the model request is aborted. */
@@ -452,6 +458,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
           prompt: generation.prompt,
           state: current,
           currentRoute: start.currentRoute,
+          scope: generation.scope ?? null,
         }),
         timestamp: Date.now(),
       },
@@ -641,7 +648,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
   };
 
   const service: GenerationService = {
-    async start({ previewSessionId, userId, prompt, discard }) {
+    async start({ previewSessionId, userId, prompt, discard, scope }) {
       const trimmed = prompt.trim();
       const session = await preview.get(previewSessionId, userId);
       const model = options.model(session.blogId);
@@ -655,6 +662,7 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
         provider: model.provider,
         model: model.id,
         prompt: trimmed,
+        scope: cleanScope(scope),
         engineVersion: ENGINE_VERSION,
         status: 'queued',
         createdAt: now().toISOString(),
