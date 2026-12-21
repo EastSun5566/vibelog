@@ -107,7 +107,6 @@ export function createLruPostCache({
   };
 }
 
-/** A blog's public origin: `https://<username>.<app host>`. */
 /**
  * A new blog's first design: the look picked on its preview page (ADR-037), else the one its Blog
  * DNA suggests (ADR-036), else the default. A picked look keeps the column width the notes ask for.
@@ -131,6 +130,7 @@ export function startingDesign(design: DesignWorkspace, blog: BlogRecord): Desig
   return dna ? applyBlogDna(design, dna) : design;
 }
 
+/** A blog's public origin: `https://<username>.<app host>`. */
 export function publicOrigin(config: Pick<OperationRuntimeConfig, 'appOrigin'>, username: string) {
   const app = new URL(config.appOrigin);
   return `${app.protocol}//${username}.${app.hostname}${app.port ? `:${app.port}` : ''}`;
