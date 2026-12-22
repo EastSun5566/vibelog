@@ -184,6 +184,9 @@ describe('Studio CSS rules (ADR-039)', () => {
       { table: { need: 1, room: 2 } },
     ])
       expect(read({ ...measured, ...wrong })).toBeNull();
+    const unmeasured = { type: 'vibe:unmeasured', id: 1 };
+    expect(read(unmeasured)).toEqual(unmeasured);
+    expect(read({ ...unmeasured, id: null })).toBeNull();
     const matched = { type: 'vibe:matched', id: 3, found: true, direct: [0, 2], inherited: [1] };
     expect(read(matched)).toEqual(matched);
     expect(read({ ...matched, direct: [-1] })).toBeNull();

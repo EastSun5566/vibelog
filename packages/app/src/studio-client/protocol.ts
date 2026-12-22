@@ -145,6 +145,12 @@ export function readFrameMessage(
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return null;
     return { type: 'vibe:highlighted', id, count };
   }
+  if (message.type === 'vibe:unmeasured') {
+    const { id } = message;
+    return typeof id === 'number' && Number.isSafeInteger(id)
+      ? { type: 'vibe:unmeasured', id }
+      : null;
+  }
   if (message.type === 'vibe:measured') {
     const { id } = message;
     const measured = readMeasurement(message);

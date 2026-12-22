@@ -199,12 +199,17 @@ interface FitCheck {
   signal: AbortSignal;
 }
 
+/** What a post measured at each size; a size the frame never got is absent. */
+type Measured = Partial<Record<Screen, FitMeasurement>>;
+
 /** Loads one post in a frame of its own and measures it at both sizes, with `css` on top. */
 function measurePost(
   { container, previewBase, sequence, signal }: FitCheck,
   post: PostToCheck,
   css = '',
-): Promise<Record<Screen, FitMeasurement> | null> {
+): Promise<Measured | null> {
+  // Stopped while the caller waited for something else: the abort event is already past.
+  if (signal.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
     const frame = document.createElement('iframe');
     frame.className = 'studio-fit-frame';
@@ -216,9 +221,9 @@ function measurePost(
     frame.inert = true;
     frame.setAttribute('aria-hidden', 'true');
     const screens = Object.keys(SCREENS) as Screen[];
-    const results: Partial<Record<Screen, FitMeasurement>> = {};
+    const results: Measured = {};
     let current = 0;
-    const finish = (value: Record<Screen, FitMeasurement> | null) => {
+    const finish = (value: Measured | null) => {
       clearTimeout(timer);
       window.removeEventListener('message', onMessage);
       signal.removeEventListener('abort', onAbort);
@@ -228,7 +233,10 @@ function measurePost(
     const onAbort = () => {
       finish(null);
     };
-    const timer = setTimeout(onAbort, PAGE_TIMEOUT_MS);
+    // What was measured until then still counts.
+    const timer = setTimeout(() => {
+      finish(results);
+    }, PAGE_TIMEOUT_MS);
     const size = () => {
       const { width, height } = SCREENS[screens[current] ?? 'phone'];
       frame.style.width = `${String(width)}px`;
@@ -249,12 +257,17 @@ function measurePost(
         }
         if (css) frame.contentWindow?.postMessage({ type: 'vibe:style-draft', css }, '*');
         measure();
-      } else if (message?.type === 'vibe:measured' && message.id === current) {
-        const { type: _type, id: _id, ...measured } = message;
-        results[screens[current] ?? 'phone'] = measured;
+      } else if (
+        (message?.type === 'vibe:measured' || message?.type === 'vibe:unmeasured') &&
+        message.id === current
+      ) {
+        if (message.type === 'vibe:measured') {
+          const { type: _type, id: _id, ...measured } = message;
+          results[screens[current] ?? 'phone'] = measured;
+        }
         current += 1;
         if (current < screens.length) measure();
-        else finish(results as Record<Screen, FitMeasurement>);
+        else finish(results);
       }
     };
     window.addEventListener('message', onMessage);
@@ -265,15 +278,31 @@ function measurePost(
   });
 }
 
-const problemsAt = (post: PostToCheck, measured: Record<Screen, FitMeasurement>) =>
-  (Object.keys(SCREENS) as Screen[]).flatMap((screen) =>
-    fitProblems(post, screen, measured[screen]),
+const problemsAt = (post: PostToCheck, measured: Measured) =>
+  (Object.keys(SCREENS) as Screen[]).flatMap((screen) => {
+    const at = measured[screen];
+    return at ? fitProblems(post, screen, at) : [];
+  });
+
+/**
+ * Whether a fix worked, from the page measured with it at both sizes: the problem is gone, the
+ * page does not scroll sideways, and nothing is wrong that was not before.
+ */
+export function fixWorked(
+  problem: FitProblem,
+  found: readonly FitProblem[],
+  after: Measured | null,
+): boolean {
+  if (!after?.phone || !after.desktop) return false;
+  const before = found.filter(({ post }) => post === problem.post).map(({ code }) => code);
+  return problemsAt(problem.post, after).every(
+    ({ code }) => code !== problem.code && code !== 'page' && before.includes(code),
   );
+}
 
 /**
  * Measures the posts one after another and returns what to suggest, or null when it was stopped.
- * A fix is part of a suggestion only when the page, measured with it, no longer has the problem at
- * either size and did not become too wide.
+ * A fix is part of a suggestion only when it was measured to work.
  */
 export async function checkFit(check: FitCheck): Promise<FitSuggestion[] | null> {
   const found: FitProblem[] = [];
@@ -290,10 +319,8 @@ export async function checkFit(check: FitCheck): Promise<FitSuggestion[] | null>
     let fix: FitSuggestion['fix'] = null;
     if (css && checked) {
       const after = await measurePost(check, problem.post, checked);
-      const wasWide = found.some(({ code, post }) => code === 'page' && post === problem.post);
-      const left = after ? problemsAt(problem.post, after) : [];
-      if (after && !left.some(({ code }) => code === problem.code || (code === 'page' && !wasWide)))
-        fix = { css, checked, measured: after[problem.screen] };
+      const measured = after?.[problem.screen];
+      if (measured && fixWorked(problem, found, after)) fix = { css, checked, measured };
     }
     suggestions.push({ problem, fix });
   }

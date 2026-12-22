@@ -846,16 +846,17 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   - The Studio loads each in a hidden, inert frame of the same sandboxed preview, at 390×844 and
     1280×800, and sends `vibe:measure`; the frame answers `vibe:measured` with numbers and the tag
     and classes of the element that sticks out the most. This needs no browser on the server and
-    no AI. It runs three seconds after the design last changed, not during an AI run and not in a
-    background tab; a newer design stops it.
+    no AI. It starts three seconds after the design last changed, not during an AI run and not in a
+    background tab; a newer design stops it. A size the frame never gets is answered with
+    `vibe:unmeasured` and left out.
   - Four checks, in this order: the page scrolls sideways (over 4px, either size); the contents
     list takes over 60% of a phone's screen before the text, or follows the reader and is taller
     than a desktop screen; a table scrolls sideways on desktop; at least three code lines and a
     third of all are cut off on desktop. On a phone, scrolling a wide table or code is normal.
   - One bar above the preview shows one suggestion, about the worst post, and never takes focus.
     **A fix is offered only after it worked**: its CSS is put over the page in the hidden frame
-    (ADR-034) and measured again; the problem has to be gone at both sizes, and the page not wider
-    than the screen. "Preview a fix" shows it over the design in that post at that size; "Keep"
+    (ADR-034) and measured again; at both sizes the problem has to be gone, the page not wider than
+    the screen (also when it was before), and nothing wrong that was not before. "Preview a fix" shows it over the design in that post at that size; "Keep"
     appends it to the design's last stylesheet as an ordinary unsaved edit; "Discard" removes it.
   - When no fix works, "Show me" opens the post and "Ask AI" fills in a prompt with the
     measurement. The prompt names the post's path, not its title.

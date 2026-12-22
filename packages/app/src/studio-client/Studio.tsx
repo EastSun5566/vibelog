@@ -512,7 +512,7 @@ export function Studio({
         return;
       }
       // Only the hidden frames are measured (ADR-042).
-      if (message.type === 'vibe:measured') return;
+      if (message.type === 'vibe:measured' || message.type === 'vibe:unmeasured') return;
       if (message.type === 'vibe:highlighted') {
         if (highlighting.current?.id !== message.id) return;
         highlighting.current.resolve(message.count);

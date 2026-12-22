@@ -1144,6 +1144,8 @@ try {
       JSON.stringify(matched.direct) === '[0,1]',
       `matched at rest: ${JSON.stringify(matched)}`,
     );
+    // A frame that never gets the width says so, instead of leaving the Studio to wait.
+    await ask({ type: 'vibe:measure', id: 9002, width: 1 }, 'vibe:unmeasured');
     // Two identical subtrees, deeper than any short path: the pick names the second one.
     await studio.preview().evaluate(() => {
       for (let copy = 0; copy < 2; copy += 1) {

@@ -6,6 +6,7 @@ import {
   fitOutcome,
   fitProblems,
   fitPrompt,
+  fixWorked,
   lastStylesheet,
   readDismissed,
   withFix,
@@ -95,6 +96,31 @@ describe('Studio fit suggestions (ADR-042)', () => {
     expect(prompt).toContain('On a 390px wide screen, the post /blog/guide/ is 40px wider');
     expect(prompt).toContain('figure.wide');
     expect(prompt).not.toContain('Ignore');
+  });
+
+  it('takes a fix as working only when it left nothing new and no wide page', () => {
+    const table = { ...base, table: { need: 805, room: 720 } };
+    const cutCode = { code: { lines: 9, cut: 9 } };
+    const [problem] = fitProblems(post, 'desktop', table);
+    if (!problem) throw new Error('no problem');
+    const worked = (desktop: FitMeasurement, phone = base, found = [problem]) =>
+      fixWorked(problem, found, { phone, desktop });
+    expect(worked(base)).toBe(true);
+    expect(worked(table)).toBe(false);
+    expect(worked({ ...base, over: 40 })).toBe(false);
+    expect(worked(base, { ...base, over: 40 })).toBe(false);
+    // Wide before the fix, and still.
+    const wide = fitProblems(post, 'phone', { ...base, over: 40 });
+    expect(worked(base, { ...base, over: 40 }, [problem, ...wide])).toBe(false);
+    // Another problem: fine when it was there before, in this post.
+    expect(worked({ ...base, ...cutCode })).toBe(false);
+    const cut = fitProblems(post, 'desktop', { ...base, ...cutCode });
+    expect(worked({ ...base, ...cutCode }, base, [problem, ...cut])).toBe(true);
+    const elsewhere = cut.map((item) => ({ ...item, post: { ...post, path: '/blog/x/' } }));
+    expect(worked({ ...base, ...cutCode }, base, [problem, ...elsewhere])).toBe(false);
+    // A size that could not be measured says nothing.
+    expect(fixWorked(problem, [problem], { desktop: base })).toBe(false);
+    expect(fixWorked(problem, [problem], null)).toBe(false);
   });
 
   it('adds a fix to the stylesheet the manifest loads last', () => {

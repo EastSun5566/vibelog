@@ -21,7 +21,8 @@
  *   picked element's outline.
  * - `vibe:measure` (ADR-042) waits for the frame to have a width, then answers `vibe:measured`
  *   with how the page fits it: whether it is wider than the screen, the height of the contents
- *   list, the worst table and the code lines cut off. The Studio asks this of a hidden frame.
+ *   list, the worst table and the code lines cut off; or `vibe:unmeasured` when it never gets
+ *   that width. The Studio asks this of a hidden frame.
  *
  * Links that leave the preview are not followed, so the frame cannot be navigated to other
  * sites. The page's own CSP (`script-src 'self'`) still applies; designs cannot add scripts.
@@ -55,7 +56,9 @@ export type PreviewFrameMessage =
     }
   /** How many elements of the page the selectors match, those past the limit included. */
   | { type: 'vibe:highlighted'; id: number; count: number }
-  | ({ type: 'vibe:measured'; id: number } & FitMeasurement);
+  | ({ type: 'vibe:measured'; id: number } & FitMeasurement)
+  /** The frame did not get the width it was to be measured at. */
+  | { type: 'vibe:unmeasured'; id: number };
 
 /** How a page fits the frame it is in, in CSS pixels (ADR-042). */
 export interface FitMeasurement {
@@ -464,8 +467,9 @@ const measureFit = (id, width, left = 60) => {
   if (!document.adoptedStyleSheets.includes(barSheet))
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, barSheet];
   if (innerWidth !== width) {
-    // The frame's new size arrives after the message; give up in silence after three seconds.
+    // The frame's new size arrives after the message; give up after three seconds.
     if (left > 0) setTimeout(() => measureFit(id, width, left - 1), 50);
+    else send({ type: 'vibe:unmeasured', id });
     return;
   }
   send({ type: 'vibe:measured', id, ...fitOf() });
