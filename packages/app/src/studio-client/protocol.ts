@@ -1,4 +1,4 @@
-import type { PickedKind, PreviewFrameMessage } from '@vibelog/core';
+import type { FitMeasurement, PickedKind, PreviewFrameMessage } from '@vibelog/core';
 
 /**
  * `PICK_LIMITS` and `PICKED_KINDS` of the preview runtime in core, which the client bundle cannot
@@ -46,6 +46,48 @@ const indexes = (value: unknown): number[] | null =>
   )
     ? (value as number[])
     : null;
+
+/** A length or a count from the frame: finite, not negative, and no larger than a page can be. */
+const amount = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 10_000_000
+    ? value
+    : null;
+const record = (value: unknown): Record<string, unknown> | null =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+
+/** The fit of a page (ADR-042), or null when any part of it is not what the runtime sends. */
+function readMeasurement(message: Record<string, unknown>): FitMeasurement | null {
+  const width = amount(message.width);
+  const height = amount(message.height);
+  const over = amount(message.over);
+  const code = record(message.code);
+  const lines = amount(code?.lines);
+  const cut = amount(code?.cut);
+  if (!width || !height || over === null || lines === null || cut === null || cut > lines)
+    return null;
+  // It goes in a request to the AI, so only a tag and class names pass.
+  const widest =
+    typeof message.widest === 'string' && /^[a-z][\w.-]{0,99}$/u.test(message.widest)
+      ? message.widest
+      : null;
+  let contents: FitMeasurement['contents'] = null;
+  if (message.contents !== null) {
+    const list = record(message.contents);
+    const tall = amount(list?.height);
+    if (tall === null || typeof list?.before !== 'boolean' || typeof list.sticky !== 'boolean')
+      return null;
+    contents = { height: tall, before: list.before, sticky: list.sticky };
+  }
+  let table: FitMeasurement['table'] = null;
+  if (message.table !== null) {
+    const wide = record(message.table);
+    const need = amount(wide?.need);
+    const room = amount(wide?.room);
+    if (need === null || room === null || need <= room) return null;
+    table = { need, room };
+  }
+  return { width, height, over, widest, contents, table, code: { lines, cut } };
+}
 
 /**
  * Reads a message from the preview frame, or returns null. Only the frame itself is trusted as a
@@ -102,6 +144,12 @@ export function readFrameMessage(
     if (typeof id !== 'number' || !Number.isSafeInteger(id)) return null;
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return null;
     return { type: 'vibe:highlighted', id, count };
+  }
+  if (message.type === 'vibe:measured') {
+    const { id } = message;
+    const measured = readMeasurement(message);
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || !measured) return null;
+    return { type: 'vibe:measured', id, ...measured };
   }
   if (message.type === 'vibe:scroll') {
     const { y } = message;

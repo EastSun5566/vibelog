@@ -4,6 +4,7 @@ import type {
   FileDiff,
   Generation,
   GenerationScope,
+  PostToCheck,
   PreviewSessionView,
   ReadabilityReport,
   RevisionFiles,
@@ -71,6 +72,8 @@ export const api = {
     }),
   readability: (id: string) =>
     request<ReadabilityReport & { sequence: number }>(`api/sessions/${id}/readability`),
+  postsToCheck: (id: string) =>
+    request<{ posts: PostToCheck[] }>(`api/sessions/${id}/posts-to-check`),
   history: (id: string) => request<{ revisions: DesignRevision[] }>(`api/sessions/${id}/history`),
   diff: (id: string, revisionId: string) =>
     request<{ files: FileDiff[] }>(`api/sessions/${id}/revisions/${revisionId}/diff`),

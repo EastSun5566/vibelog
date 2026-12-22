@@ -61,7 +61,8 @@ interface Recorded {
 }
 declare global {
   interface Window {
-    __vibe: { pages: Recorded[] };
+    /** What the preview showed, and how many layouts the hidden frames measured (ADR-042). */
+    __vibe: { pages: Recorded[]; measured: number };
   }
 }
 
@@ -81,10 +82,13 @@ async function openStudio(browser: Browser, host: StudioHost) {
   page.on('dialog', (dialog) => void dialog.accept());
   await page.addInitScript(() => {
     performance.setResourceTimingBufferSize(100_000);
-    window.__vibe = { pages: [] };
+    window.__vibe = { pages: [], measured: 0 };
     addEventListener('message', (event: MessageEvent) => {
       const data = event.data as { type?: unknown; sequence?: unknown; path?: unknown } | null;
-      if (data?.type === 'vibe:page')
+      if (data?.type === 'vibe:measured') window.__vibe.measured += 1;
+      // Not the hidden frames posts are measured in.
+      const shown = document.querySelector<HTMLIFrameElement>('.studio-stage iframe');
+      if (data?.type === 'vibe:page' && event.source === shown?.contentWindow)
         window.__vibe.pages.push({
           sequence: Number(data.sequence),
           path: String(data.path),
@@ -100,7 +104,12 @@ async function openStudio(browser: Browser, host: StudioHost) {
     'the Studio did not open on the AI tab',
   );
   const preview = (): Frame => {
-    const frame = page.frames().find((item) => item.url().startsWith(`${host.previewOrigin}/s/`));
+    const frame = page
+      .frames()
+      .find(
+        (item) =>
+          item.url().startsWith(`${host.previewOrigin}/s/`) && item.name() !== 'vibelog-fit',
+      );
     if (!frame) throw new Error('no preview frame');
     return frame;
   };
@@ -1418,6 +1427,154 @@ try {
 } finally {
   await studio.context.close();
   await host.close();
+}
+
+// ---- Posts that do not fit the design (ADR-042). ----
+const LONG = 'configuration'.repeat(9);
+const fitHost = await startStudioHost({
+  articles: {
+    'long-words': {
+      title: 'Long words',
+      markdown: `## ${LONG}\n\nSee https://example.com/${LONG} and \`${LONG}\` here.\n\n## End`,
+    },
+    guide: {
+      title: 'Guide',
+      markdown: Array.from({ length: 45 }, (_, i) => `## Part ${String(i + 1)}\n\nText.`).join(
+        '\n\n',
+      ),
+    },
+    prices: {
+      title: 'Prices',
+      markdown: ['Product name', '---', 'Text in cell']
+        .map((cell) => `|${`${cell}|`.repeat(9)}`)
+        .join('\n'),
+    },
+    setup: {
+      title: 'Setup',
+      markdown: `\`\`\`ts\n${`const value = '${'x'.repeat(110)}';\n`.repeat(4)}\`\`\``,
+    },
+  },
+});
+try {
+  const fit = await openStudio(browser, fitHost);
+  const bar = fit.page.locator('.studio-fit');
+  const barSays = (code: string) =>
+    fit.page.locator(`.studio-fit[data-code="${code}"]`).waitFor({ timeout: 30_000 });
+  const listHeight = () =>
+    fit
+      .preview()
+      .evaluate(() => document.querySelector('.vibe-toc')?.getBoundingClientRect().height ?? 0);
+  const shoot = async (name: string) => {
+    if (process.env.SMOKE_SHOTS)
+      await fit.page.screenshot({ path: join(process.env.SMOKE_SHOTS, `${name}.png`) });
+  };
+
+  await check('long words, addresses and code names do not widen a page', async () => {
+    await fit.go('/blog/long-words/');
+    for (const size of ['Mobile', 'Desktop']) {
+      await fit.page.getByRole('button', { name: size, exact: true }).click();
+      const over = await fit
+        .preview()
+        .evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+      assert(over === 0, `${size}: ${String(over)}px too wide`);
+    }
+  });
+
+  await check('a post that does not fit gets a measured fix to preview and discard', async () => {
+    await barSays('contents');
+    const text = await bar.innerText();
+    assert(text.includes('“Guide”') && text.includes('screens before the text'), text);
+    assert(text.includes('1 of 3'), text);
+    await shoot('fit-1-suggestion');
+    const before = await fit.sequence();
+    await bar.getByRole('button', { name: 'Preview a fix' }).click();
+    await fit.page.waitForFunction(() => window.__vibe.pages.at(-1)?.path === '/blog/guide/');
+    await bar.getByRole('button', { name: 'Keep' }).waitFor();
+    await fit.page.waitForTimeout(300);
+    const fixed = await listHeight();
+    assert((await fit.preview().evaluate(() => innerWidth)) === 390, 'not at the phone size');
+    assert(fixed > 0 && fixed < 500, `list with the fix: ${String(fixed)}px`);
+    // Measured at a phone's 844px, which the preview here is not tall enough for.
+    assert((await bar.innerText()).includes('→ 338px'), await bar.innerText());
+    assert((await fit.sequence()) === before, 'previewing edited the design');
+    assert((await fit.statusText()) === 'Saved', await fit.statusText());
+    await shoot('fit-2-preview');
+    await bar.getByRole('button', { name: 'Discard' }).click();
+    await fit.page.waitForTimeout(300);
+    const restored = await listHeight();
+    assert(restored > 844, `list after Discard: ${String(restored)}px`);
+  });
+
+  await check('keeping a fix is an ordinary edit, and the next suggestion follows', async () => {
+    const before = await fit.sequence();
+    await bar.getByRole('button', { name: 'Preview a fix' }).click();
+    await bar.getByRole('button', { name: 'Keep' }).click();
+    await fit.nextPage(before);
+    assert((await listHeight()) < 500, 'the fix is not in the design');
+    assert((await fit.statusText()) !== 'Saved', 'no unsaved edit');
+    await barSays('table');
+    const measured = await fit.page.evaluate(() => window.__vibe.measured);
+    // Measured again with the edit: the contents list no longer comes up.
+    await fit.page.waitForFunction((count) => window.__vibe.measured >= count + 12, measured);
+    await barSays('table');
+    await fit.page.getByRole('button', { name: 'Save', exact: true }).click();
+    await fit.page.waitForFunction(
+      () => document.querySelector('.studio-status')?.textContent === 'Saved',
+    );
+  });
+
+  await check('a dismissed suggestion stays away after a reload, until asked for', async () => {
+    await bar.getByRole('button', { name: 'Not now' }).click();
+    await barSays('code');
+    await fit.page.reload();
+    await barSays('code');
+    await fit.page.getByRole('tab', { name: 'Style' }).click();
+    await fit.page.getByRole('button', { name: 'Show dismissed suggestions' }).click();
+    await barSays('table');
+  });
+
+  await check('without a fix that works, the AI gets the measurement', async () => {
+    const before = await fit.sequence();
+    await fit.append('\n.vibe-post-content p { min-width: 700px; }');
+    await fit.nextPage(before);
+    await barSays('page');
+    assert((await bar.getByRole('button', { name: 'Preview a fix' }).count()) === 0, 'has a fix');
+    await bar.getByRole('button', { name: 'Ask AI' }).click();
+    const prompt = await fit.page.getByLabel('Describe the design you want').inputValue();
+    assert(
+      /390px wide screen, the post \/blog\/[\w-]+\/ is \d[\d,]*px wider/u.test(prompt) &&
+        prompt.includes('sticks out the most is p'),
+      prompt,
+    );
+  });
+
+  await check('no errors in the Studio page with suggestions', () => {
+    assert(fit.errors.length === 0, fit.errors.join('; '));
+    return Promise.resolve();
+  });
+  await fit.context.close();
+} finally {
+  await fitHost.close();
+}
+
+const plainHost = await startStudioHost({
+  articles: {
+    hello: { title: 'Hello', markdown: '## Hi\n\nA short post.\n\n```ts\nlet a = 1;\n```' },
+  },
+});
+try {
+  const plain = await openStudio(browser, plainHost);
+  await check('a blog whose posts fit gets no suggestion', async () => {
+    await plain.page.waitForFunction(() => window.__vibe.measured >= 2);
+    await plain.page.waitForTimeout(500);
+    assert((await plain.page.locator('.studio-fit').count()) === 0, 'a suggestion shows');
+    assert((await plain.page.locator('.studio-fit-frame').count()) === 0, 'a frame was left');
+  });
+  await plain.context.close();
+} finally {
+  await plainHost.close();
 }
 
 const large = await startStudioHost({ posts: 1000 });

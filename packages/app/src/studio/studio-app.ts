@@ -326,6 +326,13 @@ export function createStudioApp(
     ),
   );
 
+  // Which posts the Studio measures against the design (ADR-042).
+  app.get('/api/sessions/:id/posts-to-check', (c) =>
+    attempt(c, async () =>
+      c.json({ posts: await service.postsToCheck(c.req.param('id'), c.get('user').userId) }),
+    ),
+  );
+
   app.get('/api/sessions/:id/history', (c) =>
     attempt(c, async () =>
       c.json({

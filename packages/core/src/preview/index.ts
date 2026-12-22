@@ -7,7 +7,12 @@ export {
   PREVIEW_RUNTIME_PATH,
   previewRuntimeScript,
 } from './runtime.js';
-export type { PickedKind, PreviewFrameMessage, PreviewParentMessage } from './runtime.js';
+export type {
+  FitMeasurement,
+  PickedKind,
+  PreviewFrameMessage,
+  PreviewParentMessage,
+} from './runtime.js';
 export { createPreviewSearchCache } from './search.js';
 export type { PreviewSearchCache } from './search.js';
 export {

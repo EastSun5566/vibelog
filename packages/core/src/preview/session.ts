@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { postsToCheck, type PostToCheck } from '../content/fit.js';
 import type { ContentSnapshot } from '../content/types.js';
 import type { ApplyChangesInput } from '../design/changes.js';
 import {
@@ -272,6 +273,8 @@ export interface PreviewService {
   checkStyleDraft(sessionId: string, userId: string, css: string): Promise<{ css: string | null }>;
   /** The readability report of the session's current design (ADR-040), at its sequence. */
   readability(sessionId: string, userId: string): Promise<ReadabilityReport & { sequence: number }>;
+  /** The posts to lay out in the Studio to see whether they fit the design (ADR-042). */
+  postsToCheck(sessionId: string, userId: string): Promise<PostToCheck[]>;
   close(sessionId: string, userId: string): Promise<void>;
   /** Serves `path` (a site path, e.g. `/blog/x/`) of a preview, for `basePath` = `/s/<token>/<seq>`. */
   resolve(input: {
@@ -827,6 +830,11 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
         sequence: session.state.sequence,
         ...(await renderer.readability(session.state.workspace, content.site.language)),
       };
+    },
+
+    async postsToCheck(sessionId, userId) {
+      const session = await load(sessionId, userId);
+      return postsToCheck(await contentOf(session.blogId, session.contentSnapshotId));
     },
 
     async checkStyleDraft(sessionId, userId, css) {

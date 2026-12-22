@@ -9,6 +9,7 @@ import {
   loadBundledDesign,
   MAX_STYLE_DRAFT_LENGTH,
   readSourceArtifact,
+  type PostToCheck,
   type PreviewSessionView,
   type PreviewService,
 } from '@vibelog/core';
@@ -303,6 +304,21 @@ describe('studio API', () => {
       user = owner;
     }
     expect((await call('GET', `/api/sessions/${session.id}`)).status).toBe(200);
+  });
+
+  it('names the posts to check against the design, for the session owner only', async () => {
+    const { session } = await open();
+    const path = `/api/sessions/${session.id}/posts-to-check`;
+    const { posts } = (await (await call('GET', path)).json()) as { posts: PostToCheck[] };
+    expect(posts.length).toBeGreaterThan(0);
+    for (const post of posts) expect(Object.keys(post).sort()).toEqual(['path', 'title']);
+    const owner = user;
+    user = { userId: 'someone-else', blogIds: ['blog'] };
+    try {
+      expect((await call('GET', path)).status).toBe(404);
+    } finally {
+      user = owner;
+    }
   });
 
   it('answers 503 while the client is not built', async () => {

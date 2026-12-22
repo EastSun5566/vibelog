@@ -6,6 +6,10 @@
  * page is dark. The scheme rules have no specificity, so `.vibe-code { color-scheme: dark }` in a
  * design gives code blocks the dark syntax theme on any page.
  *
+ * A long web address or code name breaks instead of making the whole page wider than a phone. The
+ * contents list breaks `anywhere`, which also lets its column shrink; the article may not, since
+ * that would squeeze table cells to a letter a line.
+ *
  * Browsers without `light-dark()` (before Chrome 123, Firefox 120, Safari 17.5) get the plain
  * light colors and the page-scheme rules instead, so a design's `color-scheme` on code blocks does
  * not reach them. Both sets sit behind `@supports`: with `var()` inside, an unsupported
@@ -25,6 +29,8 @@ export const PLATFORM_CSS = `
 @media (prefers-color-scheme:dark){:where(:root:not([data-theme=light]) .vibe-code){color-scheme:dark}}
 :where(:root[data-theme=dark] .vibe-code){color-scheme:dark}
 .vibe-post-content math[display=block]{display:block;overflow-x:auto;margin-block:1em}
+.vibe-post-content{min-width:0;overflow-wrap:break-word}
+.vibe-toc{overflow-wrap:anywhere}
 .vibe-post-content img{max-width:100%;height:auto}
 .vibe-post-content table{display:block;overflow-x:auto}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
