@@ -1,3 +1,4 @@
+import { ReferenceCard } from './ReferenceCard.js';
 import {
   ACCENTS,
   applyAccent,
@@ -43,6 +44,7 @@ export function StylePanel({
   css,
   dna,
   knobs = [],
+  active,
   disabled,
   onChange,
   onOpenSource,
@@ -54,6 +56,8 @@ export function StylePanel({
   dna?: BlogDna | undefined;
   /** Sliders the design's manifest declares (ADR-038). */
   knobs?: readonly DesignKnob[];
+  /** The panel shows: a picture pasted anywhere is for it (ADR-043). */
+  active: boolean;
   disabled: boolean;
   onChange: (css: string) => void;
   onOpenSource: () => void;
@@ -145,6 +149,9 @@ export function StylePanel({
           </button>
         </div>
       </section>
+
+      <ReferenceCard css={css} accent={style.accent} active={active && !disabled} onApply={set} />
+
       <section aria-labelledby="style-themes">
         <div className="style-heading">
           <h3 id="style-themes">Theme</h3>

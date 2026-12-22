@@ -23,14 +23,26 @@ import {
 export {
   blogDirections,
   FONTS,
+  fromHex,
   knobValue,
   NEUTRALS,
+  readableColor,
   readKnobs,
+  rgbContrast,
   stylesheetOf,
   THEMES,
+  toHex,
   writeKnob,
 } from '@vibelog/core/style';
-export type { BlogDirection, BlogDna, DesignKnob, FontKey, Mode, Theme } from '@vibelog/core/style';
+export type {
+  BlogDirection,
+  BlogDna,
+  DesignKnob,
+  FontKey,
+  Mode,
+  Rgb,
+  Theme,
+} from '@vibelog/core/style';
 
 /** The properties the panel reads and writes; the default design declares all of them. */
 type Property =
@@ -43,7 +55,7 @@ type Property =
   | '--accent'
   | '--font-body'
   | '--content-width';
-type Values = Partial<Record<Property, string>>;
+export type Values = Partial<Record<Property, string>>;
 
 /** The tokens a design must declare for the panel; `DESIGN_TOKENS` in core, kept equal by a test. */
 export const REQUIRED_TOKENS: readonly Property[] = [

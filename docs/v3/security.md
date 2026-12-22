@@ -63,6 +63,9 @@ Narrower cases sit next to their modules (`templates`, `css`, `render`, `isolati
 
 ## Controls
 
+- **Reference pictures** (ADR-043): a screenshot given to the Style panel is decoded in the
+  writer's browser and never uploaded; `createImageBitmap` runs no scripts and SVG is refused. No
+  web address is taken, so the rule above holds: the server fetches nothing a user names.
 - **Template security**: `packages/core/src/templates/liquid.ts` (strict variables and
   filters, own properties, tag and filter allowlist, no `raw`/`include`/`layout`, static
   `render` paths, cycle and depth checks, loop and output limits); design work runs in render

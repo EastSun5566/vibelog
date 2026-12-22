@@ -867,3 +867,36 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   browser and fonts. A contents list that scrolls shows no hint of it on phones, which hide
   scrollbars. The published `@vibelog/core` 2.0.0 has none of this; the app uses the workspace's
   core.
+
+## ADR-043: Colors from a screenshot
+
+- **Context**: Writers may want their blog to feel like a site they know. The UX research warns
+  that tools which take a whole site as a reference end up copying it, asks for token values only,
+  and notes that the demand is not validated.
+- **Decision**:
+  - The Style panel takes a picture (pasted, dropped or chosen), not a web address. Fetching an
+    address would make the server request what users name, which it never does
+    (`docs/v3/security.md`), and would fail on sites that block robots or color their pages with
+    scripts.
+  - `reference.ts` reads the picture in the browser: nothing is uploaded and no AI looks at it, so
+    it costs nothing and gives the same colors each time. The background is the color with the
+    largest flat areas, which photos do not have. Text, links and buttons are looked for only in
+    16px tiles that are at least 30% background, one color per hue. Tiles surrounded by such
+    tiles come first; at an edge, which can be a photo's, only a solid color counts, as a
+    button's. The card color is a flat one close to the background.
+  - The section shows a small sample and lets the writer pick another color found, or the
+    design's own link color. Only "Use these colors" edits the design: the six color tokens and
+    `color-scheme`, as one ordinary unsaved edit. Typeface, spacing and layout stay.
+  - Text, secondary text and links are made darker or lighter, keeping their hue, until they meet
+    the minimums of the readability check (ADR-040) on the page and on cards, and the section says
+    what it changed. `readableColor` moved to `design/color.ts`, which has no CSS parser, so the
+    client uses the same code as the check.
+- **Measured** on 42 screenshots of made-up pages with seven known palettes, at 1x and 2x, with
+  and without a large photo: in the 28 PNGs background and text were exact in all, the card color
+  in 24 (one palette's card is nearly white) and the link or button color in all 24 that had a
+  colored one. In the 14 JPEGs background and text were within a few shades; the link color was
+  close in 5 of 6 at 2x, and missed or washed out in all 6 at 1x. Reading took under a second.
+  Real sites were not measured.
+- **Limits**: a picture that is mostly a photo, or shows a colored browser window around the page,
+  can give a wrong background. JPEG blurs thin colored letters. A design without the standard
+  color tokens has no Style controls, so not this one either.

@@ -990,6 +990,7 @@ export function Studio({
             css={buffers[stylesheet] ?? session.files[stylesheet]}
             dna={dna}
             knobs={knobs}
+            active={panel === 'style'}
             disabled={generating || status === 'saving'}
             onChange={(css) => {
               replaceFile(stylesheet, css);
