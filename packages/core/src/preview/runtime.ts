@@ -304,7 +304,11 @@ const matchAll = (data) => {
 };
 const markSheet = new CSSStyleSheet();
 markSheet.replaceSync('[data-vibe-changed]{outline:2px dashed #2f5bea!important;outline-offset:2px!important}');
-const LOOK = ['color', 'backgroundColor', 'backgroundImage', 'borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor', 'borderTopWidth', 'borderTopLeftRadius', 'boxShadow', 'textDecorationColor', 'fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'maxWidth', 'gridTemplateColumns', 'gap', 'paddingTop', 'paddingLeft', 'marginTop', 'marginBottom'];
+const SIDES = ['Top', 'Right', 'Bottom', 'Left'];
+// Every side, corner and size: a token may set only one of them.
+const LOOK = ['color', 'backgroundColor', 'backgroundImage', 'boxShadow', 'textDecorationColor', 'fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'gridTemplateColumns', 'rowGap', 'columnGap', 'width', 'minWidth', 'maxWidth', 'height', 'minHeight', 'maxHeight', 'outlineColor', 'outlineWidth', 'outlineOffset',
+  ...SIDES.flatMap((side) => ['padding' + side, 'margin' + side, 'border' + side + 'Color', 'border' + side + 'Width']),
+  ...['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((corner) => 'border' + corner + 'Radius')];
 const lookOf = (element) =>
   [null, '::before', '::after'].map((part) => {
     const style = getComputedStyle(element, part);

@@ -799,6 +799,59 @@ try {
     await studio.preview().waitForFunction(() => !document.querySelector('[data-vibe-changed]'));
   });
 
+  await check('an element follows a token through any size, side or corner it sets', async () => {
+    const properties = [
+      ...['padding', 'margin'].flatMap((name) =>
+        ['block-start', 'block-end', 'inline-start', 'inline-end'].map((side) => `${name}-${side}`),
+      ),
+      ...['top', 'right', 'bottom', 'left'].map((side) => `border-${side}-width`),
+      ...['start-start', 'start-end', 'end-start', 'end-end'].map((at) => `border-${at}-radius`),
+      ...['width', 'min-width', 'max-width', 'height', 'min-height', 'max-height'],
+      ...['row-gap', 'column-gap', 'outline-width', 'outline-offset', 'font-size'],
+    ];
+    const frame = studio.preview();
+    await frame.evaluate((names) => {
+      const box = document.createElement('div');
+      box.id = 'probe';
+      const sheet = new CSSStyleSheet();
+      const rules = names.map((name, index) => `#probe-${String(index)}{${name}:var(--probe)}`);
+      // The last one's own rule is overridden: it does not follow the token.
+      rules.push('#probe-none{width:var(--probe)}', '#probe #probe-none{width:9px}');
+      sheet.replaceSync(
+        `:root{--probe:24px}:where(#probe div){border:1px solid;outline:1px solid}${rules.join('')}`,
+      );
+      for (const id of [...names.map((_, index) => String(index)), 'none']) {
+        const element = document.createElement('div');
+        element.id = `probe-${id}`;
+        element.textContent = 'x';
+        box.append(element);
+      }
+      document.body.append(box);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }, properties);
+    const highlight = (selectors: string[], tokens: string[]) =>
+      page.evaluate(
+        (message) => {
+          document.querySelector('iframe')?.contentWindow?.postMessage(message, '*');
+        },
+        { type: 'vibe:highlight', id: 1_000_000, selectors, tokens, reveal: false },
+      );
+    await highlight(['#probe > div'], ['--probe']);
+    await frame.waitForSelector('#probe [data-vibe-changed]');
+    const followed = await frame.evaluate(() =>
+      [...document.querySelectorAll('#probe [data-vibe-changed]')].map((e) => e.id),
+    );
+    const missed = properties.filter((_, index) => !followed.includes(`probe-${String(index)}`));
+    assert(missed.length === 0, `not outlined: ${missed.join(', ')}`);
+    assert(!followed.includes('probe-none'), 'outlined an element that keeps its look');
+    await highlight([], []);
+    await frame.waitForFunction(() => !document.querySelector('[data-vibe-changed]'));
+    await frame.evaluate(() => {
+      document.querySelector('#probe')?.remove();
+      document.adoptedStyleSheets = document.adoptedStyleSheets.slice(0, -1);
+    });
+  });
+
   await check(
     'History tells what each version changed, and which one a restore matches',
     async () => {
