@@ -6,6 +6,7 @@
 import type { SourceProfile } from '../source/profile.js';
 import type { DesignKnob, DesignWorkspace } from './workspace.js';
 
+export { contrast as rgbContrast, fromHex, readableColor, toHex, type Rgb } from './color.js';
 export type { DesignKnob };
 
 export type Mode = 'light' | 'dark';

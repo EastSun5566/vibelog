@@ -1579,6 +1579,151 @@ try {
   await plainHost.close();
 }
 
+// ---- Colors from a screenshot (ADR-043). ----
+const PALETTES = {
+  paper: { ground: '#fbf8f3', card: '#f1eadf', text: '#1f1d1a', link: '#c2410c' },
+  night: { ground: '#16181d', card: '#1f232a', text: '#e6e8eb', link: '#7cc4fa' },
+  // A yellow that cannot be read on white: the look needs a darker one.
+  yellow: { ground: '#ffffff', card: '#f4f4f5', text: '#18181b', link: '#ffcc00' },
+};
+const referenceHost = await startStudioHost({
+  articles: { hello: { title: 'Hello', markdown: '## Hi\n\nA [link](https://example.com).' } },
+});
+try {
+  const shots = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const shoot = async ({ ground, card, text, link }: (typeof PALETTES)['paper']) => {
+    await shots.setContent(`<style>body{margin:0;background:${ground};color:${text};font:18px/1.6 Georgia,serif}
+main{max-width:720px;margin:auto;padding:40px}a{color:${link}}b{display:inline-block;padding:10px 24px;background:${link}}aside{padding:20px;background:${card}}</style>
+<main><h1>A title</h1><b>Go</b>${'<p>Some words with <a href="#">a link inside</a> and more text that goes on for a while, enough to wrap over lines.</p>'.repeat(4)}<aside>Card</aside></main>`);
+    return shots.screenshot();
+  };
+  const [paper, night, yellow] = [
+    await shoot(PALETTES.paper),
+    await shoot(PALETTES.night),
+    await shoot(PALETTES.yellow),
+  ];
+  const reference = await openStudio(browser, referenceHost);
+  const section = reference.page.locator('.reference');
+  const input = section.locator('input[type="file"]');
+  const png = (buffer: Buffer) => ({ name: 'site.png', mimeType: 'image/png', buffer });
+  const found = (label: string, color: string) =>
+    section.getByRole('radio', { name: `${label} ${color}` }).and(section.locator(':checked'));
+  const tokens = () =>
+    reference.preview().evaluate(() => {
+      const root = getComputedStyle(document.documentElement);
+      return ['--background', '--surface', '--text', '--accent', 'color-scheme']
+        .map((name) => root.getPropertyValue(name).trim())
+        .join(' ');
+    });
+  /** Gives the picture to the page as a paste or a drop does. */
+  const hand = (type: 'paste' | 'drop', buffer: Buffer) =>
+    reference.page.evaluate(
+      ([kind, data]) => {
+        const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([bytes], 'site.png', { type: 'image/png' }));
+        const target = document.querySelector('.reference');
+        target?.dispatchEvent(
+          kind === 'paste'
+            ? new ClipboardEvent('paste', {
+                clipboardData: transfer,
+                bubbles: true,
+                cancelable: true,
+              })
+            : new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }),
+        );
+      },
+      [type, buffer.toString('base64')] as const,
+    );
+  const picture = async (name: string) => {
+    if (process.env.SMOKE_SHOTS)
+      await reference.page.screenshot({ path: join(process.env.SMOKE_SHOTS, `${name}.png`) });
+  };
+
+  await check('a screenshot gives its colors without a request or an edit', async () => {
+    await reference.page.getByRole('tab', { name: 'Style' }).click();
+    // The hidden layout checks (ADR-042) end first: they are requests of their own.
+    await reference.page.waitForFunction(() => window.__vibe.measured >= 2);
+    await reference.page.waitForTimeout(500);
+    const requests: string[] = [];
+    const note = (request: { url: () => string }) => requests.push(request.url());
+    reference.page.on('request', note);
+    const before = [await reference.sequence(), await tokens()].join();
+    await input.setInputFiles(png(paper));
+    await found('Links', PALETTES.paper.link).waitFor({ state: 'attached' });
+    await found('Background', PALETTES.paper.ground).waitFor({ state: 'attached' });
+    await found('Text', PALETTES.paper.text).waitFor({ state: 'attached' });
+    await reference.page.waitForTimeout(500);
+    reference.page.off('request', note);
+    assert(requests.length === 0, `sent ${requests.join(', ')}`);
+    assert([await reference.sequence(), await tokens()].join() === before, 'the design changed');
+    await section.scrollIntoViewIfNeeded();
+    await picture('reference-1-found');
+  });
+
+  await check('using the colors is one edit; saved, Undo takes it back', async () => {
+    const start = await tokens();
+    let before = await reference.sequence();
+    await section.getByRole('button', { name: 'Use these colors' }).click();
+    await reference.nextPage(before);
+    const { ground, card, text, link } = PALETTES.paper;
+    assert((await tokens()) === `${ground} ${card} ${text} ${link} light`, await tokens());
+    assert((await reference.statusText()) !== 'Saved', 'no unsaved edit');
+    await section.getByRole('button', { name: 'In use' }).waitFor();
+    await picture('reference-2-used');
+    // Undo goes back to the version saved before.
+    await reference.page.getByRole('button', { name: 'Save', exact: true }).click();
+    await reference.page.waitForFunction(
+      () => document.querySelector('.studio-status')?.textContent === 'Saved',
+    );
+    before = await reference.sequence();
+    await reference.page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await reference.nextPage(before);
+    assert((await tokens()) === start, `after Undo: ${await tokens()}`);
+  });
+
+  await check('a picture can be pasted or dropped, and another color picked', async () => {
+    await hand('paste', night);
+    await found('Links', PALETTES.night.link).waitFor({ state: 'attached' });
+    await hand('drop', yellow);
+    await found('Links', PALETTES.yellow.link).waitFor({ state: 'attached' });
+    const says = await section.innerText();
+    assert(says.includes('Links changed from #ffcc00 to #'), says);
+    await picture('reference-3-adjusted');
+    // The design's own link color is offered too.
+    const own = section.getByRole('radio', { name: 'Links #075985' });
+    await own.check();
+    assert(!(await section.innerText()).includes('changed from'), 'still adjusted');
+    const before = await reference.sequence();
+    await section.getByRole('button', { name: 'Use these colors' }).click();
+    await reference.nextPage(before);
+    assert((await tokens()).includes('#ffffff #f4f4f5 #18181b #075985'), await tokens());
+    await section.getByRole('button', { name: 'Clear' }).click();
+    assert((await section.getByRole('radio').count()) === 0, 'not cleared');
+  });
+
+  await check('what is not a picture is refused in words, and text still pastes', async () => {
+    const status = section.locator('.reference-status');
+    await input.setInputFiles({
+      name: 'a.svg',
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+    });
+    assert((await status.innerText()).includes('Choose a PNG'), await status.innerText());
+    await input.setInputFiles(png(Buffer.from('not a picture')));
+    await status.filter({ hasText: 'could not be read' }).waitFor();
+    await reference.page.getByRole('tab', { name: 'Source' }).click();
+    await hand('paste', paper);
+    await reference.page.waitForTimeout(500);
+    assert((await section.getByRole('radio').count()) === 0, 'read while another tab shows');
+    assert(reference.errors.length === 0, reference.errors.join('; '));
+  });
+  await reference.context.close();
+  await shots.close();
+} finally {
+  await referenceHost.close();
+}
+
 const large = await startStudioHost({ posts: 1000 });
 try {
   const big = await openStudio(browser, large);

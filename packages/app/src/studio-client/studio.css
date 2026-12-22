@@ -579,6 +579,90 @@ button[aria-current='true'] {
   color: var(--warn);
   font-size: 12px;
 }
+/* Colors from a screenshot (ADR-043) */
+.reference {
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.reference[data-over] {
+  border-color: var(--accent);
+  background: #f3f6fe;
+}
+.reference p {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+.reference p.reference-note {
+  color: var(--ink);
+}
+.reference-status:empty {
+  display: none;
+}
+.reference-sample {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid;
+  border-radius: 6px;
+}
+.reference-sample code {
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.reference-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}
+.reference-row legend {
+  float: left;
+  width: 84px;
+  padding: 0;
+}
+.reference-swatch {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+.reference-swatch:has(:checked) {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.reference-swatch:has(:focus-visible),
+.reference-file:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.reference-swatch input,
+.reference-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.reference-file {
+  position: relative;
+  overflow: hidden;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 14px;
+}
+.studio-style:disabled .reference-file {
+  opacity: 0.45;
+}
 /* Selection (ADR-039): an element picked in the preview, and what styles it. */
 .selection {
   display: grid;

@@ -1,4 +1,5 @@
 import * as csstree from 'css-tree';
+import { contrast, type Rgb } from '../design/color.js';
 import { warning, type Diagnostic } from '../shared/diagnostics.js';
 
 /**
@@ -16,7 +17,6 @@ const THEME_TEXT = { light: [0x0e, 0x11, 0x16], dark: [0xf0, 0xf3, 0xf6] } as co
 const MIN_CONTRAST = 4.5;
 
 type Scheme = 'light' | 'dark';
-export type Rgb = readonly [number, number, number];
 
 const NAMED: Record<string, Rgb> = {
   black: [0, 0, 0],
@@ -85,20 +85,6 @@ function hslFunction([hue = 0, saturation = 0, lightness = 0]: number[]): Rgb {
   return [0, 8, 4].map(
     (n) => 255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))),
   ) as unknown as Rgb;
-}
-
-function luminance([r, g, b]: Rgb): number {
-  const linear = (channel: number) => {
-    const value = channel / 255;
-    return value <= 0.040_45 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-}
-
-/** The WCAG contrast ratio of two opaque colors. */
-export function contrast(left: Rgb, right: Rgb): number {
-  const [light, dark] = [luminance(left), luminance(right)].sort((a, b) => b - a);
-  return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
 }
 
 /** Custom properties set on `:root` or `html` outside at-rules, the last one winning. */
