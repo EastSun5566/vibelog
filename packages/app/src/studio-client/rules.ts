@@ -41,31 +41,57 @@ function blockOf(node: SyntaxNode): SyntaxNode | null {
   return node.getChild('Block');
 }
 
-/** Splits a selector list at its top-level commas. */
-function selectorParts(selector: string): string[] {
-  const parts: string[] = [];
+/** The offsets of a character outside quotes and escapes; `nested` counts those in brackets too. */
+function offsetsOf(text: string, wanted: string, nestedToo = false): number[] {
+  const offsets: number[] = [];
   let depth = 0;
-  let start = 0;
-  for (let index = 0; index < selector.length; index += 1) {
-    const char = selector[index];
-    if (char === '(' || char === '[') depth += 1;
+  let quote = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index] ?? '';
+    if (char === '\\') index += 1;
+    else if (quote) {
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === wanted && (nestedToo || depth === 0)) offsets.push(index);
+    else if (char === '(' || char === '[') depth += 1;
     else if (char === ')' || char === ']') depth -= 1;
-    else if (char === ',' && depth === 0) {
-      parts.push(selector.slice(start, index).trim());
-      start = index + 1;
-    }
   }
-  parts.push(selector.slice(start).trim());
-  return parts.filter(Boolean);
+  return offsets;
 }
+
+/** Splits CSS text at a separator that is not in quotes or brackets; empty parts are dropped. */
+function splitTop(text: string, separator: string): string[] {
+  let start = 0;
+  return [...offsetsOf(text, separator), text.length].flatMap((offset) => {
+    const part = text.slice(start, offset).trim();
+    start = offset + 1;
+    return part ? [part] : [];
+  });
+}
+
+/** Splits a selector list at its top-level commas. */
+export const selectorParts = (selector: string): string[] => splitTop(selector, ',');
 
 /** A nested rule's selector as a plain one: `&` is its parent, a bare one is a descendant. */
 function nested(parent: string, selector: string): string {
   const outer = `:is(${parent})`;
   return selectorParts(selector)
-    .map((part) => (part.includes('&') ? part.replaceAll('&', outer) : `${outer} ${part}`))
+    .map((part) => {
+      const parents = offsetsOf(part, '&', true);
+      if (!parents.length) return `${outer} ${part}`;
+      // From the end, so the earlier offsets stay right; a quoted `&` is text, not the parent.
+      return parents.reduceRight(
+        (text, offset) => text.slice(0, offset) + outer + text.slice(offset + 1),
+        part,
+      );
+    })
     .join(', ');
 }
+
+/** `@keyframes`, prefixed ones included: `from` and `to` select no element. */
+const keyframes = (css: string, node: SyntaxNode) =>
+  node.name === 'KeyframesStatement' ||
+  (node.name === 'AtRule' && /^@(?:-\w+-)?keyframes\b/iu.test(css.slice(node.from, node.to)));
 
 const STATEMENTS = new Set(['RuleSet', ...AT_RULES]);
 
@@ -108,7 +134,7 @@ export function cssRules(path: string, css: string): CssRule[] {
   };
   const walk = (node: SyntaxNode, parent: string, contexts: readonly string[]) => {
     for (let child = node.firstChild; child; child = child.nextSibling) {
-      if (child.name === 'KeyframesStatement') continue;
+      if (keyframes(css, child)) continue;
       const block = blockOf(child);
       if (!block) continue;
       if (child.name === 'RuleSet') {
@@ -139,13 +165,45 @@ export const matchable = (rule: CssRule) =>
 
 const ROOT = /^(?:html)?:root$/u;
 
-/** The custom properties a rule declares, the last one of a name winning. */
-function declared(body: string): Map<string, string> {
+/** The declarations of a rule's `body`, the last one of a property winning. */
+export function declarations(body: string): Map<string, string> {
   const values = new Map<string, string>();
-  for (const match of body.matchAll(/(--[\w-]+|color-scheme)\s*:\s*([^;]+?)\s*(?:;|$)/gu))
-    if (match[1] && match[2]) values.set(match[1], match[2]);
+  for (const item of splitTop(body, ';')) {
+    const colon = item.indexOf(':');
+    const name = item.slice(0, Math.max(0, colon)).trim();
+    const value = item.slice(colon + 1).trim();
+    if (!name || !value) continue;
+    const property = name.startsWith('--') ? name : name.toLowerCase();
+    // Set again: it now counts from its last place.
+    values.delete(property);
+    values.set(property, value);
+  }
   return values;
 }
+
+/** What the `:root` rule declares for the whole design: compared as tokens, not as a rule. */
+export const isToken = (property: string) =>
+  property.startsWith('--') || property === 'color-scheme';
+const isRoot = (rule: CssRule) => ROOT.test(rule.selector) && !rule.context;
+const only = (body: string, wanted: (property: string) => boolean) =>
+  new Map([...declarations(body)].filter(([property]) => wanted(property)));
+/** What a change of the rule itself is read from: for `:root`, what is not a token. */
+const compared = (rule: CssRule) =>
+  isRoot(rule)
+    ? [...only(rule.body, (property) => !isToken(property))]
+        .map(([property, value]) => `${property}:${value}`)
+        .join(';')
+    : rule.body;
+
+/** The root tokens of a stylesheet, the last `:root` rule that declares one winning. */
+export const rootTokens = (rules: Iterable<CssRule>): Map<string, string> =>
+  only(
+    [...rules]
+      .filter(isRoot)
+      .map((rule) => rule.body)
+      .join(';'),
+    isToken,
+  );
 
 export interface RuleChange {
   path: string;
@@ -154,6 +212,8 @@ export interface RuleChange {
   change: 'added' | 'changed' | 'removed';
   /** The rule as it is now, or as it was when removed. */
   rule: CssRule;
+  /** The rule as it was; null when added. */
+  previous: CssRule | null;
 }
 
 export interface TokenChange {
@@ -200,24 +260,16 @@ export function designChanges(
     const was = keyed(cssRules(path, old ?? ''));
     const is = keyed(cssRules(path, now ?? ''));
     for (const [key, rule] of is) {
-      if (ROOT.test(rule.selector) && !rule.context) continue;
-      const previous = was.get(key);
-      if (!previous) changes.rules.push({ ...pick(rule), change: 'added', rule });
-      else if (previous.body !== rule.body)
-        changes.rules.push({ ...pick(rule), change: 'changed', rule });
+      const previous = was.get(key) ?? null;
+      const text = compared(rule);
+      if (previous ? compared(previous) === text : isRoot(rule) && !text) continue;
+      changes.rules.push({ ...pick(rule), change: previous ? 'changed' : 'added', rule, previous });
     }
     for (const [key, rule] of was)
-      if (!is.has(key) && !(ROOT.test(rule.selector) && !rule.context))
-        changes.rules.push({ ...pick(rule), change: 'removed', rule });
-    const rootOf = (rules: Map<string, CssRule>) =>
-      declared(
-        [...rules.values()]
-          .filter((rule) => ROOT.test(rule.selector) && !rule.context)
-          .map((rule) => rule.body)
-          .join(';'),
-      );
-    const oldTokens = rootOf(was);
-    const newTokens = rootOf(is);
+      if (!is.has(key) && !(isRoot(rule) && !compared(rule)))
+        changes.rules.push({ ...pick(rule), change: 'removed', rule, previous: rule });
+    const oldTokens = rootTokens(was.values());
+    const newTokens = rootTokens(is.values());
     for (const name of new Set([...oldTokens.keys(), ...newTokens.keys()])) {
       const from = oldTokens.get(name) ?? null;
       const to = newTokens.get(name) ?? null;

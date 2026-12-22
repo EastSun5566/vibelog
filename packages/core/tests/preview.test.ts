@@ -362,6 +362,21 @@ describe('design history', () => {
       },
     ]);
     expect((await failure(service.restore(session.id, 'u1', 'other'))).code).toBe('not-found');
+
+    // The files a summary is read from: what changed, with the manifest and stylesheets (ADR-041).
+    const files = await service.revisionFiles(session.id, 'u1', second.id);
+    expect(files.first).toBe(false);
+    expect(Object.keys(files.before).sort()).toEqual(['manifest.json', THEME]);
+    expect(files.before[THEME]).toBe(css(design.files));
+    expect(files.after[THEME]).toContain('.one');
+    const start = await service.revisionFiles(session.id, 'u1', first);
+    expect(start).toEqual({ first: true, before: {}, after: design.files });
+    expect((await failure(service.revisionFiles(session.id, 'u1', 'other'))).code).toBe(
+      'not-found',
+    );
+    expect((await failure(service.revisionFiles(session.id, 'u2', second.id))).code).toBe(
+      'not-found',
+    );
   });
 
   it('stops a session whose draft another session moved', async () => {

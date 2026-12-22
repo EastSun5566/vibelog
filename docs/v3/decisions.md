@@ -785,3 +785,44 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   1rem; line length is an estimate from average character widths; colors set outside the tokens,
   and colors that are not solid, are not measured. The published `@vibelog/core` 2.0.0 has no
   readability check; the app uses the workspace's core.
+
+## ADR-041: Change summaries read from the files
+
+- **Context**: After an AI run the Studio listed changed selectors and raw tokens (ADR-039), which
+  only a reader of CSS can follow, and not at all once the page was reloaded. History showed a
+  date, a source (`manual`) and the prompt, not what a version changed. The UX research found that
+  explanations written by an AI often describe changes that were never made, and that showing a
+  rationale raises trust whether or not it is true.
+- **Decision**:
+  - `summarize(before, after)` in the Studio client (`summary.ts`) turns the files' difference
+    into lines such as "Links and highlights: #075985 → #c2410c", "Post titles in lists: text
+    size 1.3rem → 1.6rem" or "Layout: home page changed". Every value is read from the files,
+    root tokens written in; nothing comes from the AI's text. A curated theme is named instead of
+    the tokens it sets, a slider's token (ADR-038) by its label, and properties are grouped
+    ("spacing changed"). Long values, and those with an unknown `var()`, only say "changed".
+  - **An element is named only when its selector says what it is**: HTML tags, the platform's
+    `.vibe-*` classes and the default design's classes, inside places it also knows ("Links in
+    the menu"). Any other class, attribute, sibling or `:not()` shows the selector as written.
+    At most 8 lines show, the look first and removed styles last; the rule-by-rule list, with the
+    marks of a scoped run, stays under "Show every rule". Edits no line covers (comments, order,
+    keyframes, the same value written differently) get one line that says so.
+  - Pointing at a line, or focusing it, sends `vibe:highlight {id, selectors, tokens, reveal}`;
+    the frame outlines at most 100 visible elements and answers `vibe:highlighted {id, count}`. A
+    click scrolls to the first one; with none, the line says "Not on this page". For a token line
+    the frame swaps the token for an unused value within one call and keeps only the elements
+    whose computed look follows it: a menu link matches `a`, but another rule sets its color.
+  - `GET /api/sessions/:id/revisions/:revisionId/files` answers the files a revision changed,
+    before and after, with the manifest and the stylesheets. The AI panel reads a reloaded run's
+    summary from it, and shows what the AI changed in the current design until a new run starts.
+  - History shows three lines per version, read when the version scrolls into view. A version
+    whose files equal an older listed one's says "Same design as <date>", by `workspaceHash`: this
+    covers a restore without a new column, and a design built again by hand. Restoring already
+    adds a version and deletes none.
+  - The system prompt asks the agent's closing sentences for the idea behind the design, not a
+    list of changes, and to claim nothing that no accepted change did.
+  - `rules.ts` reads quoted commas and `&` as text and skips prefixed `@keyframes`; a plain
+    declaration in `:root` counts as a changed rule.
+- **Limits**: the text describes the CSS as written, so a changed rule may be overridden by
+  another; layout files are named, not explained, and have no outline; a known class used for
+  something else gets the usual name; "Same design as" looks only at the 50 versions listed. The
+  published `@vibelog/core` 2.0.0 has no `revisionFiles`; the app uses the workspace's core.

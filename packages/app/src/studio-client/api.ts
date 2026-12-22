@@ -6,6 +6,7 @@ import type {
   GenerationScope,
   PreviewSessionView,
   ReadabilityReport,
+  RevisionFiles,
   WorkspaceChange,
 } from '@vibelog/core';
 
@@ -73,6 +74,9 @@ export const api = {
   history: (id: string) => request<{ revisions: DesignRevision[] }>(`api/sessions/${id}/history`),
   diff: (id: string, revisionId: string) =>
     request<{ files: FileDiff[] }>(`api/sessions/${id}/revisions/${revisionId}/diff`),
+  /** What a revision changed, for its summary (ADR-041). */
+  revisionFiles: (id: string, revisionId: string) =>
+    request<RevisionFiles>(`api/sessions/${id}/revisions/${revisionId}/files`),
   discard: (id: string) => post<{ session: PreviewSessionView }>(`api/sessions/${id}/discard`, {}),
   generate: (id: string, prompt: string, discard: boolean, scope: GenerationScope | null = null) =>
     post<{ generation: Generation }>(`api/sessions/${id}/generations`, {

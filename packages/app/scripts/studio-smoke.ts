@@ -747,8 +747,91 @@ try {
     await prompt.fill('');
     await page.getByRole('tab', { name: 'History' }).click();
     const top = await page.locator('.studio-history > li').first().innerText();
-    assert(top.includes('ai') && top.includes('editorial journal'), `history: ${top}`);
+    assert(top.includes('AI') && top.includes('editorial journal'), `history: ${top}`);
   });
+
+  await check('a run is summed up in words; pointing at a line outlines its elements', async () => {
+    await page.getByRole('tab', { name: 'AI' }).click();
+    const summary = page.locator('.studio-ai-run .studio-summary > li');
+    await summary.first().waitFor();
+    const lines = (await summary.allInnerTexts()).map((line) => line.trim());
+    // The values are those of the design, not of what the AI says about it.
+    const accent = await studio
+      .preview()
+      .evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+      );
+    const links = lines.find((line) => line.startsWith('Links and highlights:')) ?? '';
+    assert(links.endsWith(`→ ${accent}`), `accent ${accent}: ${lines.join(' | ')}`);
+    assert(
+      lines.some((line) => line.startsWith('Layout: home page changed')),
+      `layout: ${lines.join(' | ')}`,
+    );
+    if (process.env.SMOKE_SHOTS)
+      await page.screenshot({ path: join(process.env.SMOKE_SHOTS, 'summary.png') });
+
+    const outlined = () => studio.preview().locator('[data-vibe-changed]').count();
+    assert((await outlined()) === 0, 'outlined before pointing');
+    const line = page.locator('.studio-ai-run .studio-summary button', {
+      hasText: 'Links and highlights',
+    });
+    await line.hover();
+    await studio.preview().waitForSelector('[data-vibe-changed]');
+    const colors = await studio
+      .preview()
+      .evaluate(() => [
+        ...new Set([...document.querySelectorAll('[data-vibe-changed]')].map((e) => e.localName)),
+      ]);
+    assert(colors.join() === 'a', `outlined: ${colors.join(', ')}`);
+    // Links whose color another rule sets do not follow the link color.
+    const others = await studio
+      .preview()
+      .locator(':is(.site-title, .site-nav a, .post-card-title a)[data-vibe-changed]')
+      .count();
+    assert(others === 0, `${String(others)} links outlined that keep their color`);
+    assert(
+      await studio.preview().evaluate(() => !document.documentElement.hasAttribute('style')),
+      'the token probe left a style behind',
+    );
+    if (process.env.SMOKE_SHOTS)
+      await page.screenshot({ path: join(process.env.SMOKE_SHOTS, 'highlight.png') });
+    await page.getByLabel('Describe the design you want').hover();
+    await studio.preview().waitForFunction(() => !document.querySelector('[data-vibe-changed]'));
+  });
+
+  await check(
+    'History tells what each version changed, and which one a restore matches',
+    async () => {
+      await page.getByRole('tab', { name: 'History' }).click();
+      const items = page.locator('.studio-history > li');
+      await items.first().locator('.studio-summary').waitFor();
+      const top = await items.first().innerText();
+      assert(top.includes('Links and highlights:') && top.includes('more changes'), `top: ${top}`);
+      // The third version is the first one restored (see "save, diff, undo, redo and restore").
+      const all = await items.allInnerTexts();
+      const start = (await items.last().locator('strong').first().innerText()).trim();
+      assert(
+        all.some((text) => text.includes(`Same design as ${start}`)),
+        `restored: ${all.join(' | ')}`,
+      );
+      await items.last().scrollIntoViewIfNeeded();
+      await items.last().getByText('The design this blog started with.').waitFor();
+      if (process.env.SMOKE_SHOTS)
+        await page.screenshot({ path: join(process.env.SMOKE_SHOTS, 'history.png') });
+
+      // The Studio opened again still tells what the AI changed in the current design.
+      const again = await openStudio(browser, host);
+      await again.page.getByRole('tab', { name: 'AI' }).click();
+      const last = again.page.locator('.studio-ai-last');
+      await last.locator('.studio-summary').waitFor();
+      const text = await last.innerText();
+      assert(
+        text.includes('editorial journal') && text.includes('Links and highlights:'),
+        `after a reload: ${text}`,
+      );
+      await again.context.close();
+    },
+  );
 
   await check(
     'styles show in the preview while the AI writes them, until accepted or refused',

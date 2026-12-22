@@ -346,6 +346,18 @@ export function createStudioApp(
     ),
   );
 
+  app.get('/api/sessions/:id/revisions/:revisionId/files', (c) =>
+    attempt(c, async () =>
+      c.json(
+        await service.revisionFiles(
+          c.req.param('id'),
+          c.get('user').userId,
+          c.req.param('revisionId'),
+        ),
+      ),
+    ),
+  );
+
   app.post('/api/sessions/:id/discard', (c) =>
     attempt(c, async () =>
       c.json({ session: await service.discard(c.req.param('id'), c.get('user').userId) }),

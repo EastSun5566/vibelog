@@ -250,6 +250,14 @@ describe('studio API', () => {
     ).json()) as { files: { path: string; lines: { kind: string; text: string }[] }[] };
     expect(diff.files[0]?.path).toBe('styles/theme.css');
     expect(diff.files[0]?.lines).toContainEqual({ kind: 'added', text: '.x { color: red }' });
+    const files = (await (
+      await call('GET', `/api/sessions/${session.id}/revisions/${newest?.id ?? ''}/files`)
+    ).json()) as { first: boolean; after: Record<string, string> };
+    expect(files.first).toBe(false);
+    expect(files.after['styles/theme.css']).toContain('.x { color: red }');
+    expect((await call('GET', `/api/sessions/${session.id}/revisions/none/files`)).status).toBe(
+      404,
+    );
 
     const undone = await call('POST', `/api/sessions/${session.id}/undo`, {});
     expect(undone.status).toBe(200);

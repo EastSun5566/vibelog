@@ -123,6 +123,14 @@ export type PreviewResponse =
   | { kind: 'gone'; sequence: number }
   | { kind: 'not-found' };
 
+/** What a revision's change summary is read from (ADR-041). */
+export interface RevisionFiles {
+  /** The blog's first design: it has no version before it. */
+  first: boolean;
+  before: Record<string, string>;
+  after: Record<string, string>;
+}
+
 /** A session as the Studio sees it: no token hash, plus what it can do next. */
 export interface PreviewSessionView {
   id: string;
@@ -250,6 +258,12 @@ export interface PreviewService {
   ): Promise<DesignRevision[]>;
   /** What a revision changed relative to its parent. */
   diff(sessionId: string, userId: string, revisionId: string): Promise<FileDiff[]>;
+  /**
+   * The files a revision changed, as its parent had them and as it has them: what the Studio
+   * reads a change summary from (ADR-041). The manifest and the stylesheets always come along,
+   * since a value may read a token that another of them sets.
+   */
+  revisionFiles(sessionId: string, userId: string, revisionId: string): Promise<RevisionFiles>;
   /**
    * Checks CSS the design agent is still writing (ADR-034) with the design CSS policy, for the
    * Studio to show in the preview frame before the change lands. Returns the canonical text, or
@@ -452,6 +466,20 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     const workspace = await designs.getWorkspace(revision.workspaceHash);
     if (!workspace) throw new PreviewError('not-found', 'The revision’s files are missing');
     return workspace;
+  };
+
+  /** A revision of the session's blog, with the files of its parent; none for the first one. */
+  const versionsOf = async (sessionId: string, userId: string, revisionId: string) => {
+    const session = await load(sessionId, userId);
+    const revision = await designs.getRevision(revisionId);
+    if (revision?.blogId !== session.blogId)
+      throw new PreviewError('not-found', 'This blog has no such revision');
+    const parent = revision.parentId ? await designs.getRevision(revision.parentId) : null;
+    return {
+      first: parent === null,
+      before: parent ? await revisionWorkspace(parent) : { files: {} },
+      after: await revisionWorkspace(revision),
+    };
   };
 
   /** Points the draft at `revision` and the session at its files, as the next sequence. */
@@ -809,15 +837,22 @@ export function createPreviewService(options: PreviewServiceOptions): PreviewSer
     },
 
     async diff(sessionId, userId, revisionId) {
-      const session = await load(sessionId, userId);
-      const revision = await designs.getRevision(revisionId);
-      if (revision?.blogId !== session.blogId)
-        throw new PreviewError('not-found', 'This blog has no such revision');
-      const parent = revision.parentId ? await designs.getRevision(revision.parentId) : null;
-      return diffWorkspaces(
-        parent ? await revisionWorkspace(parent) : { files: {} },
-        await revisionWorkspace(revision),
-      );
+      const { before, after } = await versionsOf(sessionId, userId, revisionId);
+      return diffWorkspaces(before, after);
+    },
+
+    async revisionFiles(sessionId, userId, revisionId) {
+      const { before, after, first } = await versionsOf(sessionId, userId, revisionId);
+      const changed = (files: Readonly<Record<string, string>>) =>
+        Object.fromEntries(
+          Object.entries(files).filter(
+            ([path]) =>
+              path === 'manifest.json' ||
+              path.endsWith('.css') ||
+              before.files[path] !== after.files[path],
+          ),
+        );
+      return { first, before: changed(before.files), after: changed(after.files) };
     },
 
     async close(sessionId, userId) {

@@ -26,4 +26,5 @@ export type {
   PreviewSession,
   PreviewSessionStore,
   PreviewSessionView,
+  RevisionFiles,
 } from './session.js';
