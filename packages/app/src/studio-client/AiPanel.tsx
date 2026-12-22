@@ -1,4 +1,5 @@
 import type {
+  DesignRevision,
   Diagnostic,
   Generation,
   GenerationEvent,
@@ -10,17 +11,13 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api.js';
 import { applyFileDelta, draftLines, type ChangeDraft } from './drafts.js';
+import { Changes, type Highlighter, type Reach } from './Changes.js';
 import { PICK_LIMITS } from './protocol.js';
 import { ReadabilityChanges, type ReadabilityReport } from './Readability.js';
-import {
-  designChanges,
-  matchable,
-  universal,
-  type DesignChanges,
-  type RuleChange,
-} from './rules.js';
+import { matchable, universal } from './rules.js';
 import type { Matcher } from './Studio.js';
 import { draftStylesheets } from './style-draft.js';
+import { summarize, type DesignSummary } from './summary.js';
 
 interface Activity {
   id: string;
@@ -54,40 +51,22 @@ export interface AiPanelProps {
   onClearScope?: () => void;
   /** Checks which changed rules reach the picked element. */
   match?: Matcher;
+  /** Outlines the elements of a summary line in the preview (ADR-041). */
+  onHighlight?: Highlighter;
+  /** The saved design, when the AI made it: what it changed shows until a run starts. */
+  latest?: DesignRevision | null;
   /** The design's readability report, refreshed after every sequence (ADR-040). */
   readability?: ReadabilityReport | null;
   /** The design's first stylesheet, where the readability tokens are. */
   stylesheet?: string;
 }
 
-/**
- * Where a changed rule stands against the picked element; `every` for `*` rules, which reach all
- * elements, and `unchecked` for one the frame cannot match (too long, or past its limit).
- */
-type Reach = 'inside' | 'parent' | 'outside' | 'every' | 'unchecked';
 interface RunChanges {
-  changes: DesignChanges;
+  summary: DesignSummary;
   /** For a scoped run: each rule's reach, in the order of `changes.rules`; null if unchecked. */
   reach: Reach[] | null;
   label: string | null;
 }
-
-/** How many changed rules the panel lists. */
-const MAX_LISTED_RULES = 12;
-
-const REACH_TEXT: Record<Reach, string> = {
-  inside: 'this element',
-  parent: 'a parent: may reach more',
-  outside: 'outside your selection',
-  every: 'every element',
-  unchecked: 'not checked',
-};
-
-const CHANGE_TEXT: Record<RuleChange['change'], string> = {
-  added: 'Added',
-  changed: 'Changed',
-  removed: 'Removed',
-};
 
 /** How often, at most, the CSS being written is checked and sent to the preview. */
 const STYLE_DRAFT_INTERVAL_MS = 250;
@@ -156,6 +135,8 @@ export function AiPanel(props: AiPanelProps) {
     scope = null,
     onClearScope,
     match,
+    onHighlight,
+    latest = null,
     readability = null,
     stylesheet,
   } = props;
@@ -202,12 +183,23 @@ export function AiPanel(props: AiPanelProps) {
   const matcher = useRef(match);
   matcher.current = match;
   /** Lists what the run changed; for a scoped run, checks each rule against the element. */
-  const review = useCallback(async (id: string, after: Readonly<Record<string, string>>) => {
-    const start = before.current;
-    if (start?.id !== id) return;
-    const changes = designChanges(start.files, after);
-    const scoped = start.scope;
-    setChanged({ changes, reach: null, label: scoped?.label ?? null });
+  const review = useCallback(async (run: Generation, now: Readonly<Record<string, string>>) => {
+    const start = before.current?.id === run.id ? before.current : null;
+    let was = start?.files;
+    let after = now;
+    if (!was) {
+      // The page was reloaded during the run: its revision has the files from before.
+      if (!run.designRevisionId || run.designRevisionId === run.baseDesignRevisionId) return;
+      ({ before: was, after } = await api.revisionFiles(
+        run.previewSessionId,
+        run.designRevisionId,
+      ));
+      if (followed.current !== run.id) return;
+    }
+    const summary = summarize(was, after);
+    const { changes } = summary;
+    const scoped = start ? start.scope : run.scope;
+    setChanged({ summary, reach: null, label: scoped?.label ?? null });
     if (!scoped || !changes.rules.length || !matcher.current) return;
     // The same rules the selection matches: `*` rules and unmatchable selectors are not sent.
     const checked = changes.rules
@@ -229,7 +221,7 @@ export function AiPanel(props: AiPanelProps) {
           ? 'parent'
           : 'outside';
     });
-    setChanged((current) => (current?.changes === changes ? { ...current, reach } : current));
+    setChanged((current) => (current?.summary === summary ? { ...current, reach } : current));
   }, []);
 
   const settle = useCallback(
@@ -239,7 +231,7 @@ export function AiPanel(props: AiPanelProps) {
       const [{ generation: final }, next] = await Promise.all([api.generation(id), refresh()]);
       setGeneration(final);
       onRunning(false);
-      if (next) void review(id, next.files).catch(() => undefined);
+      if (next) void review(final, next.files).catch(() => undefined);
       await onSettled();
     },
     [refresh, review, onRunning, onSettled],
@@ -359,6 +351,24 @@ export function AiPanel(props: AiPanelProps) {
     setPrompt(request.prompt);
     input.current?.focus();
   }, [request]);
+
+  // ---- What the AI changed before this page was opened (ADR-041). ----
+  const [last, setLast] = useState<DesignSummary | null>(null);
+  const latestId = generation ? null : (latest?.id ?? null);
+  useEffect(() => {
+    setLast(null);
+    if (!latestId) return undefined;
+    let stopped = false;
+    api.revisionFiles(sessionId, latestId).then(
+      (files) => {
+        if (!stopped && !files.first) setLast(summarize(files.before, files.after));
+      },
+      () => undefined,
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [sessionId, latestId]);
 
   const running = generation?.status === 'queued' || generation?.status === 'running';
   // After a completed run, its own next steps replace the starting ideas.
@@ -610,6 +620,14 @@ export function AiPanel(props: AiPanelProps) {
         you wrote them.
       </p>
       {problem ? <p className="studio-problem">{problem}</p> : null}
+      {!generation && last ? (
+        <section className="studio-ai-last">
+          <p className="studio-ai-state">
+            The AI made the current design{latest?.prompt ? `: “${latest.prompt}”` : '.'}
+          </p>
+          <Changes summary={last} reach={null} label={null} onHighlight={onHighlight} />
+        </section>
+      ) : null}
       {generation ? (
         <section className="studio-ai-run" aria-live="polite" data-status={generation.status}>
           <p className="studio-ai-state">
@@ -672,7 +690,7 @@ export function AiPanel(props: AiPanelProps) {
             </div>
           ) : null}
           {text ? <p className="studio-ai-text">{text}</p> : null}
-          {changed && !running ? <Changes run={changed} /> : null}
+          {changed && !running ? <Changes {...changed} onHighlight={onHighlight} /> : null}
           {readableBefore && !running && readability?.sequence === session.sequence ? (
             <ReadabilityChanges
               before={readableBefore}
@@ -696,47 +714,5 @@ export function AiPanel(props: AiPanelProps) {
         </section>
       ) : null}
     </div>
-  );
-}
-
-/** What a run changed: rules, shared tokens and layout files (ADR-039). */
-function Changes({ run }: { run: RunChanges }) {
-  const { changes, reach, label } = run;
-  if (!changes.rules.length && !changes.tokens.length && !changes.files.length) return null;
-  const outside = reach?.filter((item) => item === 'outside').length ?? 0;
-  return (
-    <details className="studio-ai-changes" open={outside > 0}>
-      <summary>
-        What changed
-        {label && outside ? (
-          <small>
-            {' '}
-            · {String(outside)} rule{outside === 1 ? '' : 's'} outside {label}
-          </small>
-        ) : null}
-      </summary>
-      <ul>
-        {changes.rules.slice(0, MAX_LISTED_RULES).map((item, index) => (
-          <li
-            key={`${item.path}:${item.context}:${item.selector}:${String(index)}`}
-            data-reach={reach?.[index]}
-          >
-            {CHANGE_TEXT[item.change]} <code>{item.selector}</code>
-            {item.context ? <small> {item.context}</small> : null} <small>{item.path}</small>
-            {reach?.[index] ? <em> {REACH_TEXT[reach[index]]}</em> : null}
-          </li>
-        ))}
-        {changes.rules.length > MAX_LISTED_RULES ? (
-          <li>and {String(changes.rules.length - MAX_LISTED_RULES)} more rules</li>
-        ) : null}
-        {changes.tokens.map((item) => (
-          <li key={`${item.path}:${item.name}`} data-reach={label ? 'shared' : undefined}>
-            <code>{item.name}</code>: {item.before ?? 'none'} → {item.after ?? 'none'}{' '}
-            <em>affects the whole design</em>
-          </li>
-        ))}
-        {changes.files.length ? <li>Layout files: {changes.files.join(', ')}</li> : null}
-      </ul>
-    </details>
   );
 }

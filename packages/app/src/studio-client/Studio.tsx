@@ -4,7 +4,9 @@ import type { DesignRevision, Diagnostic, FileDiff, PreviewSessionView } from '@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiPanel } from './AiPanel.js';
 import { api, ApiError } from './api.js';
+import type { Highlighter } from './Changes.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
+import { History } from './History.js';
 import { PICK_LIMITS, readFrameMessage, routeOf } from './protocol.js';
 import { ReadabilityCard, type ReadabilityReport } from './Readability.js';
 import { cssRules, matchable, type CssRule } from './rules.js';
@@ -195,6 +197,28 @@ export function Studio({
   const match = useCallback<Matcher>(
     (on, target, selectors) => request(on, target, selectors, false),
     [request],
+  );
+  // ---- Outlining the elements of a summary line (ADR-041). ----
+  const highlighting = useRef<{ id: number; resolve: (count: number | null) => void } | null>(null);
+  const highlight = useCallback<Highlighter>(
+    (line, reveal) =>
+      new Promise((resolve) => {
+        highlighting.current?.resolve(null);
+        matchCount.current += 1;
+        const id = matchCount.current;
+        highlighting.current = { id, resolve };
+        frame.current?.contentWindow?.postMessage(
+          {
+            type: 'vibe:highlight',
+            id,
+            selectors: line?.selectors.slice(0, PICK_LIMITS.selectors) ?? [],
+            tokens: line?.tokens ?? [],
+            reveal,
+          },
+          '*',
+        );
+      }),
+    [],
   );
   /** Drops waiting matches, e.g. those of a cleared selection: their answers are not wanted. */
   const dropMatches = useCallback(
@@ -464,6 +488,12 @@ export function Studio({
         request.resolve(message);
         return;
       }
+      if (message.type === 'vibe:highlighted') {
+        if (highlighting.current?.id !== message.id) return;
+        highlighting.current.resolve(message.count);
+        highlighting.current = null;
+        return;
+      }
       if (message.type === 'vibe:picked') {
         setPicking(false);
         const next: ElementSelection = {
@@ -698,6 +728,7 @@ export function Studio({
   const stylesheet = stylesheetOf(session.files);
   // A small file: read on every render, since hooks cannot follow the early return above.
   const knobs = readKnobs(buffers['manifest.json'] ?? session.files['manifest.json']);
+  const saved = revisions.find((revision) => revision.id === session.baseDesignRevisionId);
   const statusText = generating
     ? 'AI is editing…'
     : status === 'applying'
@@ -802,6 +833,8 @@ export function Studio({
               scope={scope}
               onClearScope={clearSelection}
               match={match}
+              onHighlight={highlight}
+              latest={!generating && saved?.source === 'ai' ? saved : null}
               readability={readability}
               stylesheet={stylesheet}
             />
@@ -918,55 +951,15 @@ export function Studio({
           )}
         </div>
         <div className="studio-panel" hidden={panel !== 'history'}>
-          <ol className="studio-history">
-            {revisions.map((revision) => (
-              <li key={revision.id} data-current={revision.id === session.baseDesignRevisionId}>
-                <div>
-                  <strong>{new Date(revision.createdAt).toLocaleString()}</strong>{' '}
-                  <span className="badge">{revision.source}</span>
-                  {revision.id === session.baseDesignRevisionId ? (
-                    <span className="badge">current</span>
-                  ) : null}
-                  {revision.prompt ? <p className="prompt">{revision.prompt}</p> : null}
-                </div>
-                <button type="button" onClick={() => void showDiff(revision)}>
-                  Changes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void restore(revision)}
-                  disabled={generating || revision.id === session.baseDesignRevisionId}
-                >
-                  Restore
-                </button>
-              </li>
-            ))}
-          </ol>
-          {diff ? (
-            <div className="studio-diff">
-              <h3>Changes in this revision</h3>
-              {diff.files.length ? (
-                diff.files.map((file) => (
-                  <details key={file.path} open>
-                    <summary>
-                      {file.path} <small>{file.status}</small>
-                    </summary>
-                    <pre>
-                      {file.lines.map((line, index) => (
-                        <span key={String(index)} data-kind={line.kind}>
-                          {line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}
-                          {line.text}
-                          {'\n'}
-                        </span>
-                      ))}
-                    </pre>
-                  </details>
-                ))
-              ) : (
-                <p className="studio-empty">No file changes.</p>
-              )}
-            </div>
-          ) : null}
+          <History
+            sessionId={session.id}
+            revisions={revisions}
+            currentId={session.baseDesignRevisionId}
+            disabled={generating}
+            diff={diff}
+            onDiff={(revision) => void showDiff(revision)}
+            onRestore={(revision) => void restore(revision)}
+          />
         </div>
       </section>
 

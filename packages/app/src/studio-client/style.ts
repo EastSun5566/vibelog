@@ -24,6 +24,7 @@ export {
   blogDirections,
   FONTS,
   knobValue,
+  NEUTRALS,
   readKnobs,
   stylesheetOf,
   THEMES,

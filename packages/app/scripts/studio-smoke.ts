@@ -747,8 +747,144 @@ try {
     await prompt.fill('');
     await page.getByRole('tab', { name: 'History' }).click();
     const top = await page.locator('.studio-history > li').first().innerText();
-    assert(top.includes('ai') && top.includes('editorial journal'), `history: ${top}`);
+    assert(top.includes('AI') && top.includes('editorial journal'), `history: ${top}`);
   });
+
+  await check('a run is summed up in words; pointing at a line outlines its elements', async () => {
+    await page.getByRole('tab', { name: 'AI' }).click();
+    const summary = page.locator('.studio-ai-run .studio-summary > li');
+    await summary.first().waitFor();
+    const lines = (await summary.allInnerTexts()).map((line) => line.trim());
+    // The values are those of the design, not of what the AI says about it.
+    const accent = await studio
+      .preview()
+      .evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+      );
+    const links = lines.find((line) => line.startsWith('Links and highlights:')) ?? '';
+    assert(links.endsWith(`→ ${accent}`), `accent ${accent}: ${lines.join(' | ')}`);
+    assert(
+      lines.some((line) => line.startsWith('Layout: home page changed')),
+      `layout: ${lines.join(' | ')}`,
+    );
+    if (process.env.SMOKE_SHOTS)
+      await page.screenshot({ path: join(process.env.SMOKE_SHOTS, 'summary.png') });
+
+    const outlined = () => studio.preview().locator('[data-vibe-changed]').count();
+    assert((await outlined()) === 0, 'outlined before pointing');
+    const line = page.locator('.studio-ai-run .studio-summary button', {
+      hasText: 'Links and highlights',
+    });
+    await line.hover();
+    await studio.preview().waitForSelector('[data-vibe-changed]');
+    const colors = await studio
+      .preview()
+      .evaluate(() => [
+        ...new Set([...document.querySelectorAll('[data-vibe-changed]')].map((e) => e.localName)),
+      ]);
+    assert(colors.join() === 'a', `outlined: ${colors.join(', ')}`);
+    // Links whose color another rule sets do not follow the link color.
+    const others = await studio
+      .preview()
+      .locator(':is(.site-title, .site-nav a, .post-card-title a)[data-vibe-changed]')
+      .count();
+    assert(others === 0, `${String(others)} links outlined that keep their color`);
+    assert(
+      await studio.preview().evaluate(() => !document.documentElement.hasAttribute('style')),
+      'the token probe left a style behind',
+    );
+    if (process.env.SMOKE_SHOTS)
+      await page.screenshot({ path: join(process.env.SMOKE_SHOTS, 'highlight.png') });
+    await page.getByLabel('Describe the design you want').hover();
+    await studio.preview().waitForFunction(() => !document.querySelector('[data-vibe-changed]'));
+  });
+
+  await check('an element follows a token through any size, side or corner it sets', async () => {
+    const properties = [
+      ...['padding', 'margin'].flatMap((name) =>
+        ['block-start', 'block-end', 'inline-start', 'inline-end'].map((side) => `${name}-${side}`),
+      ),
+      ...['top', 'right', 'bottom', 'left'].map((side) => `border-${side}-width`),
+      ...['start-start', 'start-end', 'end-start', 'end-end'].map((at) => `border-${at}-radius`),
+      ...['width', 'min-width', 'max-width', 'height', 'min-height', 'max-height'],
+      ...['row-gap', 'column-gap', 'outline-width', 'outline-offset', 'font-size'],
+    ];
+    const frame = studio.preview();
+    await frame.evaluate((names) => {
+      const box = document.createElement('div');
+      box.id = 'probe';
+      const sheet = new CSSStyleSheet();
+      const rules = names.map((name, index) => `#probe-${String(index)}{${name}:var(--probe)}`);
+      // The last one's own rule is overridden: it does not follow the token.
+      rules.push('#probe-none{width:var(--probe)}', '#probe #probe-none{width:9px}');
+      sheet.replaceSync(
+        `:root{--probe:24px}:where(#probe div){border:1px solid;outline:1px solid}${rules.join('')}`,
+      );
+      for (const id of [...names.map((_, index) => String(index)), 'none']) {
+        const element = document.createElement('div');
+        element.id = `probe-${id}`;
+        element.textContent = 'x';
+        box.append(element);
+      }
+      document.body.append(box);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }, properties);
+    const highlight = (selectors: string[], tokens: string[]) =>
+      page.evaluate(
+        (message) => {
+          document.querySelector('iframe')?.contentWindow?.postMessage(message, '*');
+        },
+        { type: 'vibe:highlight', id: 1_000_000, selectors, tokens, reveal: false },
+      );
+    await highlight(['#probe > div'], ['--probe']);
+    await frame.waitForSelector('#probe [data-vibe-changed]');
+    const followed = await frame.evaluate(() =>
+      [...document.querySelectorAll('#probe [data-vibe-changed]')].map((e) => e.id),
+    );
+    const missed = properties.filter((_, index) => !followed.includes(`probe-${String(index)}`));
+    assert(missed.length === 0, `not outlined: ${missed.join(', ')}`);
+    assert(!followed.includes('probe-none'), 'outlined an element that keeps its look');
+    await highlight([], []);
+    await frame.waitForFunction(() => !document.querySelector('[data-vibe-changed]'));
+    await frame.evaluate(() => {
+      document.querySelector('#probe')?.remove();
+      document.adoptedStyleSheets = document.adoptedStyleSheets.slice(0, -1);
+    });
+  });
+
+  await check(
+    'History tells what each version changed, and which one a restore matches',
+    async () => {
+      await page.getByRole('tab', { name: 'History' }).click();
+      const items = page.locator('.studio-history > li');
+      await items.first().locator('.studio-summary').waitFor();
+      const top = await items.first().innerText();
+      assert(top.includes('Links and highlights:') && top.includes('more changes'), `top: ${top}`);
+      // The third version is the first one restored (see "save, diff, undo, redo and restore").
+      const all = await items.allInnerTexts();
+      const start = (await items.last().locator('strong').first().innerText()).trim();
+      assert(
+        all.some((text) => text.includes(`Same design as ${start}`)),
+        `restored: ${all.join(' | ')}`,
+      );
+      await items.last().scrollIntoViewIfNeeded();
+      await items.last().getByText('The design this blog started with.').waitFor();
+      if (process.env.SMOKE_SHOTS)
+        await page.screenshot({ path: join(process.env.SMOKE_SHOTS, 'history.png') });
+
+      // The Studio opened again still tells what the AI changed in the current design.
+      const again = await openStudio(browser, host);
+      await again.page.getByRole('tab', { name: 'AI' }).click();
+      const last = again.page.locator('.studio-ai-last');
+      await last.locator('.studio-summary').waitFor();
+      const text = await last.innerText();
+      assert(
+        text.includes('editorial journal') && text.includes('Links and highlights:'),
+        `after a reload: ${text}`,
+      );
+      await again.context.close();
+    },
+  );
 
   await check(
     'styles show in the preview while the AI writes them, until accepted or refused',

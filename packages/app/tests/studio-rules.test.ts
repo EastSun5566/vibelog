@@ -56,6 +56,30 @@ describe('Studio CSS rules (ADR-039)', () => {
     ]);
   });
 
+  it('reads quoted commas and ampersands as text, and no prefixed keyframes', () => {
+    const rules = cssRules(
+      THEME,
+      `.card { [title="a, b & c"] { color: red } &:hover, [data-x='&'] & { color: blue } }
+@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }`,
+    );
+    expect(rules.map((rule) => rule.selector)).toEqual([
+      '.card',
+      ':is(.card) [title="a, b & c"]',
+      ":is(.card):hover, [data-x='&'] :is(.card)",
+    ]);
+  });
+
+  it('tells a plain declaration of :root as a rule, apart from its tokens', () => {
+    const changes = designChanges(
+      { [THEME]: ':root { --a: 1px; font-size: 100% }' },
+      { [THEME]: ':root { --a: 2px; font-size: 112% }' },
+    );
+    expect(changes.rules.map((item) => [item.change, item.selector])).toEqual([
+      ['changed', ':root'],
+    ]);
+    expect(changes.tokens.map((item) => item.name)).toEqual(['--a']);
+  });
+
   it('leaves out selectors that say nothing about one element', () => {
     expect(universal('*')).toBe(true);
     expect(universal('*, *::before, *::after')).toBe(true);
@@ -126,6 +150,10 @@ describe('Studio CSS rules (ADR-039)', () => {
     expect(read({ ...picked, tag: 'H1<x>' })).toBeNull();
     expect(read({ ...picked, target: 'x'.repeat(2000) })).toBeNull();
     expect(read({ type: 'vibe:pick-ended' })).toEqual({ type: 'vibe:pick-ended' });
+    const highlighted = { type: 'vibe:highlighted', id: 4, count: 12 };
+    expect(read(highlighted)).toEqual(highlighted);
+    expect(read({ ...highlighted, count: -1 })).toBeNull();
+    expect(read({ ...highlighted, id: '4' })).toBeNull();
     const matched = { type: 'vibe:matched', id: 3, found: true, direct: [0, 2], inherited: [1] };
     expect(read(matched)).toEqual(matched);
     expect(read({ ...matched, direct: [-1] })).toBeNull();

@@ -4,7 +4,13 @@ import type { PickedKind, PreviewFrameMessage } from '@vibelog/core';
  * `PICK_LIMITS` and `PICKED_KINDS` of the preview runtime in core, which the client bundle cannot
  * import (the package's main entry is for Node). A test keeps them equal.
  */
-export const PICK_LIMITS = { target: 512, text: 80, selectors: 2000, selector: 1024 } as const;
+export const PICK_LIMITS = {
+  target: 512,
+  text: 80,
+  selectors: 2000,
+  selector: 1024,
+  highlights: 100,
+} as const;
 export const PICKED_KINDS: readonly PickedKind[] = [
   'code',
   'image',
@@ -90,6 +96,12 @@ export function readFrameMessage(
       return null;
     if (!direct || !inherited) return null;
     return { type: 'vibe:matched', id, found, direct, inherited };
+  }
+  if (message.type === 'vibe:highlighted') {
+    const { id, count } = message;
+    if (typeof id !== 'number' || !Number.isSafeInteger(id)) return null;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return null;
+    return { type: 'vibe:highlighted', id, count };
   }
   if (message.type === 'vibe:scroll') {
     const { y } = message;

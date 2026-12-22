@@ -14,6 +14,11 @@
  *   `vibe:match` finds an element by such a path, outlines it, and answers `vibe:matched` with
  *   the selectors it matches and those only an ancestor matches. The frame cannot read the
  *   stylesheets (its origin is opaque), so the Studio parses them and sends the selectors.
+ * - `vibe:highlight` (ADR-041) outlines the elements some selectors match, for a line of a change
+ *   summary, and answers `vibe:highlighted` with how many; `reveal` scrolls to the first one, and
+ *   an empty list clears it. With `tokens`, only elements whose look follows one of them count: a
+ *   link whose color another rule sets does not follow the link color. It is separate from the
+ *   picked element's outline.
  *
  * Links that leave the preview are not followed, so the frame cannot be navigated to other
  * sites. The page's own CSP (`script-src 'self'`) still applies; designs cannot add scripts.
@@ -44,7 +49,9 @@ export type PreviewFrameMessage =
       direct: number[];
       /** Indexes of the selectors that only one of its ancestors matches. */
       inherited: number[];
-    };
+    }
+  /** How many elements of the page the selectors match, those past the limit included. */
+  | { type: 'vibe:highlighted'; id: number; count: number };
 
 /** What a picked element is, read from the platform's markup (ADR-039). */
 export const PICKED_KINDS = [
@@ -68,6 +75,8 @@ export const PICK_LIMITS = {
   text: 80,
   selectors: 2000,
   selector: 1024,
+  /** Elements outlined at once for a change summary (ADR-041). */
+  highlights: 100,
 } as const;
 
 /**
@@ -81,7 +90,15 @@ export type PreviewParentMessage =
   | { type: 'vibe:scroll-to'; y: number }
   | { type: 'vibe:style-draft'; css: string }
   | { type: 'vibe:pick'; on: boolean }
-  | { type: 'vibe:match'; id: number; target: string; selectors: string[] };
+  | { type: 'vibe:match'; id: number; target: string; selectors: string[] }
+  | {
+      type: 'vibe:highlight';
+      id: number;
+      selectors: string[];
+      /** Root custom properties the elements must follow; empty for any match. */
+      tokens: string[];
+      reveal: boolean;
+    };
 
 /**
  * Pick mode (ADR-039), appended to the runtime. Plain JavaScript in a raw string: no template
@@ -285,6 +302,70 @@ const matchAll = (data) => {
     });
   send({ type: 'vibe:matched', id: data.id, found: element !== null, direct, inherited });
 };
+const markSheet = new CSSStyleSheet();
+markSheet.replaceSync('[data-vibe-changed]{outline:2px dashed #2f5bea!important;outline-offset:2px!important}');
+const SIDES = ['Top', 'Right', 'Bottom', 'Left'];
+// Every side, corner and size: a token may set only one of them.
+const LOOK = ['color', 'backgroundColor', 'backgroundImage', 'boxShadow', 'textDecorationColor', 'fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'gridTemplateColumns', 'rowGap', 'columnGap', 'width', 'minWidth', 'maxWidth', 'height', 'minHeight', 'maxHeight', 'outlineColor', 'outlineWidth', 'outlineOffset',
+  ...SIDES.flatMap((side) => ['padding' + side, 'margin' + side, 'border' + side + 'Color', 'border' + side + 'Width']),
+  ...['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((corner) => 'border' + corner + 'Radius')];
+const lookOf = (element) =>
+  [null, '::before', '::after'].map((part) => {
+    const style = getComputedStyle(element, part);
+    return part && style.content === 'none' ? '' : LOOK.map((name) => style[name]).join('|');
+  }).join('||');
+const stillSheet = new CSSStyleSheet();
+stillSheet.replaceSync('*,*::before,*::after{transition:none!important}');
+// Swaps the tokens for a value no design uses, for the length of this call (nothing is painted),
+// and keeps the elements whose computed look changes with it.
+const following = (elements, tokens) => {
+  const root = document.documentElement;
+  const names = tokens.filter((name) => typeof name === 'string' && /^--[\w-]{1,64}$/u.test(name)).slice(0, 20);
+  const sheets = document.adoptedStyleSheets;
+  document.adoptedStyleSheets = [...sheets, stillSheet];
+  const before = elements.map(lookOf);
+  const kept = names.map((name) => [name, root.style.getPropertyValue(name), root.style.getPropertyPriority(name)]);
+  for (const name of names) root.style.setProperty(name, 'rgb(1, 2, 3)', 'important');
+  const after = elements.map(lookOf);
+  for (const [name, value, priority] of kept)
+    if (value) root.style.setProperty(name, value, priority);
+    else root.style.removeProperty(name);
+  if (!root.getAttribute('style')) root.removeAttribute('style');
+  // The old values are computed again while transitions are off, so none of them runs.
+  elements.forEach(lookOf);
+  document.adoptedStyleSheets = sheets;
+  return elements.filter((_, index) => before[index] !== after[index]);
+};
+const highlight = (data) => {
+  for (const element of document.querySelectorAll('[data-vibe-changed]')) element.removeAttribute('data-vibe-changed');
+  const found = new Set();
+  if (Array.isArray(data.selectors) && data.selectors.length <= 2000)
+    for (const selector of data.selectors) {
+      if (typeof selector !== 'string' || selector.length > 1024) continue;
+      for (const plain of [plainOf(selector), selector]) {
+        if (!plain) continue;
+        try {
+          for (const element of document.querySelectorAll(plain)) found.add(element);
+          break;
+        } catch {
+          // Not a selector once its states are out: try it as written.
+        }
+      }
+    }
+  found.delete(outline);
+  // An element that takes no room (display: none, an empty wrapper) shows nothing to point at.
+  let seen = [...found].filter((element) => element.getClientRects().length > 0);
+  if (Array.isArray(data.tokens) && data.tokens.length) seen = following(seen.slice(0, 1000), data.tokens);
+  if (seen.length && !document.adoptedStyleSheets.includes(markSheet))
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, markSheet];
+  for (const element of seen.slice(0, 100)) element.setAttribute('data-vibe-changed', '');
+  if (data.reveal === true && seen.length) {
+    // In page order: selectors come in the order of the stylesheet.
+    const first = seen.reduce((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? b : a));
+    first.scrollIntoView({ block: first.getBoundingClientRect().height > innerHeight ? 'start' : 'center' });
+  }
+  send({ type: 'vibe:highlighted', id: data.id, count: seen.length });
+};
 `;
 
 /**
@@ -339,6 +420,10 @@ addEventListener('message', (event) => {
   }
   if (data && data.type === 'vibe:match') {
     if (Number.isSafeInteger(data.id)) matchAll(data);
+    return;
+  }
+  if (data && data.type === 'vibe:highlight') {
+    if (Number.isSafeInteger(data.id)) highlight(data);
     return;
   }
   if (data && data.type === 'vibe:style-draft') {
