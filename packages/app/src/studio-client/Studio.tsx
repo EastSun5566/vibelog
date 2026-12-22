@@ -1,11 +1,29 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import type { DesignRevision, Diagnostic, FileDiff, PreviewSessionView } from '@vibelog/core';
+import type {
+  DesignRevision,
+  Diagnostic,
+  FileDiff,
+  PostToCheck,
+  PreviewSessionView,
+} from '@vibelog/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiPanel } from './AiPanel.js';
 import { api, ApiError } from './api.js';
 import type { Highlighter } from './Changes.js';
 import { fileState, goToLine, showDiagnostics } from './editor.js';
+import {
+  checkFit,
+  fitPrompt,
+  lastStylesheet,
+  readDismissed,
+  withFix,
+  writeDismissed,
+  type FitCode,
+  type FitSuggestion,
+  type Screen,
+} from './fit.js';
+import { FitBar } from './FitBar.js';
 import { History } from './History.js';
 import { PICK_LIMITS, readFrameMessage, routeOf } from './protocol.js';
 import { ReadabilityCard, type ReadabilityReport } from './Readability.js';
@@ -33,6 +51,11 @@ interface Target {
   route: string;
   sequence: number;
 }
+
+/** How long the design rests before posts are measured against it: up to 14 page loads. */
+const FIT_DELAY_MS = 3_000;
+/** The preview's size button for the screen a post was measured at. */
+const SCREEN_VIEWPORT: Readonly<Record<Screen, Viewport>> = { phone: 'mobile', desktop: 'desktop' };
 
 const APPLY_DELAY_MS = 250;
 /** How long a match waits for the frame before it gives up (a page can be loading). */
@@ -488,6 +511,8 @@ export function Studio({
         request.resolve(message);
         return;
       }
+      // Only the hidden frames are measured (ADR-042).
+      if (message.type === 'vibe:measured' || message.type === 'vibe:unmeasured') return;
       if (message.type === 'vibe:highlighted') {
         if (highlighting.current?.id !== message.id) return;
         highlighting.current.resolve(message.count);
@@ -631,6 +656,87 @@ export function Studio({
       window.removeEventListener('beforeunload', onLeave);
     };
   }, [unsaved]);
+
+  // ---- Posts that do not fit the design (ADR-042). ----
+  const [fits, setFits] = useState<FitSuggestion[]>([]);
+  const [dismissed, setDismissed] = useState<FitCode[]>(() => readDismissed(blogId));
+  /** The suggestion whose fix shows over the design. */
+  const [fixing, setFixing] = useState<FitSuggestion | null>(null);
+  const fixingRef = useRef(fixing);
+  fixingRef.current = fixing;
+  const fitFrames = useRef<HTMLDivElement>(null);
+  const fitPosts = useRef<Promise<PostToCheck[]> | null>(null);
+  useEffect(() => {
+    if (sessionId === undefined || sequence === undefined || !previewBase) return undefined;
+    // An unfinished edit or a run: the design is not what the writer will have.
+    if (generating || dirty) return undefined;
+    const stop = new AbortController();
+    const measure = async () => {
+      const container = fitFrames.current;
+      if (!container) return;
+      // The session's content never changes, so the posts are asked for once.
+      fitPosts.current ??= api.postsToCheck(sessionId).then(({ posts }) => posts);
+      const found = await checkFit({
+        container,
+        previewBase,
+        sequence,
+        posts: await fitPosts.current,
+        checkCss: async (css) => (await api.styleDraft(sessionId, css)).css,
+        signal: stop.signal,
+      });
+      if (found) setFits(found);
+    };
+    const begin = () => {
+      if (stop.signal.aborted || document.hidden) return;
+      document.removeEventListener('visibilitychange', begin);
+      measure().catch(() => {
+        fitPosts.current = null;
+      });
+    };
+    const delay = setTimeout(() => {
+      document.addEventListener('visibilitychange', begin);
+      begin();
+    }, FIT_DELAY_MS);
+    return () => {
+      clearTimeout(delay);
+      document.removeEventListener('visibilitychange', begin);
+      stop.abort();
+    };
+  }, [sessionId, sequence, previewBase, generating, dirty]);
+  // A fix is previewed over one design: any change of it ends the preview.
+  useEffect(() => {
+    if (fixingRef.current) showStyleDraft('');
+    setFixing(null);
+    // A redesign makes old measurements wrong at once; a small edit only until the next ones.
+    if (generating) setFits([]);
+  }, [sequence, generating, dirty, showStyleDraft]);
+  const suggested = fits.filter(({ problem: { code } }) => !dismissed.includes(code));
+  const suggestion = fixing ?? suggested[0];
+  const showProblem = ({ problem: { post, screen } }: FitSuggestion) => {
+    setViewport(SCREEN_VIEWPORT[screen]);
+    if (routeOf(route) !== post.path) go(post.path);
+  };
+  const previewFix = (item: FitSuggestion) => {
+    if (!item.fix) return;
+    setFixing(item);
+    showStyleDraft(item.fix.checked);
+    showProblem(item);
+  };
+  const keepFix = (item: FitSuggestion) => {
+    const files = { ...session?.files, ...buffersRef.current };
+    const path = lastStylesheet(files);
+    if (!item.fix || path === null) return;
+    // The overlay stays until the page with the edit replaces it, so the preview does not flash.
+    styleDraft.current = '';
+    setDrafting(false);
+    setFixing(null);
+    setFits((items) => items.filter((other) => other !== item));
+    replaceFile(path, withFix(files[path] ?? '', item.fix.css));
+  };
+  const dismiss = (codes: FitCode[]) => {
+    setDismissed(codes);
+    writeDismissed(blogId, codes);
+  };
 
   const run = async (work: () => Promise<void>) => {
     setProblem(null);
@@ -852,6 +958,18 @@ export function Studio({
             onOpen={openDiagnostic}
             {...(ai ? { onAsk: askAiWith } : {})}
           />
+          {dismissed.length ? (
+            <p className="studio-fit-dismissed">
+              <button
+                type="button"
+                onClick={() => {
+                  dismiss([]);
+                }}
+              >
+                Show dismissed suggestions
+              </button>
+            </p>
+          ) : null}
           {selection ? (
             <SelectionCard
               selection={selection}
@@ -998,7 +1116,7 @@ export function Studio({
             <span aria-hidden="true">⌖</span> Select
           </button>
           <span className="studio-spacer" />
-          {drafting ? (
+          {drafting && !fixing ? (
             <span className="studio-draft-badge" role="status">
               Draft styles
             </span>
@@ -1016,6 +1134,38 @@ export function Studio({
             </button>
           ))}
         </div>
+        {suggestion && !generating ? (
+          <FitBar
+            suggestion={suggestion}
+            total={suggested.length}
+            previewing={fixing !== null}
+            disabled={dirty || status !== 'idle'}
+            onPreview={() => {
+              previewFix(suggestion);
+            }}
+            onKeep={() => {
+              keepFix(suggestion);
+            }}
+            onDiscard={() => {
+              setFixing(null);
+              showStyleDraft('');
+            }}
+            onShow={() => {
+              showProblem(suggestion);
+            }}
+            onDismiss={() => {
+              dismiss([...dismissed, suggestion.problem.code]);
+            }}
+            {...(ai
+              ? {
+                  onAsk: () => {
+                    showProblem(suggestion);
+                    askAiWith(fitPrompt(suggestion.problem));
+                  },
+                }
+              : {})}
+          />
+        ) : null}
         <div className="studio-stage">
           <iframe
             ref={frame}
@@ -1026,6 +1176,7 @@ export function Studio({
             data-viewport={viewport}
           />
         </div>
+        <div ref={fitFrames} className="studio-fit-frames" />
       </section>
     </div>
   );

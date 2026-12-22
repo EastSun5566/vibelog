@@ -379,6 +379,14 @@ describe('design history', () => {
     );
   });
 
+  it('names the posts to check against the design to its owner only (ADR-042)', async () => {
+    const { service } = setup();
+    const { session } = await service.open({ userId: 'u1', blogId: 'b1' });
+    const posts = await service.postsToCheck(session.id, 'u1');
+    expect(posts[0]).toEqual({ path: '/blog/code-and-math/', title: expect.any(String) as string });
+    expect((await failure(service.postsToCheck(session.id, 'u2'))).code).toBe('not-found');
+  });
+
   it('stops a session whose draft another session moved', async () => {
     const { service } = setup();
     const a = (await service.open({ userId: 'u1', blogId: 'b1' })).session;

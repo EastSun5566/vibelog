@@ -826,3 +826,44 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   another; layout files are named, not explained, and have no outline; a known class used for
   something else gets the usual name; "Same design as" looks only at the 50 versions listed. The
   published `@vibelog/core` 2.0.0 has no `revisionFiles`; the app uses the workspace's core.
+
+## ADR-042: Suggestions when a post does not fit the design
+
+- **Context**: A design is made while looking at one or two posts, and another post can break it.
+  Measured on the default design at 390 and 1280 pixels wide: a long web address made the whole
+  page 160px too wide on a phone and a long code name 492px; a contents list of 45 headings took
+  1,383px before the text on a phone and was taller than the screen on desktop; a table of nine
+  columns needed 805px in a 720px column; every line of a code block with long lines was cut off.
+  The UX research asks for help the writer did not ask for only when something concrete is wrong,
+  and never as a change to the live site.
+- **Decision**:
+  - **Long words are the platform's bug, not a suggestion**: `vibe.css` breaks them in the post's
+    text (`overflow-wrap: break-word`) and the contents list (`anywhere`, since `break-word` still
+    left the page 127px too wide). A blog gets it with its next publish; a design can override it.
+  - `postsToCheck(content)` picks at most five of the newest 300 posts from their HTML: the newest,
+    and those with the most headings, the widest table, the longest code lines and the longest
+    word. `GET /api/sessions/:id/posts-to-check` answers their paths and titles.
+  - The Studio loads each in a hidden, inert frame of the same sandboxed preview, at 390×844 and
+    1280×800, and sends `vibe:measure`; the frame answers `vibe:measured` with numbers and the tag
+    and classes of the element that sticks out the most. This needs no browser on the server and
+    no AI. It starts three seconds after the design last changed, not during an AI run and not in a
+    background tab; a newer design stops it. A size the frame never gets is answered with
+    `vibe:unmeasured` and left out.
+  - Four checks, in this order: the page scrolls sideways (over 4px, either size); the contents
+    list takes over 60% of a phone's screen before the text, or follows the reader and is taller
+    than a desktop screen; a table scrolls sideways on desktop; at least three code lines and a
+    third of all are cut off on desktop. On a phone, scrolling a wide table or code is normal.
+  - One bar above the preview shows one suggestion, about the worst post, and never takes focus.
+    **A fix is offered only after it worked**: its CSS is put over the page in the hidden frame
+    (ADR-034) and measured again; at both sizes the problem has to be gone, the page not wider than
+    the screen (also when it was before), and nothing wrong that was not before. "Preview a fix" shows it over the design in that post at that size; "Keep"
+    appends it to the design's last stylesheet as an ordinary unsaved edit; "Discard" removes it.
+  - When no fix works, "Show me" opens the post and "Ask AI" fills in a prompt with the
+    measurement. The prompt names the post's path, not its title.
+  - "Not now" hides that check for the blog, in the browser's `localStorage`; "Show dismissed
+    suggestions" in the Style panel brings it back.
+- **Limits**: a problem in a post that was not picked is missed, and home and tag pages are not
+  checked. The thresholds are a choice, not tested with writers. The measurement uses the writer's
+  browser and fonts. A contents list that scrolls shows no hint of it on phones, which hide
+  scrollbars. The published `@vibelog/core` 2.0.0 has none of this; the app uses the workspace's
+  core.

@@ -11,6 +11,7 @@ export type {
   RawContent,
   RawPost,
 } from './import-source.js';
+export { MAX_POSTS_TO_CHECK, postsToCheck, type PostToCheck } from './fit.js';
 export { MARKDOWN_PIPELINE_VERSION, type RenderedMarkdown } from './markdown.js';
 export {
   ContentStorageError,

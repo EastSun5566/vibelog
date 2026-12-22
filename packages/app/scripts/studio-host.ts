@@ -57,6 +57,8 @@ export interface StudioHost {
 
 export interface StudioHostOptions {
   posts?: number;
+  /** These posts, newest first, instead of the fixture blog's: title and Markdown by slug. */
+  articles?: Readonly<Record<string, { title: string; markdown: string }>>;
   studioPort?: number;
   previewPort?: number;
   /**
@@ -95,7 +97,21 @@ export async function startStudioHost(options: StudioHostOptions = {}): Promise<
   const fixture = await readSourceArtifact(
     join(import.meta.dirname, '..', '..', 'core', 'fixtures', 'source'),
   );
-  const raw = options.posts ? syntheticContent(fixture, options.posts) : fixture;
+  const raw = options.articles
+    ? {
+        ...fixture,
+        posts: Object.entries(options.articles).map(([slug, article], index) => ({
+          slug,
+          ...article,
+          description: '',
+          publishedAt: new Date(Date.UTC(2026, 0, 100 - index)).toISOString(),
+          updatedAt: null,
+          tags: [],
+        })),
+      }
+    : options.posts
+      ? syntheticContent(fixture, options.posts)
+      : fixture;
   const content = await createContentSnapshot(raw, { createdAt: new Date().toISOString() });
   const search = await mkdtemp(join(tmpdir(), 'vibelog-studio-search-'));
   const renderer = createRenderer();

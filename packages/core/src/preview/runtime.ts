@@ -19,6 +19,10 @@
  *   an empty list clears it. With `tokens`, only elements whose look follows one of them count: a
  *   link whose color another rule sets does not follow the link color. It is separate from the
  *   picked element's outline.
+ * - `vibe:measure` (ADR-042) waits for the frame to have a width, then answers `vibe:measured`
+ *   with how the page fits it: whether it is wider than the screen, the height of the contents
+ *   list, the worst table and the code lines cut off; or `vibe:unmeasured` when it never gets
+ *   that width. The Studio asks this of a hidden frame.
  *
  * Links that leave the preview are not followed, so the frame cannot be navigated to other
  * sites. The page's own CSP (`script-src 'self'`) still applies; designs cannot add scripts.
@@ -51,7 +55,26 @@ export type PreviewFrameMessage =
       inherited: number[];
     }
   /** How many elements of the page the selectors match, those past the limit included. */
-  | { type: 'vibe:highlighted'; id: number; count: number };
+  | { type: 'vibe:highlighted'; id: number; count: number }
+  | ({ type: 'vibe:measured'; id: number } & FitMeasurement)
+  /** The frame did not get the width it was to be measured at. */
+  | { type: 'vibe:unmeasured'; id: number };
+
+/** How a page fits the frame it is in, in CSS pixels (ADR-042). */
+export interface FitMeasurement {
+  width: number;
+  height: number;
+  /** How much wider than the frame the page is, when it scrolls sideways; else 0. */
+  over: number;
+  /** The element that reaches furthest out: its tag and classes. */
+  widest: string | null;
+  /** The contents list as it shows, before the post's text or following the reader (sticky). */
+  contents: { height: number; before: boolean; sticky: boolean } | null;
+  /** The table that scrolls sideways the most: the width it needs and the width it has. */
+  table: { need: number; room: number } | null;
+  /** Lines of the post's code blocks, and how many are cut off at the side. */
+  code: { lines: number; cut: number };
+}
 
 /** What a picked element is, read from the platform's markup (ADR-039). */
 export const PICKED_KINDS = [
@@ -98,7 +121,9 @@ export type PreviewParentMessage =
       /** Root custom properties the elements must follow; empty for any match. */
       tokens: string[];
       reveal: boolean;
-    };
+    }
+  /** Measures the page once the frame is `width` pixels wide. */
+  | { type: 'vibe:measure'; id: number; width: number };
 
 /**
  * Pick mode (ADR-039), appended to the runtime. Plain JavaScript in a raw string: no template
@@ -369,6 +394,89 @@ const highlight = (data) => {
 `;
 
 /**
+ * Measuring how a page fits (ADR-042), appended to the runtime: plain JavaScript like the above.
+ */
+const FIT_RUNTIME = String.raw`
+// A phone's scrollbar takes no room: without this, the writer's own would look like a wide page.
+const barSheet = new CSSStyleSheet();
+barSheet.replaceSync('html{scrollbar-width:none!important}');
+const scrolls = (element) => ['auto', 'scroll'].includes(getComputedStyle(element).overflowX);
+const clips = (element) => getComputedStyle(element).overflowX !== 'visible';
+const widestOf = (width) => {
+  let widest = null;
+  let edge = width + 1;
+  const visit = (element) => {
+    const { right, width: own } = element.getBoundingClientRect();
+    if (own > 0 && right >= edge) {
+      edge = right;
+      widest = element;
+    }
+    if (element !== document.body && clips(element)) return;
+    for (const child of element.children) visit(child);
+  };
+  visit(document.body);
+  if (!widest) return null;
+  return [widest.localName, ...[...widest.classList].slice(0, 3)].join('.').slice(0, 100);
+};
+const fitOf = () => {
+  const root = document.documentElement;
+  const width = root.clientWidth;
+  // A design that hides what sticks out (a full-width band) does not scroll sideways.
+  const hidden = [root, document.body].some((element) => ['hidden', 'clip'].includes(getComputedStyle(element).overflowX));
+  const over = hidden ? 0 : Math.max(0, root.scrollWidth - width);
+  const post = document.querySelector('.vibe-post-content');
+  const list = document.querySelector('.vibe-toc');
+  let contents = null;
+  if (list && list.getClientRects().length) {
+    let height = list.getBoundingClientRect().height;
+    let sticky = false;
+    for (let node = list; node && node !== document.body; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      // A list that scrolls inside a box is as tall as the box.
+      if (style.overflowY !== 'visible') height = Math.min(height, node.getBoundingClientRect().height);
+      if (style.position === 'sticky' || style.position === 'fixed') {
+        sticky = true;
+        break;
+      }
+    }
+    const before = post !== null && list.getBoundingClientRect().top + height <= post.getBoundingClientRect().top + 1;
+    contents = { height: Math.round(height), before, sticky };
+  }
+  let table = null;
+  for (const element of [...document.querySelectorAll('.vibe-post-content table')].slice(0, 200)) {
+    let box = element;
+    while (box && !scrolls(box)) box = box.closest('.vibe-post-content') === box ? null : box.parentElement;
+    if (!box || box.scrollWidth <= box.clientWidth + 1) continue;
+    if (!table || box.scrollWidth - box.clientWidth > table.need - table.room)
+      table = { need: box.scrollWidth, room: box.clientWidth };
+  }
+  const code = { lines: 0, cut: 0 };
+  for (const block of [...document.querySelectorAll('.vibe-post-content .vibe-code')].slice(0, 200)) {
+    const box = block.getBoundingClientRect();
+    const end = box.right - parseFloat(getComputedStyle(block).borderRightWidth);
+    const wide = block.scrollWidth > block.clientWidth + 1;
+    for (const line of [...block.querySelectorAll('.line')].slice(0, 2000)) {
+      if (!line.textContent.trim()) continue;
+      code.lines += 1;
+      if (wide && line.getBoundingClientRect().right > end + 1) code.cut += 1;
+    }
+  }
+  return { width, height: innerHeight, over, widest: over > 0 ? widestOf(width) : null, contents, table, code };
+};
+const measureFit = (id, width, left = 60) => {
+  if (!document.adoptedStyleSheets.includes(barSheet))
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, barSheet];
+  if (innerWidth !== width) {
+    // The frame's new size arrives after the message; give up after three seconds.
+    if (left > 0) setTimeout(() => measureFit(id, width, left - 1), 50);
+    else send({ type: 'vibe:unmeasured', id });
+    return;
+  }
+  send({ type: 'vibe:measured', id, ...fitOf() });
+};
+`;
+
+/**
  * The runtime's source for one Studio origin. The origin comes from server configuration, never
  * from a request, and is embedded as a JSON string.
  */
@@ -385,7 +493,7 @@ const routeOf = (url) =>
     ? url.pathname.slice(prefix.length) + url.search + url.hash
     : null;
 const send = (message) => window.parent.postMessage(message, studio);
-${PICK_RUNTIME}send({ type: 'vibe:page', path: routeOf(new URL(location.href)) ?? '/', title: document.title, sequence });
+${PICK_RUNTIME}${FIT_RUNTIME}send({ type: 'vibe:page', path: routeOf(new URL(location.href)) ?? '/', title: document.title, sequence });
 let pending = false;
 addEventListener('scroll', () => {
   if (pending) return;
@@ -424,6 +532,10 @@ addEventListener('message', (event) => {
   }
   if (data && data.type === 'vibe:highlight') {
     if (Number.isSafeInteger(data.id)) highlight(data);
+    return;
+  }
+  if (data && data.type === 'vibe:measure') {
+    if (Number.isSafeInteger(data.id) && Number.isFinite(data.width)) measureFit(data.id, data.width);
     return;
   }
   if (data && data.type === 'vibe:style-draft') {

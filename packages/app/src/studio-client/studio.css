@@ -235,6 +235,51 @@ button[aria-current='true'] {
   color: var(--accent);
   border: 1px dashed currentColor;
 }
+/* A post that does not fit the design (ADR-042) */
+.studio-fit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #f3f6fe;
+  font-size: 13px;
+}
+.studio-fit p {
+  flex: 1 1 260px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.studio-fit-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.studio-fit-actions small {
+  white-space: nowrap;
+}
+.studio-fit-dismissed {
+  margin: 0;
+  padding: 0 12px;
+  font-size: 13px;
+}
+/* The hidden frames posts are measured in: laid out, never seen or clicked. */
+.studio-fit-frames {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.studio-fit-frame {
+  position: absolute;
+  inset: 0 auto auto 0;
+  max-width: none;
+  border: 0;
+}
 .studio-stage {
   flex: 1;
   min-height: 0;
