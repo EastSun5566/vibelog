@@ -210,54 +210,6 @@ describe.skipIf(!url)('claiming /@name with a HackMD token', () => {
     expect(await taken.text()).toContain('is already claimed');
   });
 
-  it('carries the starting look picked on the preview page into the new blog (ADR-037)', async () => {
-    const name = hackmdName();
-    const signInFirst = await app.request(`/@${name}/edit?look=paper`, { headers });
-    expect(signInFirst.headers.get('location')).toBe(
-      `/auth/login?returnTo=${encodeURIComponent(`/@${name}/edit?look=paper`)}`,
-    );
-    const login = await (
-      await app.request(signInFirst.headers.get('location') ?? '', { headers })
-    ).text();
-    expect(login).toContain(`value="/@${name}/edit?look=paper"`);
-
-    const writer = await signIn();
-    const page = await (
-      await app.request(`/@${name}/edit?look=paper`, {
-        headers: { ...headers, Cookie: writer.cookie },
-      })
-    ).text();
-    expect(page).toContain('<input type="hidden" name="look" value="paper"/>');
-    expect(page).toContain('Your blog starts with the Paper look you picked.');
-    const handle = previewNameKey(name);
-    expect(
-      (
-        await claim(name, writer, {
-          hackmdToken: `token-for-${name}`,
-          username: handle,
-          look: 'paper',
-        })
-      ).status,
-    ).toBe(303);
-    const [blog] = await database.db.select().from(blogs).where(eq(blogs.userId, writer.userId));
-    expect(blog?.startingLook).toBe('paper');
-
-    // Only a curated theme is kept.
-    const other = hackmdName();
-    const rival = await signIn();
-    expect(
-      (
-        await claim(other, rival, {
-          hackmdToken: `token-for-${other}`,
-          username: previewNameKey(other),
-          look: 'url(evil)',
-        })
-      ).status,
-    ).toBe(303);
-    const [plain] = await database.db.select().from(blogs).where(eq(blogs.userId, rival.userId));
-    expect(plain?.startingLook).toBeNull();
-  });
-
   it('lets the owner of a HackMD team claim it, but not a member', async () => {
     const team = hackmdName();
     const writer = await signIn();

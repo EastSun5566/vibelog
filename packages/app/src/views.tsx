@@ -227,8 +227,8 @@ export function landingPage(appHost: string, analytics?: AnalyticsDocumentConfig
           <em>Publish a real blog.</em>
         </h1>
         <p class="landing-intro">
-          Your public HackMD notes become a blog with its own address, a look you choose, search and
-          an RSS feed. You keep writing where you already write.
+          Your public HackMD notes become a blog with its own address, a look that fits them, search
+          and an RSS feed. You keep writing where you already write.
         </p>
         <form class="landing-try" method="get" action="/try" role="search">
           <label for="landing-hackmd">See your notes as a blog</label>
@@ -288,7 +288,9 @@ export function landingPage(appHost: string, analytics?: AnalyticsDocumentConfig
           </li>
           <li>
             <strong>Make it yours</strong>
-            <span>Sign in, confirm the HackMD account is yours, then choose a look.</span>
+            <span>
+              Sign in, confirm the HackMD account is yours, and change the look if you like.
+            </span>
           </li>
           <li>
             <strong>Publish</strong>
@@ -1369,73 +1371,6 @@ export interface ProfilePreviewView {
   message?: string | null;
   frameUrl?: string;
   claimUrl: string;
-  /** What the look was chosen from (Blog DNA, ADR-036); empty for the default look. */
-  styleNotes?: readonly { saw: string; chose: string }[];
-  /** The starting looks offered side by side, drawn with the writer's own titles (ADR-037). */
-  looks?: {
-    blogTitle: string;
-    posts: readonly { title: string; publishedAt: string }[];
-    directions: readonly {
-      key: string;
-      label: string;
-      traits: readonly string[];
-      suggested: boolean;
-    }[];
-    picked?: string | undefined;
-    /** Whether the notes suggested the first look; without, it is the default one. */
-    fromNotes: boolean;
-  };
-}
-
-const postDate = (value: string) => {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? ''
-    : date.toLocaleDateString('en', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        timeZone: 'UTC',
-      });
-};
-
-function PreviewLooks(props: { name: string; looks: NonNullable<ProfilePreviewView['looks']> }) {
-  const { looks } = props;
-  const posts = looks.posts.map((post) => ({
-    title: post.title,
-    meta: postDate(post.publishedAt),
-  }));
-  return (
-    <section class="profile-preview-looks" aria-labelledby="preview-looks-title">
-      <h2 id="preview-looks-title">Choose a starting look</h2>
-      <ul>
-        {looks.directions.map((direction) => (
-          <li>
-            <a
-              class="look-choice"
-              href={`/@${encodeURIComponent(props.name)}?look=${direction.key}`}
-              aria-current={direction.key === looks.picked ? 'true' : undefined}
-              data-analytics-event="direction_pick"
-            >
-              <figure class="look" data-look={direction.key}>
-                <LookPage title={looks.blogTitle} posts={posts} />
-                <figcaption>
-                  <strong>{direction.label}</strong> · {direction.traits.join(', ')}
-                  {direction.suggested ? (
-                    <span>{looks.fromNotes ? ' · Suggested from your notes' : ' · Default'}</span>
-                  ) : null}
-                </figcaption>
-              </figure>
-            </a>
-          </li>
-        ))}
-      </ul>
-      <p>
-        The full preview below shows the {looks.fromNotes ? 'suggested' : 'default'} look. Your pick
-        starts your blog once you claim it.
-      </p>
-    </section>
-  );
 }
 
 /** vibelog.org/@name: the blog VibeLog would build from that HackMD user's public notes. */
@@ -1452,22 +1387,12 @@ export function profilePreviewPage(view: ProfilePreviewView, analytics?: Analyti
       <header class="profile-preview-bar">
         <p>
           Preview of <a href={`https://hackmd.io/${handle}`}>{handle}</a>&rsquo;s public HackMD
-          notes. The author hasn’t published this blog.
+          notes, not published yet.
         </p>
         <a class="btn" data-size="compact" href={view.claimUrl} data-analytics-event="claim_start">
           Claim this blog
         </a>
-        {view.state === 'ready' && view.styleNotes?.length ? (
-          <p class="profile-preview-dna">
-            Styled from these notes:{' '}
-            {view.styleNotes.map((note) => `${note.saw.toLowerCase()} → ${note.chose}`).join('; ')}.
-            Change anything after you claim it.
-          </p>
-        ) : null}
       </header>
-      {view.state === 'ready' && view.looks ? (
-        <PreviewLooks name={view.name} looks={view.looks} />
-      ) : null}
       {view.state === 'ready' && view.frameUrl ? (
         <iframe
           class="profile-preview-frame"
@@ -1515,9 +1440,6 @@ export interface ClaimView {
   appHost: string;
   handle?: string;
   language?: string;
-  /** The starting look picked on the preview page (ADR-037): a theme key. */
-  look?: string | undefined;
-  lookLabel?: string | undefined;
   error?: string;
 }
 
@@ -1571,9 +1493,6 @@ export function claimPage(session: AppSession, view: ClaimView) {
             ) : null}
             <form class="stack" method="post" action={action}>
               <input type="hidden" name="csrfToken" value={session.csrfToken} />
-              {view.look && view.state === 'verify' ? (
-                <input type="hidden" name="look" value={view.look} />
-              ) : null}
               <div class="field">
                 <label for="hackmdToken">HackMD API token for {handle}</label>
                 <input
@@ -1624,12 +1543,6 @@ export function claimPage(session: AppSession, view: ClaimView) {
                     </p>
                   </div>
                   <BlogLanguageField id="blogLanguage" value={view.language ?? 'en'} />
-                  {view.look ? (
-                    <p class="claim-look">
-                      Your blog starts with the {view.lookLabel ?? view.look} look you picked.
-                      Change it any time in the Studio.
-                    </p>
-                  ) : null}
                 </>
               ) : null}
               <button class="btn" type="submit">

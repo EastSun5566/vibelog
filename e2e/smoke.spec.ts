@@ -1263,7 +1263,7 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
   expect(src).toMatch(/^http:\/\/try-[0-9a-f]{12}\./u);
   await expect(page.getByRole('link', { name: 'Claim this blog' })).toBeVisible();
   await expect(page.locator('.profile-preview-bar')).toContainText(
-    'The author hasn’t published this blog.',
+    'Preview of @preview-hackmd’s public HackMD notes, not published yet.',
   );
   await page.setViewportSize({ width: 320, height: 820 });
   await expectNoHorizontalOverflow(page);

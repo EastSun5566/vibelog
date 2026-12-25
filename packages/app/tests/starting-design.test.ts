@@ -12,33 +12,16 @@ const profile = (overrides: Partial<SourceProfile> = {}): SourceProfile => ({
   mathUsage: 'none',
   ...overrides,
 });
-const blog = (overrides: Partial<BlogRecord>) =>
-  ({ language: 'en', contentProfile: null, startingLook: null, ...overrides }) as BlogRecord;
-const theme = async (overrides: Partial<BlogRecord>) =>
-  startingDesign(await loadBundledDesign(), blog(overrides)).files['styles/theme.css'] ?? '';
+const blog = (contentProfile: SourceProfile | null) =>
+  ({ language: 'en', contentProfile }) as BlogRecord;
 
 describe('a new blog’s first design', () => {
-  it('starts from the look picked on the preview page, at the width the notes ask for', async () => {
-    const css = await theme({
-      contentProfile: profile({ codeUsage: 'frequent' }),
-      startingLook: 'terminal',
-    });
-    expect(css).toContain('--background: #0f1411;');
-    expect(css).toContain('--content-width: 52rem;');
-  });
-
-  it('takes a picked theme even when the notes changed since the preview', async () => {
-    const css = await theme({ contentProfile: profile(), startingLook: 'forest' });
-    expect(css).toContain('--background: #f6f8f4;');
-    expect(css).toContain('--content-width: 46rem;');
-  });
-
-  it('falls back to Blog DNA, then the default, without a valid pick', async () => {
+  it('follows Blog DNA, else the default', async () => {
     const design = await loadBundledDesign();
     expect(
-      await theme({ contentProfile: profile({ averageLength: 'long' }), startingLook: 'nope' }),
+      startingDesign(design, blog(profile({ averageLength: 'long' }))).files['styles/theme.css'],
     ).toContain('--background: #fbf8f3;');
-    expect(startingDesign(design, blog({}))).toBe(design);
-    expect(startingDesign(design, blog({ contentProfile: profile() }))).toBe(design);
+    expect(startingDesign(design, blog(null))).toBe(design);
+    expect(startingDesign(design, blog(profile()))).toBe(design);
   });
 });

@@ -642,6 +642,8 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   mix directions ("B's typeface on A") beyond picking one and changing a single option; an
   existing preview shows its cards with the blog title only until its next rebuild; Undo in the
   Studio discards all unsaved changes rather than the last roll.
+- **Amended by ADR-044**: the preview page no longer offers the three looks, and a claim no longer
+  carries one.
 
 ## ADR-038: Next steps and knobs from each AI run
 
@@ -900,3 +902,20 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
 - **Limits**: a picture that is mostly a photo, or shows a colored browser window around the page,
   can give a wrong background. JPEG blurs thin colored letters. A design without the standard
   color tokens has no Style controls, so not this one either.
+
+## ADR-044: The preview page decides the look
+
+- **Context**: `/@name` asked for a choice before the visitor had seen what they got: three look
+  cards, two lines on where the look came from, then the blog. The first card was already the one
+  chosen from the notes (ADR-036), and picking another did not change the preview below it, only
+  the blog made after a claim. The product owner found it too complicated. The cards followed
+  other products (ADR-037) and were never tested with writers.
+- **Decision**: what the notes can decide, VibeLog decides. The page has one line, one button
+  ("Claim this blog") and the blog in the look its notes suggest. A new blog starts with that same
+  look, so what the visitor saw is what they get. Other looks are in the Studio.
+  - Removed: the cards, the "Styled from these notes" line, `?look=` on the preview, claim and
+    sign-in addresses, the `direction_pick` event, and the posts kept for the cards.
+  - `blogs.starting_look` and `profile_previews.sample_posts` stay in the database, unused, so the
+    previous version keeps working during a deploy. A later migration drops them.
+- **Limits**: a visitor no longer sees before claiming that the look can change; whether that costs
+  claims was not measured. A pick made just before the deploy is ignored.
