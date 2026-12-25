@@ -74,7 +74,7 @@ function Rules({
 /**
  * The picked element at the top of the Style and AI panels. In the Style panel it shows the
  * controls that reach the element: the design's knobs whose token its rules read, the base
- * controls it follows, and the rules themselves with a link to their line in Source.
+ * controls it follows and, folded away, the CSS rules with a link to their line.
  */
 export function SelectionCard({
   selection,
@@ -176,10 +176,10 @@ export function SelectionCard({
             </p>
           ) : null}
           {selection.direct.length && onOpenRule ? (
-            <>
-              <h4>Rules for this element</h4>
+            <details className="selection-css">
+              <summary>CSS for this element</summary>
               <Rules rules={selection.direct} onOpenRule={onOpenRule} />
-            </>
+            </details>
           ) : (
             <p className="studio-empty">No rule styles this element directly.</p>
           )}

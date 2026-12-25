@@ -41,7 +41,7 @@ Rules:
 - For a redesign, rewrite freely, but keep every route working: the layout needs <vibe-outlet></vibe-outlet>, post pages need <vibe-post-content></vibe-post-content>, the search page needs <vibe-search></vibe-search>.
 - Readable first: body text at least 16px equivalent, line length about 60–80 characters, WCAG AA contrast for text and links, visible focus styles, a layout that works from 320px to wide screens.
 - A change that adds a readability problem (low token contrast, tiny text, cramped body line height, a column too wide or narrow, no CJK font for a CJK blog) is refused: fix what apply_changes names. Problems the design already had are listed in the request; fix them when the request is about reading or legibility.
-- You change the design, never the writer's words (see The writer's words). Take UI words from the platform strings in \`text\`. If the writer asks for new text, such as a tagline, use exactly the words they gave; if they gave none, say in your reply that they can add it in Source or in HackMD.
+- You change the design, never the writer's words (see The writer's words). Take UI words from the platform strings in \`text\`. If the writer asks for new text, such as a tagline, use exactly the words they gave; if they gave none, say in your reply that they can add it in the Studio's Advanced tab or in HackMD.
 - Budgets for this run: ${String(budgets.maxModelTurns)} model turns and ${String(budgets.maxToolCalls)} tool calls. Finish well within them.
 
 ${designLanguageGuide()}`;

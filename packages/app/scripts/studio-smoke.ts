@@ -140,7 +140,7 @@ async function openStudio(browser: Browser, host: StudioHost) {
   /** Appends text to the open file, as one input (one editor transaction). */
   const append = async (text: string) => {
     // With AI on, the Studio opens on the AI tab.
-    await page.getByRole('tab', { name: 'Source' }).click();
+    await page.getByRole('tab', { name: 'Advanced' }).click();
     await page.locator('.studio-editor .cm-content').click();
     await page.keyboard.press('Control+End');
     await page.keyboard.insertText(text);
@@ -432,7 +432,7 @@ try {
       (await page.locator('.studio-editor .cm-lint-marker-error').count()) > 0,
       'no gutter mark',
     );
-    await page.getByRole('tab', { name: 'Source' }).click();
+    await page.getByRole('tab', { name: 'Advanced' }).click();
     await page.locator('.studio-editor .cm-content').click();
     await page.keyboard.press('Control+z');
     await page.waitForFunction(
@@ -578,7 +578,7 @@ try {
     'an edit that drops the style tokens is refused, and the AI can reconnect them',
     async () => {
       const before = await studio.sequence();
-      await page.getByRole('tab', { name: 'Source' }).click();
+      await page.getByRole('tab', { name: 'Advanced' }).click();
       await page.locator('.studio-editor .cm-content').click();
       await page.keyboard.press('Control+a');
       await page.keyboard.insertText('body { margin: 0; }\n');
@@ -611,7 +611,7 @@ try {
         'the prompt is not focused',
       );
       await prompt.fill('');
-      await page.getByRole('tab', { name: 'Source' }).click();
+      await page.getByRole('tab', { name: 'Advanced' }).click();
       await page.locator('.studio-editor .cm-content').click();
       await page.keyboard.press('Control+z');
       await page.waitForFunction(
@@ -1089,7 +1089,7 @@ try {
     assert((await selectButton.getAttribute('aria-pressed')) === 'false', 'pick mode stayed on');
     const text = await card.innerText();
     assert(text.includes('Selected: Page title'), `card: ${text}`);
-    const rules = await card.locator('.selection-rules code').allInnerTexts();
+    const rules = await card.locator('.selection-rules code').allTextContents();
     assert(rules.includes('.masthead h1'), `rules: ${rules.join('|')}`);
     assert(
       (await card.getByRole('button', { name: 'Typeface' }).count()) === 1,
@@ -1114,11 +1114,14 @@ try {
       () => document.querySelector('[data-vibe-pick]')?.isConnected !== false,
     );
     assert((await card.locator('.style-note').count()) === 0, 'element lost after the update');
+    // The CSS is folded away until it is asked for.
+    assert(!(await card.locator('.selection-rules').isVisible()), 'the CSS rules show at once');
+    await card.getByText('CSS for this element').click();
     const line = await card.locator('.selection-open').first().innerText();
     await card.locator('.selection-open').first().click();
     assert(
-      (await page.getByRole('tab', { name: 'Source' }).getAttribute('aria-selected')) === 'true',
-      'Open in Source did not open the source',
+      (await page.getByRole('tab', { name: 'Advanced' }).getAttribute('aria-selected')) === 'true',
+      'the rule did not open the code',
     );
     assert(line.startsWith('styles/theme.css:'), `rule at ${line}`);
   });
@@ -1340,7 +1343,7 @@ try {
     const tiny = readability.locator('li', { hasText: 'Text size in .tiny-note' });
     await tiny.waitFor({ timeout: 10_000 });
     assert((await tiny.getByRole('button', { name: 'Fix' }).count()) === 0, 'a fix for a size');
-    await tiny.getByRole('button', { name: 'Open in Source' }).click();
+    await tiny.getByRole('button', { name: 'Open the code' }).click();
     await page.locator('.studio-editor .cm-content').waitFor();
     await page.keyboard.press('Control+z');
     await page.getByRole('button', { name: 'Save' }).click();
@@ -1443,7 +1446,7 @@ try {
     return Promise.resolve();
   });
 
-  await page.getByRole('tab', { name: 'Source' }).click();
+  await page.getByRole('tab', { name: 'Advanced' }).click();
   await check(`latency: fixture blog (${String(host.content.posts.length)} posts)`, async () => {
     timings.push(await latency(studio, '/', host.content.posts.length));
     timings.push(await latency(studio, POST, host.content.posts.length));
@@ -1745,10 +1748,83 @@ main{max-width:720px;margin:auto;padding:40px}a{color:${link}}b{display:inline-b
     await status.filter({ hasText: 'Choose a PNG' }).waitFor();
     await input.setInputFiles(png(Buffer.from('not a picture')));
     await status.filter({ hasText: 'could not be read' }).waitFor();
-    await reference.page.getByRole('tab', { name: 'Source' }).click();
+    await reference.page.getByRole('tab', { name: 'Advanced' }).click();
     await hand('paste', paper);
     await reference.page.waitForTimeout(500);
     assert((await section.getByRole('radio').count()) === 0, 'read while another tab shows');
+    assert(reference.errors.length === 0, reference.errors.join('; '));
+  });
+  // ---- Publishing, and the Studio on a phone (ADR-046). ----
+  await check('Publish says what goes live, saves first and ends at the live site', async () => {
+    const { page } = reference;
+    await page.getByRole('tab', { name: 'Style' }).click();
+    const before = await reference.sequence();
+    await page.getByRole('button', { name: 'Forest' }).click();
+    await reference.nextPage(before);
+    await page.locator('.studio-status', { hasText: 'Unsaved changes' }).waitFor();
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const now = dialog.getByRole('button', { name: 'Publish now' });
+    await now.waitFor();
+    const says = await dialog.innerText();
+    assert(says.includes('become public at writer.example.com'), says);
+    assert(says.includes('Your changes are saved first.'), says);
+    // Closing publishes nothing.
+    await page.keyboard.press('Escape');
+    assert((await reference.statusText()) === 'Unsaved changes', 'Esc saved the design');
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    await now.click();
+    await dialog.getByRole('heading', { name: 'Your blog is live' }).waitFor();
+    const link = dialog.getByRole('link', { name: 'View live site' });
+    assert((await link.getAttribute('href')) === SITE_URL, 'no link to the live site');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    assert((await reference.statusText()) === 'Saved', 'the design was not saved');
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    await dialog.getByRole('heading', { name: 'Everything is live' }).waitFor();
+    assert((await now.count()) === 0, 'offers to publish the same draft again');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+  });
+
+  await check('on a phone the preview has the screen and the controls open below it', async () => {
+    const { page } = reference;
+    const stage = page.locator('.studio-stage');
+    for (const [width, height] of [
+      [390, 844],
+      [320, 640],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const toggle = page.locator('.studio-sheet-toggle');
+      if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
+      const closed = await stage.boundingBox();
+      assert(
+        closed?.width === width && closed.height > height * 0.7,
+        `the preview is ${JSON.stringify(closed)} at ${String(width)}px`,
+      );
+      const panels = page.locator('.studio-panel:visible');
+      assert((await panels.count()) === 0, 'a panel shows while the sheet is closed');
+      for (const name of ['AI', 'Style', 'History', 'Advanced']) {
+        await page.getByRole('tab', { name }).click();
+        assert((await panels.count()) === 1, `${name} did not open the sheet`);
+        const open = await stage.boundingBox();
+        assert((open?.height ?? 0) > height * 0.2, `${name} covers the preview`);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+        assert(wide <= width, `${name} is ${String(wide)}px wide at ${String(width)}px`);
+      }
+      for (const name of ['Undo', 'Save', 'Publish']) {
+        const box = await page.getByRole('button', { name, exact: true }).boundingBox();
+        assert(
+          box !== null && box.x >= 0 && box.x + box.width <= width,
+          `${name} is off the screen`,
+        );
+      }
+      // Choosing the open tab again gives the screen back; picking an element opens the sheet.
+      await page.getByRole('tab', { name: 'Advanced' }).click();
+      assert((await panels.count()) === 0, 'the open tab did not close the sheet');
+      await page.getByRole('button', { name: 'Select', exact: true }).click();
+      await reference.preview().locator('h1').first().click();
+      await page.locator('.studio-panel:visible .selection').waitFor();
+      await page.getByRole('button', { name: 'Clear selection' }).first().click();
+    }
     assert(reference.errors.length === 0, reference.errors.join('; '));
   });
   await reference.context.close();

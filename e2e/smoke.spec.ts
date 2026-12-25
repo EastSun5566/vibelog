@@ -381,7 +381,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
     'href',
     'https://hackmd.io/@alice-hackmd',
   );
-  await expect(page.getByRole('button', { name: 'Publish first release' })).toBeEnabled({
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled({
     timeout: 120_000,
   });
   await expect(page.getByText('Default design', { exact: true })).toBeVisible();
@@ -424,7 +424,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u);
 
   // Publish, then read the live blog on its own host.
-  await publishFromDashboard(page, 'Publish first release');
+  await publishFromDashboard(page, 'Publish');
   await expect(publishDestination.getByRole('link')).toHaveAttribute('href', publicSiteUrl);
   const exported = await page.request.get('/api/export');
   expect(exported.status()).toBe(200);
@@ -522,7 +522,7 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page.getByRole('alert')).toContainText('That blog address is taken.');
   await expect(page).toHaveURL(/\/@alice-zh-hackmd\/edit$/u);
   await claimBlog(page, 'alice-zh-hackmd', 'alice-zh', 'zh-Hant');
-  await publishFromDashboard(page, 'Publish first release');
+  await publishFromDashboard(page, 'Publish');
   const secondPublicUrl = new URL(appUrl.origin);
   secondPublicUrl.hostname = `alice-zh.${secondPublicUrl.hostname}`;
   // Chinese search works on the published blog.
@@ -545,7 +545,10 @@ test('publishes a fixture HackMD blog through the complete local stack', async (
   await expect(page.getByText('Your previous blog was deleted.')).toBeVisible();
   expect((await visit(page, secondPublicUrl.href)).status).toBe(404);
 
-  await openDisclosure(page, 'danger-zone');
+  // Without a blog there is nothing to delete here; the account page has the account's form.
+  await expect(page.getByText('Delete', { exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Account' }).click();
+  await page.locator('.danger-zone > summary').click();
   await page
     .getByLabel('Type second-writer@example.com to confirm')
     .fill('second-writer@example.com');
@@ -939,7 +942,7 @@ test('agent draft access supports human publish and explicit publishing upgrade'
   await page.screenshot({ path: testInfo.outputPath('agent-editor-desktop.png'), fullPage: true });
   await openDisclosure(page, 'agent');
   await expect(page.getByLabel('Agent prompt')).toContainText(`@vibelog/cli@${CLI_VERSION}`);
-  await publishFromDashboard(page, 'Publish first release');
+  await publishFromDashboard(page, 'Publish');
   // Open sections stay open across the dashboard's in-place refresh.
   await expect(page.locator('details[data-disclosure-key="agent"]')).toHaveAttribute('open', '');
   await page.getByRole('button', { name: 'Copy agent prompt' }).click();
@@ -1362,7 +1365,8 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
         { timeout: 120_000 },
       )
       .toBe('succeeded');
-    await native.getByRole('link', { name: 'Back to editor' }).click();
+    await expect(native.getByRole('heading', { name: 'Your blog is ready' })).toBeVisible();
+    await native.getByRole('link', { name: 'See your blog' }).click();
     await expect(native).toHaveURL(/\/dashboard(?:\?|$)/u);
   } finally {
     await noJs.close();

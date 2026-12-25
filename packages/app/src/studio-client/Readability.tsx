@@ -64,7 +64,7 @@ export function applyFixes(css: string, issues: readonly ReadabilityIssue[]): st
 
 /**
  * The readability card at the top of the Style panel, only when there is a problem: what the design's CSS gets wrong for
- * reading, with a one-click fix where the fix is a token value, and Source or the AI otherwise.
+ * reading, with a one-click fix where the fix is a token value, and the code or the AI otherwise.
  */
 export function ReadabilityCard({
   report,
@@ -143,7 +143,7 @@ export function ReadabilityCard({
                         onOpen(issue);
                       }}
                     >
-                      Open in Source
+                      Open the code
                     </button>
                   ) : null}
                   {onAsk ? (

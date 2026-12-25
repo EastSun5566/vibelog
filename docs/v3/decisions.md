@@ -941,3 +941,30 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
     No published version had them.
 - **Limits**: the sliders and the screenshot are harder to find; this was not tested with writers.
   The panel no longer says why a look is suggested.
+
+## ADR-046: The writer's path, start to publish
+
+- **Context**: a walk through the whole path as a new writer found five breaks. On a phone the
+  Studio's controls left the preview a strip. Publishing needed Save, the dashboard and another
+  button. The dashboard named the design but did not show it. The page after a claim said "Waiting
+  to sync…" and linked back to an editor that no longer existed. Files, CSS selectors and "Delete"
+  showed before anyone asked for them.
+- **Decision**:
+  - **Phone**: up to 800px wide the preview has the screen and the controls are a sheet below it.
+    A tab opens the sheet and the same tab closes it. The device buttons are hidden there.
+  - **Publish in the Studio**: `createStudioApp` takes an optional `publishing` port. The button
+    first says what becomes public, articles included, and saves the design if needed. The rules
+    are the dashboard's, in one function: a proven HackMD account, the release the writer saw as
+    live (`expectedLiveId`), and one operation at a time.
+  - **Picture**: the dashboard frames the draft's home page, scaled down. The frame asks
+    `/dashboard/preview`, which opens a preview session and redirects to the preview origin, so the
+    dashboard does not wait for it. One session is reused for an hour while the draft is the same.
+    The app's policy allows itself in `frame-src` for this; app pages still refuse to be framed.
+  - **Waiting page**: the three steps of the first sync, then the dashboard by itself.
+    `/onboarding` leads there while the sync runs.
+  - **Folded away**: the code is the last tab, "Advanced", with one file menu. The CSS of a picked
+    element is closed. Without a blog, "Delete account" is only on the account page
+    (`/account/agents`), which "Agent access" is now a part of.
+  - The Studio uses the application's paper, ink and vermilion.
+- **Limits**: the phone layout was checked in Chromium at 390 and 320 pixels, not on real phones.
+  Not tested with writers.
