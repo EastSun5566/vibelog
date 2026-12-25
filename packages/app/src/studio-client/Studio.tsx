@@ -30,6 +30,7 @@ import { Publish } from './Publish.js';
 import { ReadabilityCard, type ReadabilityReport } from './Readability.js';
 import { cssRules, matchable, type CssRule } from './rules.js';
 import { SelectionCard, scopeSelectors, type ElementSelection } from './Selection.js';
+import { addStep, noSteps, stepBack, stepForward, stepsOver, type Steps } from './steps.js';
 import { StylePanel } from './StylePanel.js';
 import { readKnobs, REQUIRED_TOKENS, stylesheetOf, type BlogDna } from './style.js';
 
@@ -59,6 +60,8 @@ const FIT_DELAY_MS = 3_000;
 const SCREEN_VIEWPORT: Readonly<Record<Screen, Viewport>> = { phone: 'mobile', desktop: 'desktop' };
 
 const APPLY_DELAY_MS = 250;
+/** Typing again after this long is another step for Undo. */
+const TYPING_PAUSE_MS = 1000;
 /** How long a match waits for the frame before it gives up (a page can be loading). */
 const MATCH_TIMEOUT_MS = 10_000;
 
@@ -332,22 +335,70 @@ export function Studio({
     setProblem(cause instanceof Error ? cause.message : String(cause));
   }, []);
 
-  /** Takes a session from the server; moves the preview when its design changed. */
-  const adopt = useCallback((next: PreviewSessionView, options: { external?: boolean } = {}) => {
-    const previous = sessionRef.current;
-    sessionRef.current = next;
-    setSession(next);
-    if (options.external) {
-      setBuffers({});
-      buffersRef.current = {};
-      setExternal((value) => value + 1);
-    }
-    if (!previous || previous.sequence !== next.sequence)
-      setTarget((current) => ({
-        route: current?.route ?? next.currentRoute,
-        sequence: next.sequence,
-      }));
+  // ---- Undo and Redo of the edits since the last save. ----
+  const [steps, setSteps] = useState<Steps>(() => noSteps(''));
+  const stepsRef = useRef(steps);
+  const keepSteps = useCallback((next: Steps) => {
+    stepsRef.current = next;
+    setSteps(next);
   }, []);
+  /** One press of a pointer or a key, e.g. a whole drag of a slider, makes one step. */
+  const gesture = useRef(0);
+  /** Typing makes a step at each pause. */
+  const typing = useRef({ run: 0, at: 0 });
+  useEffect(() => {
+    const begin = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.repeat) return;
+      gesture.current += 1;
+    };
+    window.addEventListener('pointerdown', begin, true);
+    window.addEventListener('keydown', begin, true);
+    return () => {
+      window.removeEventListener('pointerdown', begin, true);
+      window.removeEventListener('keydown', begin, true);
+    };
+  }, []);
+  /** Remembers a change before it is made. */
+  const remember = useCallback(
+    (path: string, after: string, typed: boolean) => {
+      const current = sessionRef.current;
+      if (!current) return;
+      let mark = `gesture-${String(gesture.current)}`;
+      if (typed) {
+        const now = Date.now();
+        if (now - typing.current.at > TYPING_PAUSE_MS) typing.current.run += 1;
+        typing.current.at = now;
+        mark = `typing-${String(typing.current.run)}`;
+      }
+      const before = buffersRef.current[path] ?? current.files[path] ?? '';
+      const own = stepsOver(stepsRef.current, current.baseDesignRevisionId);
+      keepSteps(addStep(own, { path, before, after, mark }));
+    },
+    [keepSteps],
+  );
+
+  /** Takes a session from the server; moves the preview when its design changed. */
+  const adopt = useCallback(
+    (next: PreviewSessionView, options: { external?: boolean } = {}) => {
+      const previous = sessionRef.current;
+      sessionRef.current = next;
+      setSession(next);
+      if (options.external) {
+        // The edits are gone. Those taken back over another version stay: Redo leads to them again.
+        const { base, past } = stepsRef.current;
+        if (past.length || base === next.baseDesignRevisionId) keepSteps(noSteps(''));
+        setBuffers({});
+        buffersRef.current = {};
+        setExternal((value) => value + 1);
+      }
+      if (!previous || previous.sequence !== next.sequence)
+        setTarget((current) => ({
+          route: current?.route ?? next.currentRoute,
+          sequence: next.sequence,
+        }));
+    },
+    [keepSteps],
+  );
 
   const loadHistory = useCallback(async () => {
     const current = sessionRef.current;
@@ -450,6 +501,13 @@ export function Studio({
     },
     [flush],
   );
+  const type = useCallback(
+    (path: string, text: string) => {
+      remember(path, text, true);
+      edit(path, text);
+    },
+    [remember, edit],
+  );
 
   // ---- The source editor. ----
   const host = useRef<HTMLDivElement>(null);
@@ -472,14 +530,14 @@ export function Studio({
     let state = states.current.get(selected);
     if (!state) {
       state = fileState(selected, text, (value) => {
-        edit(selected, value);
+        type(selected, value);
       });
       states.current.set(selected, state);
     }
     if (view.current) view.current.setState(state);
     else view.current = new EditorView({ state, parent: host.current });
     openPath.current = selected;
-  }, [selected, ready, external, edit]);
+  }, [selected, ready, external, type]);
   useEffect(() => {
     if (session && session.files[selected] === undefined) {
       const [first] = Object.keys(session.files).sort();
@@ -495,20 +553,28 @@ export function Studio({
   }, [diagnostics, selected, external]);
   useEffect(() => () => view.current?.destroy(), []);
 
-  /** A whole-file change from outside the editor: the open editor shows the new text. */
-  const replaceFile = useCallback(
+  /** Gives a file other text: the open editor shows it. */
+  const showFile = useCallback(
     (path: string, text: string) => {
       edit(path, text);
       states.current.delete(path);
       if (view.current && openPath.current === path) {
         const state = fileState(path, text, (value) => {
-          edit(path, value);
+          type(path, value);
         });
         states.current.set(path, state);
         view.current.setState(state);
       }
     },
-    [edit],
+    [edit, type],
+  );
+  /** A whole-file change from outside the editor, as one step. */
+  const replaceFile = useCallback(
+    (path: string, text: string) => {
+      remember(path, text, false);
+      showFile(path, text);
+    },
+    [remember, showFile],
   );
 
   // ---- The preview frame. ----
@@ -798,7 +864,8 @@ export function Studio({
     });
     return done;
   };
-  const move = (action: 'undo' | 'redo') =>
+  /** Goes to the version saved before or after, once there is no edit left to step over. */
+  const moveVersion = (action: 'undo' | 'redo') =>
     run(async () => {
       const current = sessionRef.current;
       if (!current || !confirmDiscard()) return;
@@ -806,6 +873,16 @@ export function Studio({
       listProblems([]);
       setStatus('idle');
     });
+  const ownSteps = stepsOver(steps, session?.baseDesignRevisionId ?? '');
+  const move = (action: 'undo' | 'redo') => {
+    const moved = action === 'undo' ? stepBack(ownSteps) : stepForward(ownSteps);
+    if (!moved) {
+      void moveVersion(action);
+      return;
+    }
+    keepSteps(moved.steps);
+    showFile(moved.step.path, action === 'undo' ? moved.step.before : moved.step.after);
+  };
   const restore = (revision: DesignRevision) =>
     run(async () => {
       const current = sessionRef.current;
@@ -924,17 +1001,32 @@ export function Studio({
         <span className="studio-spacer" />
         <button
           type="button"
-          onClick={() => void move('undo')}
-          disabled={generating || (!session.canUndo && !unsaved)}
+          onClick={() => {
+            move('undo');
+          }}
+          disabled={
+            generating ||
+            status === 'saving' ||
+            (!ownSteps.past.length && !session.canUndo && !unsaved)
+          }
           aria-label="Undo"
+          title={
+            ownSteps.past.length ? 'Undo the last change' : 'Go back to the version saved before'
+          }
         >
           <span className="wide">Undo</span>
           <span className="narrow">↶</span>
         </button>
         <button
           type="button"
-          onClick={() => void move('redo')}
-          disabled={generating || !session.canRedo}
+          onClick={() => {
+            move('redo');
+          }}
+          disabled={
+            generating ||
+            status === 'saving' ||
+            (!ownSteps.future.length && (!session.canRedo || unsaved))
+          }
           aria-label="Redo"
         >
           <span className="wide">Redo</span>

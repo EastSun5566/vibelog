@@ -69,7 +69,7 @@ async function requestMagicLink(
   await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
   await expect(page).toHaveURL(/\/auth\/login\?sent=1(?:&returnTo=.*)?$/u);
   await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
-  await expect(page.getByRole('status')).toContainText('The sign-in link expires in 10 minutes.');
+  await expect(page.getByRole('status')).toContainText(`We sent a sign-in link to ${email}.`);
   await expect(page.getByLabel('Email')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Use a different email' })).toBeVisible();
 
@@ -661,7 +661,7 @@ test('agent primary entry supports copy, fallback, keyboard and no JavaScript', 
     await expect(
       native.getByRole('heading', { name: 'Keep writing in HackMD. Publish a real blog.' }),
     ).toBeVisible();
-    await native.getByRole('link', { name: 'Guide', exact: true }).click();
+    await native.getByRole('banner').getByRole('link', { name: 'Guide', exact: true }).click();
     const nativePrompt = native.getByLabel('Agent prompt');
     await expect(nativePrompt).toBeVisible();
     await expect(nativePrompt).toContainText(`@vibelog/cli@${CLI_VERSION}`);

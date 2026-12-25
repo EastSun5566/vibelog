@@ -64,8 +64,12 @@ export function document(
               </svg>
               <span>VibeLog</span>
             </a>
-            <nav class="account-nav" aria-label={session ? 'Account' : 'Site'}>
-              <a class="btn" data-variant="ghost" data-size="compact" href="/guide">
+            <nav
+              class="account-nav"
+              aria-label={session ? 'Account' : 'Site'}
+              data-signed-in={session ? 'true' : undefined}
+            >
+              <a class="btn guide-link" data-variant="ghost" data-size="compact" href="/guide">
                 Guide
               </a>
               <a
@@ -107,6 +111,17 @@ export function document(
           <main class="app-main" id="main-content" tabindex={-1}>
             {content}
           </main>
+          <footer class="app-footer">
+            <a href="/guide">Guide</a>
+            <a href="https://github.com/EastSun5566/vibelog" target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+            {analytics ? (
+              <button class="analytics-settings" type="button" data-analytics-settings hidden>
+                Analytics settings
+              </button>
+            ) : null}
+          </footer>
         </div>
         {editor ? (
           <script type="module" src="/assets/client.js" nonce={analytics?.nonce}></script>
@@ -132,9 +147,6 @@ export function document(
                 </button>
               </footer>
             </aside>
-            <button class="analytics-settings" type="button" data-analytics-settings hidden>
-              Analytics settings
-            </button>
             <script
               type="module"
               src="/assets/analytics.js"
@@ -322,6 +334,10 @@ export function loginPage(
     google: boolean;
     message?: string;
     sent?: boolean;
+    /** The link was asked for again: another one was sent, or it was too soon. */
+    again?: 'sent' | 'wait' | undefined;
+    /** Where the link went, while the browser still knows. */
+    email?: string | undefined;
     returnTo?: string;
   },
   analytics?: AnalyticsDocumentConfig,
@@ -336,13 +352,37 @@ export function loginPage(
         </header>
         <section class="stack">
           <div class="alert" role="status">
-            <section>The sign-in link expires in 10 minutes.</section>
+            <section>
+              {input.email ? (
+                <p>
+                  We sent {input.again === 'sent' ? 'another' : 'a'} sign-in link to{' '}
+                  <strong class="sent-to">{input.email}</strong>. It works for 10 minutes.
+                </p>
+              ) : (
+                'The sign-in link works for 10 minutes.'
+              )}
+            </section>
           </div>
+          <p class="muted">
+            {input.again === 'wait'
+              ? 'No new link was sent: it is one a minute, and three an hour. The last one still works.'
+              : 'Nothing there after a minute? Look in your spam folder, or send it again.'}
+          </p>
           {agentLogin ? (
             <p class="muted">
               Open the link to sign in, then approve your agent’s draft access. You can close this
               tab.
             </p>
+          ) : null}
+          {input.email ? (
+            <form method="post" action="/auth/magic-link">
+              <input type="hidden" name="returnTo" value={input.returnTo} />
+              <input type="hidden" name="email" value={input.email} />
+              <input type="hidden" name="again" value="1" />
+              <button class="btn" data-variant="outline" type="submit">
+                Send it again
+              </button>
+            </form>
           ) : null}
           <a
             href={

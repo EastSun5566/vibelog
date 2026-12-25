@@ -163,6 +163,63 @@ describe.skipIf(!url)('V3 in the web app', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it('answers people with pages and programs with JSON when something is not there', async () => {
+    const html = { Accept: 'text/html,application/xhtml+xml' };
+    const missing = await app.request('/no-such-page', { headers: { ...appHost, ...html } });
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('content-type')).toContain('text/html');
+    expect(missing.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(await missing.text()).toContain('Page not found');
+    for (const [path, accept] of [
+      ['/no-such-page', 'application/json'],
+      ['/assets/no-such-file.css', 'text/css,*/*;q=0.1'],
+    ] as const) {
+      const json = await app.request(path, { headers: { ...appHost, Accept: accept } });
+      expect(json.status).toBe(404);
+      expect(await json.json()).toHaveProperty('error.code', 'not_found');
+    }
+
+    const nobody = await app.request('/', {
+      headers: { Host: 'nobody-here.vibelog.localhost:3000', ...html },
+    });
+    expect(nobody.status).toBe(404);
+    expect(nobody.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const text = await nobody.text();
+    expect(text).toContain('There is no blog here yet');
+    expect(text).toContain(`href="${config.appOrigin}/dashboard"`);
+  });
+
+  it('says where the sign-in link went, without the address in the URL', async () => {
+    const to = `${randomUUID()}@example.com`;
+    const ask = (fields: Record<string, string>) =>
+      app.request('/auth/magic-link', {
+        method: 'POST',
+        headers: appHost,
+        body: new URLSearchParams({ email: to, ...fields }),
+      });
+    const sent = await ask({});
+    expect(sent.headers.get('location')).toBe('/auth/login?sent=1');
+    const cookies = sent.headers.getSetCookie().find((value) => value.includes('sent_to')) ?? '';
+    expect(cookies).toContain('HttpOnly');
+    const shown = async (path: string, value?: string) =>
+      (
+        await app.request(path, { headers: { ...appHost, ...(value ? { Cookie: value } : {}) } })
+      ).text();
+    const known = cookies.split(';')[0];
+    expect(await shown('/auth/login?sent=1', known)).toMatch(
+      new RegExp(`a sign-in link to.*${to}`, 'su'),
+    );
+    // Another browser only learns that a link was sent.
+    const elsewhere = await shown('/auth/login?sent=1');
+    expect(elsewhere).toContain('The sign-in link works for 10 minutes.');
+    expect(elsewhere).not.toContain('Send it again');
+    // Too soon: the page stays, and says so.
+    const early = await ask({ again: '1' });
+    expect(early.headers.get('location')).toBe('/auth/login?sent=1&again=wait');
+    expect(await shown('/auth/login?sent=1&again=wait', known)).toContain('No new link was sent');
+    expect(await shown('/auth/login?sent=1&again=sent', known)).toContain('another sign-in link');
+  });
+
   it('opens the Studio from the dashboard, previews on the preview origin, publishes and restores', async () => {
     const dashboard = await page('/dashboard');
     expect(dashboard.status).toBe(200);
@@ -290,6 +347,13 @@ describe.skipIf(!url)('V3 in the web app', () => {
       (await form('/actions/publish', { expectedLiveId: '00000000-0000-4000-8000-000000000000' }))
         .status,
     ).toBe(409);
+    // A broken link on the blog shows the blog's own page; programs still get JSON.
+    const broken = await app.request('/blog/gone/', {
+      headers: { Host: `${username}.vibelog.localhost:3000`, Accept: 'text/html' },
+    });
+    expect(broken.status).toBe(404);
+    expect(await broken.text()).toContain('site-footer');
+    expect(await (await live('/blog/gone/')).json()).toHaveProperty('error.code', 'not_found');
     // From the Studio this time, under the same rules.
     const publication = async () =>
       (
