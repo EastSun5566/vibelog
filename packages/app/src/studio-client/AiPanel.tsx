@@ -291,7 +291,9 @@ export function AiPanel(props: AiPanelProps) {
             );
             break;
           case 'diagnostics.updated':
-            onDiagnostics(event.diagnostics);
+            // Errors are about a change that was refused: the AI reads them, the design never had it.
+            if (event.diagnostics.every((item) => item.severity !== 'error'))
+              onDiagnostics(event.diagnostics);
             break;
           case 'preview.updated':
             void refresh().catch(() => undefined);

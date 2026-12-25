@@ -18,22 +18,18 @@ export {
 export { loadBundledDesign } from './design/defaults.js';
 export {
   applyBlogDna,
-  applyDirection,
-  blogDirections,
   blogDna,
   blogDnaValues,
   DEFAULT_CONTENT_WIDTH,
-  directionValues,
   FONTS,
   knobValue,
   readKnobs,
   stylesheetOf,
-  themeTraits,
   THEMES,
   writeKnob,
   writeRootTokens,
 } from './design/style.js';
-export type { BlogDirection, BlogDna, BlogDnaNote, Theme } from './design/style.js';
+export type { BlogDna, BlogDnaNote, Theme } from './design/style.js';
 export {
   applyWorkspaceChanges,
   listWorkspaceFiles,

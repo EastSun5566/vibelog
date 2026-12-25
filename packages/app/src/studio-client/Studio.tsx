@@ -86,6 +86,10 @@ function designRules(files: Readonly<Record<string, string>>): CssRule[] {
 const rulesAt = (rules: readonly CssRule[], indexes: readonly number[]) =>
   indexes.flatMap((index) => (rules[index] ? [rules[index]] : []));
 
+/** A list with an error is about text that was refused; once that text is gone, so is the list. */
+const withoutRefused = (items: Diagnostic[]) =>
+  items.some((item) => item.severity === 'error') ? [] : items;
+
 export function Studio({
   blogId,
   ai,
@@ -326,6 +330,7 @@ export function Studio({
   const fromAgent = useCallback(
     (next: PreviewSessionView) => {
       adopt(next, { external: true });
+      setDiagnostics(withoutRefused);
     },
     [adopt],
   );
@@ -366,7 +371,7 @@ export function Studio({
     );
     if (!dirty.length) {
       // Back to the accepted files (e.g. the edit was undone): nothing to apply, no errors.
-      setDiagnostics((items) => items.filter((item) => item.severity !== 'error'));
+      setDiagnostics(withoutRefused);
       setStatus((value) => (value === 'invalid' ? 'idle' : value));
       return;
     }
@@ -833,6 +838,14 @@ export function Studio({
   const errors = diagnostics.filter((item) => item.severity === 'error');
   const stylesheet = stylesheetOf(session.files);
   // A small file: read on every render, since hooks cannot follow the early return above.
+  // Problems have a tab while there are some, and while it is open.
+  const tabs: Panel[] = [
+    ...(ai ? (['ai'] as const) : []),
+    'style',
+    'source',
+    ...(diagnostics.length || panel === 'diagnostics' ? (['diagnostics'] as const) : []),
+    'history',
+  ];
   const knobs = readKnobs(buffers['manifest.json'] ?? session.files['manifest.json']);
   const saved = revisions.find((revision) => revision.id === session.baseDesignRevisionId);
   const statusText = generating
@@ -899,11 +912,7 @@ export function Studio({
 
       <section className="studio-side">
         <nav className="studio-tabs" role="tablist">
-          {(
-            (ai
-              ? ['ai', 'style', 'source', 'diagnostics', 'history']
-              : ['style', 'source', 'diagnostics', 'history']) as Panel[]
-          ).map((name) => (
+          {tabs.map((name) => (
             <button
               key={name}
               type="button"
@@ -920,7 +929,7 @@ export function Studio({
                   : name === 'source'
                     ? 'Source'
                     : name === 'diagnostics'
-                      ? `Diagnostics (${String(diagnostics.length)})`
+                      ? `Problems (${String(diagnostics.length)})`
                       : 'History'}
             </button>
           ))}
