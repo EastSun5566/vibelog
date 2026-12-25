@@ -1372,3 +1372,27 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
     await noJs.close();
   }
 });
+
+test('the dashboard brings in notes written in HackMD without "Sync now"', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  const mailpitUrl = process.env.E2E_MAILPIT_URL ?? 'http://127.0.0.1:8025';
+  const link = await requestMagicLink(page, request, mailpitUrl, 'later@example.com');
+  await page.goto(link);
+  await claimBlog(page, 'later-hackmd', 'later');
+  const content = page.locator('#content');
+  await expect(content.getByText('3 of 3 included')).toBeVisible({ timeout: 60_000 });
+  await expect(content.locator('.article-titles')).toContainText('Written Later');
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeEnabled();
+
+  // Coming back to the tab asks again, and says nothing when there is nothing new.
+  await publishFromDashboard(page, 'Publish');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(content.getByText(/synced|up to date/u)).toBeVisible();
+  await expect(page.locator('[data-publication-state]')).toHaveAttribute(
+    'data-publication-state',
+    'live',
+  );
+});

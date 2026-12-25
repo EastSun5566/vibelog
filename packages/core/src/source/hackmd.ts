@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 
 import { z } from 'zod';
 
@@ -447,12 +448,33 @@ function prepareNotes(notes: z.infer<typeof noteSchema>[]): PreparedNote[] {
   });
 }
 
+/**
+ * Changes when a sync would import something else: a note added, removed, edited or renamed. View
+ * counts and the like are not in it.
+ */
+function listFingerprint(notes: PreparedNote[]): string {
+  const sorted = [...notes].sort((a, b) => a.id.localeCompare(b.id));
+  const fields = sorted.map((note) => [
+    note.id,
+    note.version,
+    note.title,
+    note.slug,
+    note.date,
+    note.tags,
+    note.description ?? '',
+  ]);
+  return createHash('sha256')
+    .update(JSON.stringify([NOTE_PROCESSING_VERSION, fields]))
+    .digest('hex');
+}
+
 export class HackMdSource implements ContentSource {
   readonly name = ContentSourceName.HACKMD;
   private readonly baseUrl: string;
   private readonly previous: HackMdNoteCache;
   private readonly now: () => number;
   private latest: HackMdNoteCache = {};
+  private listed: string | null = null;
   constructor(
     readonly username: string,
     options: { baseUrl?: string; cache?: HackMdNoteCache; now?: () => number } = {},
@@ -469,14 +491,25 @@ export class HackMdSource implements ContentSource {
     return this.latest;
   }
 
-  async getPosts() {
-    const overviewController = new AbortController();
+  /** The fingerprint of the list the last getPosts call imported, to compare with later. */
+  importedList(): string | null {
+    return this.listed;
+  }
+
+  /** The fingerprint of the list as it is now: one request, and no note is downloaded. */
+  async currentList(signal?: AbortSignal): Promise<string> {
+    return listFingerprint(await this.listNotes(signal));
+  }
+
+  private async listNotes(
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<PreparedNote[]> {
     const overview = await requestJson(
       `${this.baseUrl}/api/@${this.username}/overview`,
       'overview',
       MAX_OVERVIEW_BYTES,
       (input) => overviewSchema.parse(input),
-      overviewController.signal,
+      signal,
     );
     if (
       (overview.meta?.total ?? 0) > overview.notes.length ||
@@ -488,7 +521,11 @@ export class HackMdSource implements ContentSource {
         'HackMD returned an incomplete article list',
       );
     }
-    const notes = prepareNotes(overview.notes);
+    return prepareNotes(overview.notes);
+  }
+
+  async getPosts() {
+    const notes = await this.listNotes();
     const latest: HackMdNoteCache = {};
     let totalBytes = 0;
     let reused = 0;
@@ -563,6 +600,7 @@ export class HackMdSource implements ContentSource {
       },
     );
     this.latest = latest;
+    this.listed = listFingerprint(notes);
     if (reused > 0) console.info(`Reused ${String(reused)} unchanged HackMD notes`);
     const available = posts.filter((post): post is SourcePost => post !== undefined);
     if (available.length === 0)

@@ -1,6 +1,7 @@
 import { createEditorDom, type ClientRoot } from './dom.js';
 import { initializeHandles, initializeValidation } from './forms.js';
 import { initializeDisclosures } from './disclosures.js';
+import { initializeFreshness } from './freshness.js';
 import {
   initializeEditorSubmits,
   initializeOperations,
@@ -21,6 +22,7 @@ function initializeEditor(root: ClientRoot = document): void {
 }
 
 initializeEditor();
+initializeFreshness(dom);
 
 document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;

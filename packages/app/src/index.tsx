@@ -21,7 +21,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { blogDna, CONTENT_SECURITY_POLICY } from '@vibelog/core';
+import { blogDna, CONTENT_SECURITY_POLICY, HackMdSource } from '@vibelog/core';
 import {
   createPreviewApp,
   createStudioApp,
@@ -35,6 +35,7 @@ import { createAuth, emailRateLimitKey, readSession, type AppVariables } from '.
 import { blogIdentitySchema, blogLanguageSchema, syncOperationIntent } from './blog-sync.js';
 import { loadAppConfig, type AppConfig } from './config.js';
 import { HackmdTokenError, hackmdTokenIdentity } from './hackmd-identity.js';
+import { readNoteList } from './hackmd-note-cache.js';
 import {
   AppDatabase,
   BlogAddressTakenError,
@@ -218,6 +219,9 @@ async function artifactResponse(
 const NOT_FOUND_FILE = '404.html';
 /** The address the last sign-in link went to, for the page after it. */
 const SENT_TO_COOKIE = 'vibelog.sent_to';
+/** At most one look at a writer's HackMD list in this time, however often the dashboard asks. */
+const HACKMD_CHECK_SECONDS = 60;
+const HACKMD_CHECK_TIMEOUT_MS = 10_000;
 
 export function createApp(options: CreateAppOptions) {
   const config = options.config ?? loadAppConfig();
@@ -1103,6 +1107,35 @@ export function createApp(options: CreateAppOptions) {
       previewPath: safePreviewPath(formValue(body, 'previewPath'), config.previewOrigin),
     });
   });
+  /**
+   * The dashboard's own look at HackMD, when it opens or comes back into view: one request for the
+   * list of notes, and a sync only when the list is not the one last imported.
+   */
+  app.post('/actions/blog/check', async (c) => {
+    await mutationBody(c);
+    const blog = await ownedBlog(c);
+    if (
+      !blog.sourceArtifactId ||
+      blog.lastError ||
+      (await database.getActiveOperation(blog.id, blog.userId)) ||
+      !(await database.consumeRateLimit(`hackmd-check:${blog.id}`, 1, HACKMD_CHECK_SECONDS))
+    )
+      return c.json({ status: 'skipped' });
+    let current: string;
+    try {
+      current = await new HackMdSource(blog.hackmdUsername, {
+        baseUrl: config.hackmdBaseUrl,
+      }).currentList(AbortSignal.timeout(HACKMD_CHECK_TIMEOUT_MS));
+    } catch (error) {
+      console.warn(
+        `HackMD check failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      return c.json({ status: 'unavailable' });
+    }
+    if (current === (await readNoteList(options.artifactStore, blog.sourceArtifactId)))
+      return c.json({ status: 'unchanged' });
+    return enqueue(c, 'sync', { intent: 'content' });
+  });
   app.post('/actions/blog/identity', async (c) => {
     const body = await mutationBody(c);
     const input = blogIdentitySchema.safeParse({
@@ -1127,8 +1160,12 @@ export function createApp(options: CreateAppOptions) {
         .filter(([name, value]) => name.startsWith('article:') && value === 'included')
         .map(([name]) => name.slice(8)),
     );
+    // Articles that came in after the page was opened were not on it, so they stay as they are.
+    const listed = formValue(body, 'listed')?.split(',');
     const excludedSlugs = blog.contentManifest
-      .filter((post) => !included.has(post.slug))
+      .filter((post) =>
+        listed && !listed.includes(post.slug) ? !post.included : !included.has(post.slug),
+      )
       .map((post) => post.slug);
     return enqueue(c, 'sync', {
       intent: 'selection',

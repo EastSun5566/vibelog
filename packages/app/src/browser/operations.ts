@@ -1,4 +1,4 @@
-import { readPayload } from './api.js';
+import { readPayload, type ApiPayload } from './api.js';
 import type { ClientRoot, EditorDom } from './dom.js';
 
 const sleep = (milliseconds: number) =>
@@ -11,12 +11,10 @@ function unlockForm(statusNode: HTMLElement | null): void {
     button.disabled = false;
 }
 
-async function poll(
-  dom: EditorDom,
+/** Waits for an operation to end. */
+export async function follow(
   url: string,
-  statusNode: HTMLElement | null,
-  successUrl = '/dashboard',
-  trigger?: HTMLElement | null,
+  onUpdate?: (payload: ApiPayload) => void,
 ): Promise<'succeeded' | 'failed'> {
   while (true) {
     const response = await fetch(url, {
@@ -25,18 +23,29 @@ async function poll(
     });
     const payload = await readPayload(response);
     if (!response.ok) throw new Error(payload.error?.message ?? 'Could not read progress');
-    dom.updateProgress(statusNode, payload.progress);
-    dom.showStatus(statusNode, payload.message ?? 'Working…', payload.status);
-    if (payload.status === 'succeeded') {
-      await sleep(350);
-      if (document.querySelector('[data-editor-root]'))
-        await dom.refreshEditor(successUrl, trigger);
-      else window.location.assign(successUrl);
-      return 'succeeded';
-    }
-    if (payload.status === 'failed') return 'failed';
+    onUpdate?.(payload);
+    if (payload.status === 'succeeded' || payload.status === 'failed') return payload.status;
     await sleep(1000);
   }
+}
+
+async function poll(
+  dom: EditorDom,
+  url: string,
+  statusNode: HTMLElement | null,
+  successUrl = '/dashboard',
+  trigger?: HTMLElement | null,
+): Promise<'succeeded' | 'failed'> {
+  const status = await follow(url, (payload) => {
+    dom.updateProgress(statusNode, payload.progress);
+    dom.showStatus(statusNode, payload.message ?? 'Working…', payload.status);
+  });
+  if (status === 'succeeded') {
+    await sleep(350);
+    if (document.querySelector('[data-editor-root]')) await dom.refreshEditor(successUrl, trigger);
+    else window.location.assign(successUrl);
+  }
+  return status;
 }
 
 export function initializeOperations(root: ClientRoot, dom: EditorDom): void {

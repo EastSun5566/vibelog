@@ -15,7 +15,7 @@ import type {
   OperationQueue,
   OperationResult,
 } from './ports/operation-queue.js';
-import { readNoteCache, writeNoteCache } from './hackmd-note-cache.js';
+import { readNoteCache, writeNoteCache, writeNoteList } from './hackmd-note-cache.js';
 import { publicOrigin, type V3Runtime } from './v3/runtime.js';
 
 function safeTechnicalError(error: unknown): string {
@@ -212,8 +212,10 @@ export class AppOperationExecutor implements OperationExecutor {
         { kind: 'determinate', value: 1, max: 3 },
         'Preparing your posts',
       );
-      if (source instanceof HackMdSource)
+      if (source instanceof HackMdSource) {
         await writeNoteCache(sourceDirectory, blog.hackmdUsername, source.noteCache());
+        await writeNoteList(sourceDirectory, source.importedList() ?? '');
+      }
       await measure(operation.id, 'upload-source', () =>
         this.artifacts.uploadDirectory(sourceArtifact.id, sourceDirectory),
       );

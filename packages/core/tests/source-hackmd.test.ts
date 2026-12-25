@@ -660,4 +660,49 @@ describe('HackMdSource', () => {
     expect(error).toBeInstanceOf(HackMdSourceError);
     expect(String(error)).not.toContain('should-not-leak');
   });
+
+  it('tells from the list alone whether a sync would import something else', async () => {
+    let notes: NoteSeed[] = [];
+    let counts = 0;
+    const requested: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const target = fetchUrl(input);
+        requested.push(target);
+        counts += 1;
+        return Promise.resolve(
+          target.endsWith('/overview')
+            ? Response.json({ notes: notes.map((item) => ({ ...item, viewCount: counts })) })
+            : new Response(target.includes('/empty/') ? '' : 'Body'),
+        );
+      }),
+    );
+    const one = note('one', { lastchangeAt: '2026-01-03T00:00:00Z' });
+    // A note that cannot be downloaded is not imported, and is not "new" at every check either.
+    const empty = note('empty');
+    notes = [one, empty];
+    const source = new HackMdSource('writer');
+    expect(source.importedList()).toBeNull();
+    await source.getPosts();
+    const imported = source.importedList();
+    expect(imported).toMatch(/^[0-9a-f]{64}$/u);
+    requested.length = 0;
+    notes = [empty, one, note('private', { publishType: 'edit' })];
+    expect(await source.currentList()).toBe(imported);
+    expect(requested).toEqual(['https://hackmd.io/api/@writer/overview']);
+    for (const changed of [
+      [one, empty, note('two')],
+      [one],
+      [{ ...one, lastchangeAt: '2026-01-04T00:00:00Z' }, empty],
+      [{ ...one, title: 'Renamed' }, empty],
+      [{ ...one, tags: ['tea'] }, empty],
+    ]) {
+      notes = changed;
+      expect(await source.currentList()).not.toBe(imported);
+    }
+    await expect(source.currentList(AbortSignal.abort(new Error('too late')))).rejects.toThrow(
+      'too late',
+    );
+  });
 });
