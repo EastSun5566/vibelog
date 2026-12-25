@@ -86,10 +86,6 @@ function designRules(files: Readonly<Record<string, string>>): CssRule[] {
 const rulesAt = (rules: readonly CssRule[], indexes: readonly number[]) =>
   indexes.flatMap((index) => (rules[index] ? [rules[index]] : []));
 
-/** A list with an error is about text that was refused; once that text is gone, so is the list. */
-const withoutRefused = (items: Diagnostic[]) =>
-  items.some((item) => item.severity === 'error') ? [] : items;
-
 export function Studio({
   blogId,
   ai,
@@ -108,6 +104,15 @@ export function Studio({
   const [status, setStatus] = useState<Status>('loading');
   const [problem, setProblem] = useState<string | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
+  /** The list is about typed text that was refused: once that text is gone, so is the list. */
+  const refused = useRef(false);
+  const listProblems = useCallback((items: Diagnostic[], options: { refused?: boolean } = {}) => {
+    refused.current = options.refused ?? false;
+    setDiagnostics(items);
+  }, []);
+  const dropRefused = useCallback(() => {
+    if (refused.current) listProblems([]);
+  }, [listProblems]);
   const [buffers, setBuffers] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState('styles/theme.css');
   // Most writers start from a prompt; the source files are one tab away.
@@ -330,9 +335,9 @@ export function Studio({
   const fromAgent = useCallback(
     (next: PreviewSessionView) => {
       adopt(next, { external: true });
-      setDiagnostics(withoutRefused);
+      dropRefused();
     },
-    [adopt],
+    [adopt, dropRefused],
   );
   const settled = useCallback(async () => {
     await loadHistory();
@@ -371,7 +376,7 @@ export function Studio({
     );
     if (!dirty.length) {
       // Back to the accepted files (e.g. the edit was undone): nothing to apply, no errors.
-      setDiagnostics(withoutRefused);
+      dropRefused();
       setStatus((value) => (value === 'invalid' ? 'idle' : value));
       return;
     }
@@ -391,14 +396,14 @@ export function Studio({
         );
         buffersRef.current = remaining;
         setBuffers(remaining);
-        setDiagnostics(response.diagnostics);
+        listProblems(response.diagnostics);
         setStatus('idle');
       } else if (response.conflict) {
         // Someone else moved the session: take it and try again on top of it.
         adopt(response.session);
         state.again = true;
       } else {
-        setDiagnostics(response.diagnostics);
+        listProblems(response.diagnostics, { refused: true });
         setStatus('invalid');
       }
     } catch (cause) {
@@ -410,7 +415,7 @@ export function Studio({
         void flush();
       }
     }
-  }, [adopt, fail]);
+  }, [adopt, fail, dropRefused, listProblems]);
 
   const edit = useCallback(
     (path: string, text: string) => {
@@ -767,7 +772,7 @@ export function Studio({
       const current = sessionRef.current;
       if (!current || !confirmDiscard()) return;
       adopt((await api[action](current.id, unsaved)).session, { external: true });
-      setDiagnostics([]);
+      listProblems([]);
       setStatus('idle');
     });
   const restore = (revision: DesignRevision) =>
@@ -775,7 +780,7 @@ export function Studio({
       const current = sessionRef.current;
       if (!current || !confirmDiscard()) return;
       adopt((await api.restore(current.id, revision.id, unsaved)).session, { external: true });
-      setDiagnostics([]);
+      listProblems([]);
       setStatus('idle');
     });
   const showDiff = async (revision: DesignRevision) => {
@@ -940,7 +945,7 @@ export function Studio({
               session={session}
               unsaved={unsaved}
               onSession={fromAgent}
-              onDiagnostics={setDiagnostics}
+              onDiagnostics={listProblems}
               onRunning={setGenerating}
               onSettled={settled}
               request={aiRequest}

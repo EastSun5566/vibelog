@@ -991,6 +991,39 @@ try {
     },
   );
 
+  await check('an error the AI finds in the design as it is stays listed', async () => {
+    // Only an older design can have one, so the run's events are written here.
+    const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const list = (path: string, refused: boolean) => ({
+      type: 'diagnostics.updated',
+      diagnostics: [{ severity: 'error', code: 'css.syntax', message: `About ${path}`, path }],
+      refused,
+    });
+    await page.route('**/api/generations/*/events', (route) =>
+      route.fulfill({
+        contentType: 'text/event-stream',
+        body:
+          event({ ...list('styles/held.css', false), seq: 1 }) +
+          event({ ...list('styles/refused.css', true), seq: 2 }) +
+          event({ type: 'session.completed', designRevisionId: 'none', changed: false, seq: 3 }),
+      }),
+    );
+    script = () => scriptedAgentModel([fauxAssistantMessage('Nothing needs to change.')]);
+    await generate('Check the design');
+    await page.waitForSelector('.studio-ai-run[data-status="completed"]');
+    const problems = page.getByRole('tab', { name: 'Problems (1)' });
+    await problems.click();
+    const text = await page.locator('.studio-diagnostics').innerText();
+    assert(text.includes('held.css') && !text.includes('refused.css'), text);
+    await page.unroute('**/api/generations/*/events');
+    // An accepted edit has its own list.
+    const before = await studio.sequence();
+    await page.getByRole('tab', { name: 'Style' }).click();
+    await page.locator('.style-theme').filter({ hasText: 'Night' }).click();
+    await studio.nextPage(before);
+    assert((await page.getByRole('tab', { name: /Problems/u }).count()) === 0, 'still listed');
+  });
+
   await check('the Style panel opens with the looks, the suggested one marked', async () => {
     const token = () =>
       studio

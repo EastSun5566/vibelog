@@ -24,10 +24,10 @@ describe('Change summaries (ADR-041)', () => {
   it('names a curated theme instead of the tokens it sets', () => {
     const paper = THEMES.find((theme) => theme.key === 'paper');
     if (!paper) throw new Error('no theme');
-    expect(textOf({ [THEME]: applyTheme(css(), paper) })).toEqual(['Theme: Classic → Paper']);
+    expect(textOf({ [THEME]: applyTheme(css(), paper) })).toEqual(['Look: Classic → Paper']);
     expect(
       textOf({ [THEME]: writeStyle(applyTheme(css(), paper), { '--content-width': '40rem' }) }),
-    ).toEqual(['Theme: Classic → Paper', 'Column width: 46rem → 40rem']);
+    ).toEqual(['Look: Classic → Paper', 'Column width: 46rem → 40rem']);
   });
 
   it('tells colors, links, typeface and light or dark by their values', () => {

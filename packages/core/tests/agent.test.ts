@@ -436,6 +436,10 @@ describe('generation sessions', () => {
     expect(generation.status).toBe('completed');
     expect(generation.usage.modelCalls).toBe(2);
     const log = await events(context.store, generation.id);
+    // `validate` is about the design as it is, whatever it finds.
+    expect(log.find((event) => event.type === 'diagnostics.updated')).toMatchObject({
+      refused: false,
+    });
     const lists = log.flatMap((event) =>
       event.type === 'suggestions.updated' ? [event.suggestions] : [],
     );
@@ -502,6 +506,7 @@ describe('generation sessions', () => {
     const reported = log.find((event) => event.type === 'diagnostics.updated');
     expect(
       reported?.type === 'diagnostics.updated' &&
+        reported.refused &&
         reported.diagnostics.some((diagnostic) => diagnostic.path === THEME),
     ).toBe(true);
     expect(log.filter((event) => event.type === 'preview.updated')).toHaveLength(1);
@@ -538,6 +543,7 @@ describe('generation sessions', () => {
     const reported = log.find((event) => event.type === 'diagnostics.updated');
     expect(
       reported?.type === 'diagnostics.updated' &&
+        reported.refused &&
         reported.diagnostics.some((diagnostic) => diagnostic.code === 'design.writer-text'),
     ).toBe(true);
     expect(log.filter((event) => event.type === 'preview.updated')).toHaveLength(0);

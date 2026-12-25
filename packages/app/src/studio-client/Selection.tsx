@@ -26,7 +26,7 @@ const BASE_CONTROLS: { tokens: readonly string[]; label: string; section: string
   { tokens: ['--font-body'], label: 'Typeface', section: 'style-font' },
   {
     tokens: ['--background', '--text', '--surface', '--muted'],
-    label: 'Theme',
+    label: 'Look',
     section: 'style-themes',
   },
 ];

@@ -58,7 +58,8 @@ export type GenerationEvent =
   | (ThinkingProgress & { seq: number })
   | { type: 'tool.started'; toolCallId: string; name: string; title: string; seq: number }
   | (FileDelta & { seq: number })
-  | { type: 'diagnostics.updated'; diagnostics: Diagnostic[]; seq: number }
+  /** `refused`: they are about a change that was not made, not about the design as it is. */
+  | { type: 'diagnostics.updated'; diagnostics: Diagnostic[]; refused: boolean; seq: number }
   | {
       type: 'preview.updated';
       workspaceSequence: number;
@@ -601,7 +602,11 @@ export function createGenerationService(options: GenerationServiceOptions): Gene
               if (toolCall.name === 'apply_changes' && tool.isError)
                 metrics.validationFailures += 1;
               if (tool.diagnostics)
-                await emit({ type: 'diagnostics.updated', diagnostics: tool.diagnostics });
+                await emit({
+                  type: 'diagnostics.updated',
+                  diagnostics: tool.diagnostics,
+                  refused: tool.isError,
+                });
               if (tool.suggestions) {
                 suggested = true;
                 await emit({ type: 'suggestions.updated', suggestions: tool.suggestions });

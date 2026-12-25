@@ -508,7 +508,7 @@ export function summarize(before: Files, after: Files): DesignSummary {
     if (taken.length)
       lines.push({
         key: 'theme',
-        label: [{ text: 'Theme' }],
+        label: [{ text: 'Look' }],
         details: [{ text: '', from: themeOf(was.theme)?.label ?? 'Custom', to: theme.label }],
         selectors: ['body'],
         tokens: [],

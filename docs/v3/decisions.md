@@ -935,7 +935,8 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
     run adds (ADR-038) and colors from a screenshot (ADR-043). Pasting a picture opens it.
   - The readability card shows only problems (ADR-040). Diagnostics is now "Problems", a tab that
     is there while there are some. What was wrong with a change the AI tried and the checks refused
-    is not listed: the design never had it.
+    is not listed: the design never had it. An error in the design as it is, found by the AI's
+    `validate`, is listed.
   - `blogDirections`, `applyDirection`, `directionValues` and `themeTraits` leave `@vibelog/core`.
     No published version had them.
 - **Limits**: the sliders and the screenshot are harder to find; this was not tested with writers.
