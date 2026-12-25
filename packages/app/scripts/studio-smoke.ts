@@ -425,7 +425,7 @@ try {
     await page.waitForTimeout(300);
     assert((await studio.sequence()) === before, 'the preview changed');
     assert((await studio.background()) === 'rgb(250, 240, 200)', await studio.background());
-    await page.getByRole('tab', { name: /Diagnostics/u }).click();
+    await page.getByRole('tab', { name: /Problems/u }).click();
     const listed = await page.locator('.studio-diagnostics').innerText();
     assert(listed.includes('styles/theme.css'), `diagnostics: ${listed}`);
     assert(
@@ -587,7 +587,7 @@ try {
       );
       await page.waitForTimeout(300);
       assert((await studio.sequence()) === before, 'the preview changed');
-      await page.getByRole('tab', { name: /Diagnostics/u }).click();
+      await page.getByRole('tab', { name: /Problems/u }).click();
       const listed = await page.locator('.studio-diagnostics').innerText();
       assert(listed.includes('--background'), `diagnostics: ${listed}`);
       await page.getByRole('tab', { name: 'Style' }).click();
@@ -975,6 +975,8 @@ try {
       assert((await studio.background()) === GREEN, `background ${await studio.background()}`);
       await page.waitForSelector('.studio-ai-run[data-status="completed"]');
       assert((await studio.sequence()) === accepted.sequence, 'refused change reached the preview');
+      // The design never had it, so it is no problem of the writer's.
+      assert((await page.getByRole('tab', { name: /Problems/u }).count()) === 0, 'a Problems tab');
       const [firstDraft] = await page.evaluate(
         () => (window as unknown as { badgeSeen: number[] }).badgeSeen,
       );
@@ -989,7 +991,40 @@ try {
     },
   );
 
-  await check('the Style panel offers three starting directions, and the default', async () => {
+  await check('an error the AI finds in the design as it is stays listed', async () => {
+    // Only an older design can have one, so the run's events are written here.
+    const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const list = (path: string, refused: boolean) => ({
+      type: 'diagnostics.updated',
+      diagnostics: [{ severity: 'error', code: 'css.syntax', message: `About ${path}`, path }],
+      refused,
+    });
+    await page.route('**/api/generations/*/events', (route) =>
+      route.fulfill({
+        contentType: 'text/event-stream',
+        body:
+          event({ ...list('styles/held.css', false), seq: 1 }) +
+          event({ ...list('styles/refused.css', true), seq: 2 }) +
+          event({ type: 'session.completed', designRevisionId: 'none', changed: false, seq: 3 }),
+      }),
+    );
+    script = () => scriptedAgentModel([fauxAssistantMessage('Nothing needs to change.')]);
+    await generate('Check the design');
+    await page.waitForSelector('.studio-ai-run[data-status="completed"]');
+    const problems = page.getByRole('tab', { name: 'Problems (1)' });
+    await problems.click();
+    const text = await page.locator('.studio-diagnostics').innerText();
+    assert(text.includes('held.css') && !text.includes('refused.css'), text);
+    await page.unroute('**/api/generations/*/events');
+    // An accepted edit has its own list.
+    const before = await studio.sequence();
+    await page.getByRole('tab', { name: 'Style' }).click();
+    await page.locator('.style-theme').filter({ hasText: 'Night' }).click();
+    await studio.nextPage(before);
+    assert((await page.getByRole('tab', { name: /Problems/u }).count()) === 0, 'still listed');
+  });
+
+  await check('the Style panel opens with the looks, the suggested one marked', async () => {
     const token = () =>
       studio
         .preview()
@@ -997,28 +1032,22 @@ try {
           getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
         );
     await page.getByRole('tab', { name: 'Style' }).click();
-    const card = page.locator('.style-dna');
-    assert((await card.innerText()).includes('Long reads'), await card.innerText());
-    const directions = card.locator('.style-directions button');
-    assert((await directions.count()) === 3, `directions: ${String(await directions.count())}`);
-    const paper = directions.filter({ hasText: 'Paper' });
-    assert((await paper.innerText()).includes('Suggested'), await paper.innerText());
+    const looks = page.locator('.style-theme');
+    assert((await looks.count()) === 5, `looks: ${String(await looks.count())}`);
+    const suggested = looks.filter({ hasText: 'Suggested' });
+    assert((await suggested.innerText()).includes('Paper'), await suggested.innerText());
+    // What few writers need stays closed, and there is nothing on problems without one.
+    assert(!(await page.locator('.reference').isVisible()), 'More is open');
+    assert((await page.getByRole('tab', { name: /Problems/u }).count()) === 0, 'a Problems tab');
     let before = await studio.sequence();
-    await paper.click();
+    await suggested.click();
     await studio.nextPage(before);
     assert((await token()) === '#fbf8f3', `suggested: ${await token()}`);
-    assert(
-      (await paper.getAttribute('aria-pressed')) === 'true',
-      'the suggestion is not shown as applied',
-    );
+    assert((await suggested.getAttribute('aria-pressed')) === 'true', 'not shown as applied');
     before = await studio.sequence();
-    await directions.filter({ hasText: 'Night' }).click();
+    await looks.filter({ hasText: 'Classic' }).click();
     await studio.nextPage(before);
-    assert((await token()) === '#16181d', `night: ${await token()}`);
-    before = await studio.sequence();
-    await card.getByRole('button', { name: 'Default look' }).click();
-    await studio.nextPage(before);
-    assert((await token()) === '#ffffff', `default: ${await token()}`);
+    assert((await token()) === '#ffffff', `classic: ${await token()}`);
   });
 
   await check('a knob the AI added moves its token in the preview', async () => {
@@ -1029,6 +1058,7 @@ try {
           getComputedStyle(document.documentElement).getPropertyValue('--masthead-size').trim(),
         );
     await page.getByRole('tab', { name: 'Style' }).click();
+    await page.locator('.style-more > summary').click();
     const slider = page.getByRole('slider', { name: 'Masthead size' });
     assert((await slider.inputValue()) === '3.6', `knob at ${await slider.inputValue()}`);
     assert((await size()) === '3.6rem', `token ${await size()}`);
@@ -1242,7 +1272,7 @@ try {
     await page.getByRole('tab', { name: 'Style' }).click();
   });
 
-  await check('Shuffle all and the dice change the look', async () => {
+  await check('Shuffle changes the look', async () => {
     const look = () =>
       studio.preview().evaluate(() => {
         const root = getComputedStyle(document.documentElement);
@@ -1251,19 +1281,11 @@ try {
           .join(' | ');
       });
     const start = await look();
-    let before = await studio.sequence();
-    await page.getByRole('button', { name: 'Shuffle all' }).click();
+    const before = await studio.sequence();
+    await page.getByRole('button', { name: 'Shuffle' }).click();
     await studio.nextPage(before);
     const shuffled = await look();
     assert(shuffled !== start, `shuffle kept ${shuffled}`);
-    before = await studio.sequence();
-    await page.getByRole('button', { name: 'Random typeface' }).click();
-    await studio.nextPage(before);
-    const rolled = await look();
-    assert(
-      rolled.split(' | ')[2] !== shuffled.split(' | ')[2],
-      `typeface kept: ${rolled.split(' | ')[2] ?? ''}`,
-    );
   });
 
   /** Sets the accent to the page background in the Style panel: links that cannot be seen. */
@@ -1311,7 +1333,7 @@ try {
     await studio.nextPage(before);
     const ratio = await linkContrast();
     assert(ratio >= 3, `link contrast after the fix: ${ratio.toFixed(2)}`);
-    await page.waitForSelector('.studio-panel:not([hidden]) .readability-ok', { timeout: 10_000 });
+    await readability.waitFor({ state: 'detached', timeout: 10_000 });
     // A size in a rule needs judgment: Source or the AI, no fix.
     await studio.append('\n.tiny-note { font-size: 9px; }');
     await page.getByRole('tab', { name: 'Style' }).click();
@@ -1544,6 +1566,12 @@ try {
     await barSays('page');
     assert((await bar.getByRole('button', { name: 'Preview a fix' }).count()) === 0, 'has a fix');
     await bar.getByRole('button', { name: 'Ask AI' }).click();
+    // The prompt is filled on the render after the tab opens.
+    await fit.page.waitForFunction(
+      () => document.querySelector<HTMLTextAreaElement>('#ai-prompt')?.value !== '',
+      undefined,
+      { timeout: 5000 },
+    );
     const prompt = await fit.page.getByLabel('Describe the design you want').inputValue();
     assert(
       /390px wide screen, the post \/blog\/[\w-]+\/ is \d[\d,]*px wider/u.test(prompt) &&
@@ -1649,6 +1677,7 @@ main{max-width:720px;margin:auto;padding:40px}a{color:${link}}b{display:inline-b
     const note = (request: { url: () => string }) => requests.push(request.url());
     reference.page.on('request', note);
     const before = [await reference.sequence(), await tokens()].join();
+    await reference.page.locator('.style-more > summary').click();
     await input.setInputFiles(png(paper));
     await found('Links', PALETTES.paper.link).waitFor({ state: 'attached' });
     await found('Background', PALETTES.paper.ground).waitFor({ state: 'attached' });
@@ -1683,8 +1712,12 @@ main{max-width:720px;margin:auto;padding:40px}a{color:${link}}b{display:inline-b
   });
 
   await check('a picture can be pasted or dropped, and another color picked', async () => {
+    // A pasted picture opens the section it is read in.
+    await reference.page.locator('.style-more > summary').click();
+    assert(!(await section.isVisible()), 'More did not close');
     await hand('paste', night);
     await found('Links', PALETTES.night.link).waitFor({ state: 'attached' });
+    await section.waitFor();
     await hand('drop', yellow);
     await found('Links', PALETTES.yellow.link).waitFor({ state: 'attached' });
     const says = await section.innerText();
@@ -1709,7 +1742,7 @@ main{max-width:720px;margin:auto;padding:40px}a{color:${link}}b{display:inline-b
       mimeType: 'image/svg+xml',
       buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
     });
-    assert((await status.innerText()).includes('Choose a PNG'), await status.innerText());
+    await status.filter({ hasText: 'Choose a PNG' }).waitFor();
     await input.setInputFiles(png(Buffer.from('not a picture')));
     await status.filter({ hasText: 'could not be read' }).waitFor();
     await reference.page.getByRole('tab', { name: 'Source' }).click();

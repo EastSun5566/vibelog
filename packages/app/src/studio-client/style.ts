@@ -5,14 +5,11 @@
 
 import {
   blogDnaValues,
-  DEFAULT_CONTENT_WIDTH,
-  directionValues,
   FONTS,
   NEUTRALS,
   PREVIOUS_FONT_STACKS,
   THEMES,
   writeRootTokens,
-  type BlogDirection,
   type BlogDna,
   type FontKey,
   type Mode,
@@ -21,7 +18,6 @@ import {
 } from '@vibelog/core/style';
 
 export {
-  blogDirections,
   FONTS,
   fromHex,
   knobValue,
@@ -34,15 +30,7 @@ export {
   toHex,
   writeKnob,
 } from '@vibelog/core/style';
-export type {
-  BlogDirection,
-  BlogDna,
-  DesignKnob,
-  FontKey,
-  Mode,
-  Rgb,
-  Theme,
-} from '@vibelog/core/style';
+export type { BlogDna, DesignKnob, FontKey, Mode, Rgb, Theme } from '@vibelog/core/style';
 
 /** The properties the panel reads and writes; the default design declares all of them. */
 type Property =
@@ -132,22 +120,10 @@ export function writeStyle(css: string, changes: Values): string {
 
 export const applyTheme = (css: string, theme: Theme) => writeStyle(css, theme.values);
 
-/** The look a blog's notes suggest (ADR-036), and the default one to go back to. */
-const DEFAULT_LOOK: RootValues = {
-  ...THEMES[0]?.values,
-  '--content-width': DEFAULT_CONTENT_WIDTH,
-};
-export const applyDefaultLook = (css: string) => writeStyle(css, DEFAULT_LOOK);
 const hasValues = (style: StyleState, look: RootValues) =>
   Object.entries(look).every(([name, value]) => sameColor(style.values[name as Property], value));
-/** Whether the stylesheet has the suggested look (`dna`) or, without one, the default look. */
-export const hasLook = (style: StyleState, dna?: BlogDna) =>
-  hasValues(style, dna ? blogDnaValues(dna) : DEFAULT_LOOK);
-/** A starting direction (ADR-037): its theme at its column width. */
-export const applyDirection = (css: string, direction: BlogDirection) =>
-  writeStyle(css, directionValues(direction));
-export const hasDirection = (style: StyleState, direction: BlogDirection) =>
-  hasValues(style, directionValues(direction));
+/** The look the blog's notes suggest (ADR-036): its theme, and a column width for the content. */
+export const applySuggested = (css: string, dna: BlogDna) => writeStyle(css, blogDnaValues(dna));
 export const applyMode = (css: string, mode: Mode) => writeStyle(css, NEUTRALS[mode]);
 export const applyFont = (css: string, font: FontKey) =>
   writeStyle(css, { '--font-body': FONTS[font].stack });
@@ -179,7 +155,7 @@ export function tokenContrast(css: string, token: string, against: string): numb
 }
 
 /**
- * Dice and Shuffle (ADR-037) draw only from curated values. A random accent must reach this
+ * Shuffle (ADR-037) draws only from curated values. A random accent must reach this
  * contrast on the page background, which is stricter than the panel's warning at 3, so a link in
  * a random look always reads as one.
  */
@@ -194,46 +170,11 @@ function pick<T>(items: readonly T[], random: Random): T | undefined {
   return items[Math.min(items.length - 1, Math.floor(random() * items.length))];
 }
 
-/** Another curated theme; its own accent and typeface come with it. */
-export function rollTheme(css: string, random: Random = Math.random): string {
-  const style = readStyle(css);
-  if (!style) return css;
-  const theme = pick(
-    THEMES.filter((item) => item.key !== style.theme),
-    random,
-  );
-  return theme ? applyTheme(css, theme) : css;
-}
-
-/** Another curated accent that reads well on the current background. */
-export function rollAccent(css: string, random: Random = Math.random): string {
-  const style = readStyle(css);
-  if (!style) return css;
-  const accent = pick(
-    safeAccents(style.values['--background'] ?? '').filter(
-      (item) => !sameColor(item.value, style.accent),
-    ),
-    random,
-  );
-  return accent ? applyAccent(css, accent.value) : css;
-}
-
-/** Another of the three typefaces. */
-export function rollFont(css: string, random: Random = Math.random): string {
-  const style = readStyle(css);
-  if (!style) return css;
-  const font = pick(
-    (Object.keys(FONTS) as FontKey[]).filter((key) => key !== style.font),
-    random,
-  );
-  return font ? applyFont(css, font) : css;
-}
-
 /**
  * A random look: any curated theme, with any accent that reads well on it and any typeface, other
  * than the current one. The column width and every other value are kept.
  */
-export function shuffleAll(css: string, random: Random = Math.random): string {
+export function shuffle(css: string, random: Random = Math.random): string {
   const style = readStyle(css);
   if (!style) return css;
   const looks = THEMES.flatMap((theme) =>

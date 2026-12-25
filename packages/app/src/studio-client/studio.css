@@ -430,32 +430,10 @@ button[aria-current='true'] {
   flex-wrap: wrap;
   gap: 8px;
 }
-.style-dna {
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-.style-dna ul {
-  margin: 0 0 10px;
-  padding-inline-start: 18px;
-  font-size: 13px;
-}
-.style-dna-actions {
+.style-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-.style-dna-actions [aria-pressed='true'] {
-  border-color: var(--accent);
-}
-/* Dice and Shuffle (ADR-037): random picks from the curated, readable values. */
-.style-shuffle {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 12px;
 }
 .style-heading {
   display: flex;
@@ -467,34 +445,14 @@ button[aria-current='true'] {
 .style-heading h3 {
   margin: 0;
 }
-.style-die {
+.style-heading button {
   min-height: 28px;
-  padding: 2px 8px;
-  line-height: 1;
-}
-.style-directions {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 8px;
-  margin-block-end: 10px;
-}
-.style-directions button {
-  display: grid;
-  gap: 2px;
-  padding: 8px 10px;
-  text-align: start;
-}
-.style-directions button span {
-  color: var(--muted);
-  font-size: 12px;
-}
-.style-directions [aria-pressed='true'] {
-  border-color: var(--accent);
-  outline: 1px solid var(--accent);
+  padding: 2px 10px;
+  font-size: 13px;
 }
 .style-themes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 8px;
 }
 .style-theme {
@@ -508,6 +466,12 @@ button[aria-current='true'] {
 .style-theme[aria-pressed='true'] {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.style-theme small {
+  margin-inline-start: auto;
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  opacity: 0.8;
 }
 .style-theme-accent {
   flex: none;
@@ -578,6 +542,19 @@ button[aria-current='true'] {
   margin: 8px 0 0;
   color: var(--warn);
   font-size: 12px;
+}
+/* What few writers need stays closed (ADR-045). */
+.style-more {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--line);
+}
+.style-more > summary {
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.style-more > section {
+  margin-block-start: 16px;
 }
 /* Colors from a screenshot (ADR-043) */
 .reference {
@@ -840,16 +817,6 @@ button[aria-current='true'] {
 }
 
 /* Readability (ADR-040) */
-.readability-ok {
-  flex-shrink: 0;
-  margin: 16px 16px 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-.readability-ok::before {
-  content: '✓ ';
-  color: #1a7f37;
-}
 .readability {
   flex-shrink: 0;
   display: grid;

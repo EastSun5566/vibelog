@@ -3,23 +3,16 @@ import { checkDesignTokens, DESIGN_TOKENS, readRootTokens } from '@vibelog/core'
 import { describe, expect, it } from 'vitest';
 import {
   applyAccent,
-  applyDefaultLook,
-  applyDirection,
   applyFont,
   applyMode,
+  applySuggested,
   applyTheme,
-  blogDirections,
   contrast,
   FONTS,
-  hasDirection,
-  hasLook,
   readStyle,
   REQUIRED_TOKENS,
-  rollAccent,
-  rollFont,
-  rollTheme,
   safeAccents,
-  shuffleAll,
+  shuffle,
   stylesheetOf,
   THEMES,
   writeStyle,
@@ -154,45 +147,21 @@ describe('the token contract', () => {
     },
   );
 
-  it("applies the look a blog's notes suggest, and goes back to the default", () => {
-    const dna = {
-      basis: 'long' as const,
-      theme: 'paper',
-      contentWidth: '52rem',
-      notes: [{ saw: 'Long reads', chose: 'a serif font' }],
-    };
-    const [direction] = blogDirections(dna);
-    if (!direction) throw new Error('No direction');
-    const suggested = applyDirection(defaultCss, direction);
-    const style = readStyle(suggested);
-    expect(style && hasDirection(style, direction)).toBe(true);
+  it("applies the look a blog's notes suggest, with its column width", () => {
+    const style = readStyle(
+      applySuggested(defaultCss, {
+        basis: 'long',
+        theme: 'paper',
+        contentWidth: '52rem',
+        notes: [{ saw: 'Long reads', chose: 'a serif font' }],
+      }),
+    );
     expect(style?.theme).toBe('paper');
     expect(style?.values['--content-width']).toBe('52rem');
-    expect(style && hasLook(style, dna)).toBe(true);
-    expect(style && hasLook(style)).toBe(false);
-    const back = readStyle(applyDefaultLook(suggested));
-    expect(back && hasLook(back)).toBe(true);
-    expect(applyDefaultLook(suggested)).toBe(defaultCss);
-  });
-
-  it('offers three directions and shows which one the stylesheet has', () => {
-    const directions = blogDirections({
-      basis: 'code',
-      theme: 'classic',
-      contentWidth: '52rem',
-      notes: [{ saw: 'Code in most posts', chose: 'a wider column' }],
-    });
-    for (const direction of directions) {
-      const style = readStyle(applyDirection(defaultCss, direction));
-      expect(directions.map((item) => (style ? hasDirection(style, item) : false))).toEqual(
-        directions.map((item) => item === direction),
-      );
-      expect(style?.values['--content-width']).toBe('52rem');
-    }
   });
 });
 
-describe('dice and Shuffle all (ADR-037)', () => {
+describe('Shuffle (ADR-037)', () => {
   /** A seeded generator, so every run draws the same sequence. */
   const seeded = (seed: number) => () => {
     seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -211,32 +180,12 @@ describe('dice and Shuffle all (ADR-037)', () => {
     expect(safeAccents('#ffffff').map((accent) => accent.name)).not.toContain('Sky');
   });
 
-  it('rolls a different value each time, and nothing else', () => {
-    const random = seeded(7);
-    let css = wide;
-    for (let roll = 0; roll < 40; roll += 1) {
-      const before = readStyle(css);
-      const theme = rollTheme(css, random);
-      expect(readStyle(theme)?.theme).not.toBe(before?.theme);
-      const font = rollFont(theme, random);
-      expect(readStyle(font)?.font).not.toBe(readStyle(theme)?.font);
-      const accent = rollAccent(font, random);
-      const after = readStyle(accent);
-      expect(after?.accent).not.toBe(readStyle(font)?.accent);
-      expect(
-        contrast(after?.accent ?? '', after?.values['--background'] ?? '') ?? 0,
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(after?.values['--content-width']).toBe('52rem');
-      css = accent;
-    }
-  });
-
   it('shuffles to a readable look other than the current one, keeping the width', () => {
     const random = seeded(42);
     let css = wide;
     const seen = new Set<string>();
-    for (let shuffle = 0; shuffle < 60; shuffle += 1) {
-      const next = shuffleAll(css, random);
+    for (let round = 0; round < 60; round += 1) {
+      const next = shuffle(css, random);
       const before = readStyle(css);
       const after = readStyle(next);
       expect(next).not.toBe(css);

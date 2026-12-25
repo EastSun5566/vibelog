@@ -73,6 +73,7 @@ export function ReferenceCard({
   accent,
   active,
   onApply,
+  onOpen,
 }: {
   css: string;
   /** The design's link color. */
@@ -80,6 +81,8 @@ export function ReferenceCard({
   /** Whether a picture pasted anywhere is for this section. */
   active: boolean;
   onApply: (css: string) => void;
+  /** A picture came: show the section. */
+  onOpen: () => void;
 }) {
   const [read, setRead] = useState<Read | null>(null);
   const [message, setMessage] = useState('');
@@ -88,32 +91,36 @@ export function ReferenceCard({
   const accentRef = useRef(accent);
   accentRef.current = accent;
 
-  const open = useCallback(async (file: Blob) => {
-    const turn = (latest.current += 1);
-    setMessage('Reading…');
-    const result = await readPicture(file);
-    // Another picture came, or this one was cleared, while it was decoded.
-    if (turn !== latest.current) return;
-    if ('problem' in result) {
-      setMessage(result.problem);
-      return;
-    }
-    const backgrounds = readBackgrounds(result.pixels);
-    const [background] = backgrounds;
-    if (background === undefined) {
+  const open = useCallback(
+    async (file: Blob) => {
+      const turn = (latest.current += 1);
+      setMessage('Reading…');
+      onOpen();
+      const result = await readPicture(file);
+      // Another picture came, or this one was cleared, while it was decoded.
+      if (turn !== latest.current) return;
+      if ('problem' in result) {
+        setMessage(result.problem);
+        return;
+      }
+      const backgrounds = readBackgrounds(result.pixels);
+      const [background] = backgrounds;
+      if (background === undefined) {
+        setMessage(
+          'No clear background color was found. A screenshot of a page works better than a photo.',
+        );
+        return;
+      }
+      const next = readOn(result.pixels, backgrounds, background, accentRef.current);
+      setRead(next);
       setMessage(
-        'No clear background color was found. A screenshot of a page works better than a photo.',
+        next.page.accents.length
+          ? 'Colors found.'
+          : 'No link color was found, so the current one is kept. A PNG that shows a link works best.',
       );
-      return;
-    }
-    const next = readOn(result.pixels, backgrounds, background, accentRef.current);
-    setRead(next);
-    setMessage(
-      next.page.accents.length
-        ? 'Colors found.'
-        : 'No link color was found, so the current one is kept. A PNG that shows a link works best.',
-    );
-  }, []);
+    },
+    [onOpen],
+  );
 
   useEffect(() => {
     if (!active) return undefined;
@@ -226,7 +233,7 @@ export function ReferenceCard({
       <p className="reference-status" role="status">
         {message}
       </p>
-      <div className="style-dna-actions">
+      <div className="style-actions">
         {read ? (
           <>
             <button

@@ -63,7 +63,7 @@ export function applyFixes(css: string, issues: readonly ReadabilityIssue[]): st
 }
 
 /**
- * The readability card at the top of the Style panel: what the design's CSS gets wrong for
+ * The readability card at the top of the Style panel, only when there is a problem: what the design's CSS gets wrong for
  * reading, with a one-click fix where the fix is a token value, and Source or the AI otherwise.
  */
 export function ReadabilityCard({
@@ -86,13 +86,7 @@ export function ReadabilityCard({
   /** Puts a request in the AI panel; absent when the AI is off. */
   onAsk?: (prompt: string) => void;
 }) {
-  if (!report) return null;
-  if (!report.issues.length)
-    return (
-      <p className="readability-ok" role="status">
-        Readable: no problems found.
-      </p>
-    );
+  if (!report?.issues.length) return null;
   const fixable = report.issues.filter(
     (issue) => issue.fix && issue.path === stylesheet && css !== undefined,
   );

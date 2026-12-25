@@ -643,7 +643,7 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   existing preview shows its cards with the blog title only until its next rebuild; Undo in the
   Studio discards all unsaved changes rather than the last roll.
 - **Amended by ADR-044**: the preview page no longer offers the three looks, and a claim no longer
-  carries one.
+  carries one. ADR-045 replaces the Studio's directions, dice and "Default look".
 
 ## ADR-038: Next steps and knobs from each AI run
 
@@ -919,3 +919,25 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
     previous version keeps working during a deploy. A later migration drops them.
 - **Limits**: a visitor no longer sees before claiming that the look can change; whether that costs
   claims was not measured. A pick made just before the deploy is ignored.
+
+## ADR-045: A quieter Style panel
+
+- **Context**: each feature since ADR-036 added its own section or button. The Style panel had
+  seven sections and four random buttons; Paper, Classic and Night appeared both as "Starting
+  directions" and as "Theme"; and two places said that nothing was wrong ("Readable: no problems
+  found", "Diagnostics (0)").
+- **Decision**: show what most writers change, and say something only when there is something to say.
+  - **Look** is the five curated themes, once. The one the notes suggest (ADR-036) is marked
+    "Suggested" and brings its column width; the others keep the width. It replaces the starting
+    directions, "Default look" (Classic is the default) and Theme.
+  - One **Shuffle** button replaces "Shuffle all" and the three dice.
+  - Accent color, Typeface and Background stay. **More**, closed at first, holds the sliders an AI
+    run adds (ADR-038) and colors from a screenshot (ADR-043). Pasting a picture opens it.
+  - The readability card shows only problems (ADR-040). Diagnostics is now "Problems", a tab that
+    is there while there are some. What was wrong with a change the AI tried and the checks refused
+    is not listed: the design never had it. An error in the design as it is, found by the AI's
+    `validate`, is listed.
+  - `blogDirections`, `applyDirection`, `directionValues` and `themeTraits` leave `@vibelog/core`.
+    No published version had them.
+- **Limits**: the sliders and the screenshot are harder to find; this was not tested with writers.
+  The panel no longer says why a look is suggested.

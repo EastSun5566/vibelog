@@ -291,7 +291,8 @@ export function AiPanel(props: AiPanelProps) {
             );
             break;
           case 'diagnostics.updated':
-            onDiagnostics(event.diagnostics);
+            // What was wrong with a refused change is for the AI: the design never had it.
+            if (!event.refused) onDiagnostics(event.diagnostics);
             break;
           case 'preview.updated':
             void refresh().catch(() => undefined);
