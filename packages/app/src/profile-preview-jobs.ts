@@ -27,7 +27,6 @@ import {
   type ProfilePreviewRecord,
   type ProfilePreviewStore,
   guessLanguage,
-  SAMPLE_POST_COUNT,
   subdomainOrigin,
 } from './profile-preview.js';
 
@@ -135,11 +134,6 @@ export class ProfilePreviewExecutor implements OperationExecutor {
       title: site.title,
       author: summary.author.name,
       contentProfile: summary.contentProfile,
-      samplePosts: summary.posts
-        .filter((post) => post.included)
-        .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
-        .slice(0, SAMPLE_POST_COUNT)
-        .map((post) => ({ title: post.title, publishedAt: post.publishedAt })),
     };
   }
 

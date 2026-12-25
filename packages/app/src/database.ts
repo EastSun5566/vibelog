@@ -48,8 +48,6 @@ export interface BlogRecord {
   lastSyncedAt: string | null;
   /** When the writer proved they own the HackMD account; null for older blogs. */
   hackmdVerifiedAt?: string | null;
-  /** The theme key of the starting look picked on vibelog.org/@name (ADR-037). */
-  startingLook?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -452,22 +450,11 @@ export class AppDatabase {
     language = 'en',
     /** The writer proved they own the HackMD account, so the blog starts verified. */
     verified = false,
-    /** The theme key of the starting look picked on the preview page (ADR-037). */
-    startingLook: string | null = null,
   ): Promise<{ blog: BlogRecord; operation: OperationRecord }> {
     const id = randomUUID();
     const op = newOperation(userId, id, 'sync', { intent: 'content', excludedSlugs: [] });
     try {
-      return await this.insertBlog(
-        userId,
-        id,
-        username,
-        hackmdUsername,
-        language,
-        op,
-        verified,
-        startingLook,
-      );
+      return await this.insertBlog(userId, id, username, hackmdUsername, language, op, verified);
     } catch (error) {
       if (violates(error, 'blogs_verified_hackmd_unique')) throw new HackmdAlreadyClaimedError();
       throw error;
@@ -481,7 +468,6 @@ export class AppDatabase {
     language: string,
     op: ReturnType<typeof newOperation>,
     verified: boolean,
-    startingLook: string | null,
   ): Promise<{ blog: BlogRecord; operation: OperationRecord }> {
     return this.db.transaction(async (tx) => {
       // Share the agent admission lock while allowing existing operations' foreign-key checks.
@@ -505,7 +491,6 @@ export class AppDatabase {
           language,
           state: 'syncing',
           hackmdVerifiedAt: verified ? new Date() : null,
-          startingLook,
         })
         .onConflictDoNothing({ target: schema.blogs.username })
         .returning();
