@@ -984,7 +984,7 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   - **Errors** are a page when the request accepts `text/html` and is not under `/api/`; everything
     else keeps the JSON error. On a published blog a missing address answers with the release's own
     `404.html`, still with status 404. Elsewhere it is a small page with one link and no script;
-    on blog addresses its policy allows only the application's stylesheet and icon.
+    on blog addresses its policy allows only the application's stylesheet, font and icon.
   - **Sign-in**: the page after asking for a link names the address and can send the link again.
     The address is kept for 10 minutes in an HttpOnly cookie for `/auth`, not in the URL. Asking
     again within the limits (one a minute, three an hour) stays on the page and says so.

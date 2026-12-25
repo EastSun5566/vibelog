@@ -384,6 +384,8 @@ export function createApp(options: CreateAppOptions) {
   for (const font of ['newsreader-latin-wght-normal.woff2', 'newsreader-latin-wght-italic.woff2']) {
     app.get(`/assets/fonts/${font}`, async (c) => {
       c.header('Content-Type', 'font/woff2');
+      // Error pages on blog addresses use it too, and browsers ask for this for a font elsewhere.
+      c.header('Access-Control-Allow-Origin', '*');
       c.header('Cache-Control', 'public, max-age=604800');
       return c.body(
         new Uint8Array(await readFile(new URL(`../dist/assets/fonts/${font}`, import.meta.url))),

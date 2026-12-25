@@ -184,6 +184,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
     });
     expect(nobody.status).toBe(404);
     expect(nobody.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect(nobody.headers.get('content-security-policy')).toContain(`font-src ${config.appOrigin}`);
     const text = await nobody.text();
     expect(text).toContain('There is no blog here yet');
     expect(text).toContain(`href="${config.appOrigin}/dashboard"`);
