@@ -78,7 +78,7 @@ try {
   await page.getByLabel('Blog language').selectOption('en');
   await page.getByRole('button', { name: 'Verify and create a draft' }).click();
   await page.waitForURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
-  const publish = page.getByRole('button', { name: 'Publish first release' });
+  const publish = page.getByRole('button', { name: 'Publish', exact: true });
   await publish.waitFor({ timeout: 120_000 });
   await eventually(() => publish.isEnabled(), 'the publish button');
   await publish.click();

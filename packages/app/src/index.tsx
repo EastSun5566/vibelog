@@ -31,7 +31,7 @@ import {
 import { createArtifactZip } from './artifact-export.js';
 import { findArtifactObject } from './artifact-serving.js';
 import { createAuth, emailRateLimitKey, readSession, type AppVariables } from './auth.js';
-import { blogIdentitySchema, blogLanguageSchema } from './blog-sync.js';
+import { blogIdentitySchema, blogLanguageSchema, syncOperationIntent } from './blog-sync.js';
 import { loadAppConfig, type AppConfig } from './config.js';
 import { HackmdTokenError, hackmdTokenIdentity } from './hackmd-identity.js';
 import {
@@ -65,6 +65,7 @@ import {
 } from './profile-preview.js';
 import { operationMessage, operationProgress } from './operation-status.js';
 import { blocksRequest, maintenanceResponse } from './maintenance.js';
+import { createDraftPreviews } from './draft-preview.js';
 import type { ArtifactStore } from './ports/artifact-store.js';
 import type { TransactionalEmailSender } from './ports/transactional-email.js';
 import { editorUrlWithPreviewPath, safePreviewPath } from './preview-path.js';
@@ -327,7 +328,7 @@ export function createApp(options: CreateAppOptions) {
       : "'self'";
     c.header(
       'Content-Security-Policy',
-      `default-src 'self'; script-src ${scriptSources}; style-src 'self'; img-src ${imageSources}; connect-src ${connectSources}; frame-src ${[config.previewOrigin, c.get('frameOrigin')].filter(Boolean).join(' ')}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+      `default-src 'self'; script-src ${scriptSources}; style-src 'self'; img-src ${imageSources}; connect-src ${connectSources}; frame-src 'self' ${[config.previewOrigin, c.get('frameOrigin')].filter(Boolean).join(' ')}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
     );
   });
   app.get('/assets/client.js', async (c) => {
@@ -502,6 +503,7 @@ export function createApp(options: CreateAppOptions) {
   };
   for (const path of [
     '/dashboard',
+    '/dashboard/preview',
     '/onboarding',
     '/operations/*',
     '/actions/*',
@@ -871,6 +873,7 @@ export function createApp(options: CreateAppOptions) {
         config.agentCliVersion
           ? onboardingPrompt(config.appOrigin, config.agentCliVersion)
           : undefined,
+        deletionError(c.req.query('deleteError')),
       ),
     );
   });
@@ -903,9 +906,11 @@ export function createApp(options: CreateAppOptions) {
     // New blogs start by proving the HackMD account at /@name/edit.
     const claim = hackmdNameSchema.safeParse(c.req.query('hackmd')?.trim().replace(/^@/u, ''));
     if (!blog && claim.success) return c.redirect(`/@${encodeURIComponent(claim.data)}/edit`);
+    // The blog is being built: the page that follows it says so, and goes on by itself.
     const operation = blog ? await database.getActiveOperation(blog.id, blog.userId) : null;
+    if (operation) return c.redirect(`/operations/${operation.id}`);
     return c.html(
-      onboardingPage(c.get('session'), blog, operation, appOrigin, {
+      onboardingPage(c.get('session'), blog, appOrigin, {
         deleted: c.req.query('deleted') === '1',
         deletionError: deletionError(c.req.query('deleteError')),
       }),
@@ -931,17 +936,20 @@ export function createApp(options: CreateAppOptions) {
     assertCsrfToken(formValue(body, 'csrfToken'), c.get('session').csrfToken);
     return body;
   }
-  async function dispatchAndRedirect(
-    c: AppContext,
-    operation: OperationRecord,
-    successUrl = '/dashboard',
-  ) {
+  async function dispatchNow(operation: OperationRecord) {
     await options.dispatcher.dispatch().catch((error: unknown) => {
       console.error(
         `[operation:${operation.id}] immediate dispatch failed; outbox will retry`,
         error,
       );
     });
+  }
+  async function dispatchAndRedirect(
+    c: AppContext,
+    operation: OperationRecord,
+    successUrl = '/dashboard',
+  ) {
+    await dispatchNow(operation);
     return redirectOrJson(c, operation.id, successUrl);
   }
   async function enqueue(
@@ -1097,12 +1105,12 @@ export function createApp(options: CreateAppOptions) {
         403,
       );
   }
-  app.post('/actions/publish', async (c) => {
-    const body = await mutationBody(c);
-    const blog = await ownedBlog(c);
+  /** Queues the draft's publication, from the dashboard and from the Studio. */
+  async function startPublish(
+    blog: BlogRecord,
+    expectedLiveId: string | null,
+  ): Promise<OperationRecord> {
     assertVerifiedOwner(blog);
-    const expected = formValue(body, 'expectedLiveId') ?? '';
-    const expectedLiveId = expected === '' ? null : uuidInput.parse(expected);
     let operation: OperationRecord | null;
     try {
       operation = await database.createV3PublishOperation(blog.userId, blog.id, {
@@ -1117,6 +1125,10 @@ export function createApp(options: CreateAppOptions) {
               'state_changed',
               'Another release went live meanwhile. Refresh and try again.',
             ],
+            operation_in_progress: [
+              'operation_in_progress',
+              'VibeLog is still working on your blog. Try again in a moment.',
+            ],
           } as Record<string, [string, string]>
         )[error.code] ?? [error.code, error.message];
         throw new AppError(code, message, 409);
@@ -1125,6 +1137,13 @@ export function createApp(options: CreateAppOptions) {
     }
     if (!operation)
       throw new AppError('nothing_to_publish', 'The live site already shows this draft.', 409);
+    return operation;
+  }
+  app.post('/actions/publish', async (c) => {
+    const body = await mutationBody(c);
+    const blog = await ownedBlog(c);
+    const expected = formValue(body, 'expectedLiveId') ?? '';
+    const operation = await startPublish(blog, expected === '' ? null : uuidInput.parse(expected));
     return dispatchAndRedirect(c, operation);
   });
   app.post('/actions/releases/:id/activate', async (c) => {
@@ -1184,7 +1203,8 @@ export function createApp(options: CreateAppOptions) {
         : blog
           ? `${blog.username}.${config.appHostname}`
           : '';
-    const recoveryPath = blog ? '/dashboard' : '/onboarding';
+    // Without a blog the form is on the account page; a blog's is on the dashboard too.
+    const recoveryPath = blog ? '/dashboard' : '/account/agents';
     if (!confirmation.success || confirmation.data.toLowerCase() !== expected.toLowerCase())
       return c.redirect(`${recoveryPath}?deleteError=confirmation`, 303);
     if (kind === 'blog' && !blog) return c.redirect('/onboarding', 303);
@@ -1228,7 +1248,7 @@ export function createApp(options: CreateAppOptions) {
         `[deletion:${c.get('requestId')}] cleanup failed`,
         error instanceof Error ? error.message : 'unknown error',
       );
-      return c.redirect(`${plan ? '/dashboard' : '/onboarding'}?deleteError=cleanup`, 303);
+      return c.redirect(`${plan ? '/dashboard' : '/account/agents'}?deleteError=cleanup`, 303);
     }
   }
   app.post('/actions/blog/delete', (c) => runDeletion(c, 'blog'));
@@ -1271,6 +1291,18 @@ export function createApp(options: CreateAppOptions) {
       }),
     );
   });
+  // The dashboard's picture of the draft: a frame that ends up on the preview origin. Its own
+  // address, so the dashboard itself does not wait for the design or open a session.
+  const draftPreview = createDraftPreviews(v3.preview);
+  app.get('/dashboard/preview', async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const blog = await database.getBlogForUser(c.get('session').user.id);
+    if (!blog?.sourceArtifactId || blog.state === 'deleting') return c.body(null, 204);
+    await v3.prepare(blog);
+    const draft = await database.getV3Draft(blog.id);
+    const path = draft ? await draftPreview(blog, draft) : null;
+    return path ? c.redirect(new URL(path, config.previewOrigin).href) : c.body(null, 204);
+  });
   // The Studio, on the app origin under /studio/. It answers to the writer's session and only
   // edits their own blog; its writes are checked for this origin and JSON by the Studio itself.
   const studioUsers = new WeakMap<Request, StudioUser>();
@@ -1287,6 +1319,49 @@ export function createApp(options: CreateAppOptions) {
       store: v3.generationStore,
     },
     homeUrl: '/dashboard',
+    publishing: {
+      async read(userId, blogId) {
+        const blog = await database.getBlogForUser(userId);
+        if (blog?.id !== blogId) return null;
+        const [draft, live] = await Promise.all([
+          database.getV3Draft(blogId),
+          database.getActiveRelease(blogId),
+        ]);
+        const articlesChanged = live?.contentSnapshotId !== (draft?.contentSnapshotId ?? null);
+        return {
+          address: `${blog.username}.${appOrigin.host}`,
+          url: siteUrl(config, blog.username),
+          liveId: live?.id ?? null,
+          articles: blog.contentManifest?.filter((post) => post.included).length ?? 0,
+          articlesChanged,
+          upToDate:
+            live !== null &&
+            !articlesChanged &&
+            live.designRevisionV3Id === (draft?.designRevisionId ?? null),
+          verifyUrl: blog.hackmdVerifiedAt
+            ? null
+            : `/@${encodeURIComponent(blog.hackmdUsername)}/edit`,
+        };
+      },
+      async start(userId, blogId, expectedLiveId) {
+        const blog = await database.getBlogForUser(userId);
+        if (blog?.id !== blogId) return { error: 'Not your blog', code: 'blog_not_found' };
+        try {
+          const operation = await startPublish(blog, expectedLiveId);
+          await dispatchNow(operation);
+          return { operationId: operation.id };
+        } catch (error) {
+          if (error instanceof AppError) return { error: error.message, code: error.code };
+          throw error;
+        }
+      },
+      async status(userId, operationId) {
+        const operation = await database.getOperation(operationId, userId);
+        return operation?.type === 'publish'
+          ? { status: operation.status, message: operationMessage(operation) }
+          : null;
+      },
+    },
     blogDna: async (blogId) => {
       const blog = await database.getBlog(blogId);
       return blog?.contentProfile
@@ -1343,12 +1418,14 @@ export function createApp(options: CreateAppOptions) {
     const blog = await database.getBlog(operation.blogId);
     const previewPath = safePreviewPath(operation.payload.previewPath, config.previewOrigin);
     return c.html(
-      operationPage(
-        c.get('session'),
-        operation,
-        blog?.sourceArtifactId ? '/dashboard' : '/onboarding',
-        editorUrlWithPreviewPath(previewPath),
-      ),
+      operationPage(c.get('session'), operation, {
+        building:
+          operation.type === 'sync' &&
+          syncOperationIntent(operation.payload) === 'content' &&
+          !(await database.getActiveRelease(operation.blogId)),
+        backUrl: blog?.sourceArtifactId ? '/dashboard' : '/onboarding',
+        successUrl: editorUrlWithPreviewPath(previewPath),
+      }),
     );
   });
   app.get('/api/session', (c) =>

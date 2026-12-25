@@ -293,6 +293,15 @@ time { font-variant-numeric: tabular-nums; }
 .panel > .editor-disclosure { margin-inline: -1.25rem; margin-block-end: -1.25rem; border-block-start: 1px solid var(--border); }
 .panel .disclosure-body form { display: grid; gap: 0.8rem; }
 
+/* The draft's home page at a third of its size: laid out for a wide screen, then scaled. */
+.design-preview { position: relative; overflow: hidden; aspect-ratio: 16 / 9; border: 1px solid var(--border); border-radius: var(--radius); background: var(--soft); }
+.design-preview iframe { position: absolute; inset: 0 auto auto 0; width: 320%; height: 320%; max-width: none; border: 0; transform: scale(0.3125); transform-origin: 0 0; pointer-events: none; }
+.design-preview > a { position: absolute; inset: 0; }
+.design-preview:hover { border-color: var(--graphite); }
+
+.article-titles { display: grid; gap: 0.4rem; margin: 0; padding: 0; list-style: none; font-size: 0.92rem; }
+.article-titles li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Everything else is a quiet row that opens in place. */
 .dashboard-more { display: block; padding: 0; }
 .dashboard :is(.panel, .dashboard-more) form > .btn { justify-self: start; }
@@ -303,6 +312,7 @@ time { font-variant-numeric: tabular-nums; }
 
 [data-tab-panel][hidden] { display: none; }
 /* On the onboarding card the danger zone lines up with the card's own content. */
+.auth-shell h2 { margin: 0; font-size: 1.05rem; }
 .auth-shell .editor-disclosure.danger-zone > summary { padding-inline: 0; }
 .auth-shell .editor-disclosure.danger-zone > .disclosure-body { padding-inline: 0; }
 .deletion-actions { display: grid; gap: 1.5rem; }
@@ -351,6 +361,20 @@ time { font-variant-numeric: tabular-nums; }
 .alert[data-variant="destructive"] { border-color: #e9b4a8; background: #fdf1ee; color: #8a2416; }
 .operation-feedback { display: grid; gap: 0.38rem; color: var(--muted-foreground); font-size: 0.82rem; }
 .operation-feedback[data-state="idle"] { display: none; }
+/* A new blog being built: its steps say what is happening, the status line only what went wrong. */
+.setup-steps { display: grid; gap: 0.7rem; margin: 0; padding: 0; list-style: none; }
+.setup-steps li { display: flex; align-items: center; gap: 0.65rem; color: var(--muted-foreground); }
+.setup-steps li::before { content: ""; flex: none; display: grid; place-items: center; width: 1.2rem; height: 1.2rem; border: 2px solid var(--input); border-radius: 50%; font-size: 0.75rem; font-weight: 700; line-height: 1; }
+.setup-steps li[data-state="done"] { color: var(--foreground); }
+.setup-steps li[data-state="done"]::before { content: "✓"; border-color: #1f6b33; background: #1f6b33; color: #fff; }
+.setup-steps li[data-state="current"] { color: var(--foreground); font-weight: 600; }
+.setup-steps li[data-state="current"]::before { border-color: var(--vermilion); border-inline-end-color: transparent; animation: operation-spin 0.75s linear infinite; }
+.setup-steps:has(~ .operation-feedback[data-state="failed"]) li[data-state="current"]::before { border-color: var(--destructive); animation: none; }
+.setup-steps ~ .operation-feedback:not([data-state="failed"]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.operation-next { margin: 0; }
+.operation-retry { display: none; }
+.operation-feedback[data-state="failed"] ~ .operation-retry { display: inline-flex; }
+.operation-feedback[data-state="failed"] ~ .operation-next { display: none; }
 .operation-status-row { display: flex; align-items: center; gap: 0.5rem; }
 .operation-indicator { flex: 0 0 auto; width: 0.8rem; height: 0.8rem; border: 2px solid currentColor; border-radius: 50%; }
 .operation-feedback:is([data-state="queued"], [data-state="running"]) .operation-indicator { border-color: var(--foreground); border-inline-end-color: transparent; animation: operation-spin 0.75s linear infinite; }
@@ -404,5 +428,5 @@ time { font-variant-numeric: tabular-nums; }
   /* basecoat expands <details> by transitioning this pseudo-element. Kept apart from the list above:
      a browser without ::details-content would otherwise drop the whole rule. */
   ::details-content { transition-duration: 0.01ms !important; }
-  .operation-feedback .operation-indicator { animation: none !important; }
+  .operation-feedback .operation-indicator, .setup-steps li::before { animation: none !important; }
 }

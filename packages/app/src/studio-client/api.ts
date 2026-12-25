@@ -29,6 +29,17 @@ export interface ChangesResponse {
   session: PreviewSessionView;
 }
 
+/** What publishing would do; the server's `StudioPublication`. */
+export interface Publication {
+  address: string;
+  url: string;
+  liveId: string | null;
+  articles: number;
+  articlesChanged: boolean;
+  upToDate: boolean;
+  verifyUrl: string | null;
+}
+
 async function request<T>(path: string, init: RequestInit = {}, accept: number[] = []): Promise<T> {
   const response = await fetch(new URL(path, document.baseURI), {
     ...init,
@@ -87,6 +98,14 @@ export const api = {
       discard,
       ...(scope ? { scope } : {}),
     }),
+  publication: (blogId: string) =>
+    request<{ publication: Publication }>(`api/blogs/${blogId}/publication`),
+  publish: (blogId: string, expectedLiveId: string | null) =>
+    post<{ operationId: string }>(`api/blogs/${blogId}/publication`, { expectedLiveId }),
+  publishStatus: (operationId: string) =>
+    request<{ status: 'queued' | 'running' | 'succeeded' | 'failed'; message: string }>(
+      `api/publications/${operationId}`,
+    ),
   generation: (id: string) => request<{ generation: Generation }>(`api/generations/${id}`),
   cancel: (id: string) => post<{ generation: Generation }>(`api/generations/${id}/cancel`, {}),
   accept: (id: string) => post<{ generation: Generation }>(`api/generations/${id}/accept`, {}),

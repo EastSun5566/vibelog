@@ -1,5 +1,5 @@
 import type { AppSession } from '../auth.js';
-import { agentPromptEntry, document } from '../views.js';
+import { agentPromptEntry, DeletionForms, document, type DeletionError } from '../views.js';
 import type { AgentAuthorization } from './repository.js';
 
 const AUTHORIZATION_COPY: Record<
@@ -100,14 +100,18 @@ export function grantsPage(
   session: AppSession,
   grants: { id: string; expiresAt: Date; createdAt: Date; canPublish: boolean }[],
   prompt?: string,
+  deletionError?: DeletionError,
 ) {
   return document(
-    'Agent access',
+    'Account',
     <section class="auth-shell card">
       <header>
-        <h1>Agent access</h1>
+        <h1>Account</h1>
+        <p>{session.user.email}</p>
       </header>
       <section class="stack">
+        <h2>Agent access</h2>
+        <p class="muted">Coding agents you allowed to work on your blog.</p>
         {grants.length ? (
           <ul class="grant-list">
             {grants.map((grant) => (
@@ -145,6 +149,14 @@ export function grantsPage(
           <p class="muted">No active authorizations.</p>
         )}
         {prompt ? agentPromptEntry(prompt, 'page') : null}
+        <details class="editor-disclosure danger-zone" open={Boolean(deletionError)}>
+          <summary>
+            <span>Delete account</span>
+          </summary>
+          <div class="disclosure-body">
+            <DeletionForms session={session} error={deletionError} />
+          </div>
+        </details>
         <a href="/dashboard">Return to dashboard</a>
       </section>
     </section>,

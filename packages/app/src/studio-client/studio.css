@@ -1,10 +1,14 @@
 :root {
   color-scheme: light;
-  --ink: #1d1d1f;
-  --muted: #6e6e73;
-  --line: #d9d9de;
-  --panel: #f6f6f8;
-  --accent: #2f5bea;
+  /* The application's paper, ink and vermilion (styles/app.css). */
+  --ink: #1f1d1a;
+  --muted: #6b655c;
+  --line: #e4ddd2;
+  --panel: #fbf8f3;
+  --soft: #f1eadf;
+  --accent: #b4380a;
+  --tint: #fdf3ec;
+  --publish: #c2410c;
   --danger: #b42318;
   --warn: #9a6700;
   font:
@@ -33,14 +37,32 @@ button:disabled {
   cursor: default;
 }
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--ink);
+  border-color: var(--ink);
   color: #fff;
+}
+button.publish {
+  background: var(--publish);
+  border-color: var(--publish);
+  color: #fff;
+  font-weight: 600;
+}
+a.button {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  text-decoration: none;
+}
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 button[aria-pressed='true'],
 button[aria-selected='true'],
 button[aria-current='true'] {
-  background: #e8edfd;
+  background: var(--tint);
   border-color: var(--accent);
 }
 .studio-loading {
@@ -51,7 +73,7 @@ button[aria-current='true'] {
   display: grid;
   grid-template-columns: minmax(360px, 42%) 1fr;
   grid-template-rows: auto 1fr;
-  height: 100vh;
+  height: 100dvh;
 }
 .studio-bar {
   grid-column: 1 / -1;
@@ -83,6 +105,36 @@ button[aria-current='true'] {
 .studio-spacer {
   flex: 1;
 }
+/* Short forms and the sheet's handle are for phones only. */
+.narrow,
+.studio-sheet-toggle {
+  display: none;
+}
+.studio-publish {
+  width: min(400px, calc(100vw - 24px));
+  margin: 56px 12px auto auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: inherit;
+  box-shadow: 0 12px 32px rgb(31 29 26 / 18%);
+}
+.studio-publish::backdrop {
+  background: rgb(31 29 26 / 25%);
+}
+.studio-publish h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+.studio-publish p {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+.studio-publish-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .studio-side {
   display: flex;
   flex-direction: column;
@@ -96,6 +148,18 @@ button[aria-current='true'] {
   padding: 8px;
   border-bottom: 1px solid var(--line);
 }
+/* The code is for the few who want it: last, and quieter. */
+.studio-tabs [data-panel='source'] {
+  margin-inline-start: auto;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+.studio-tabs [data-panel='source'][aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--tint);
+  color: inherit;
+}
 .studio-panel {
   flex: 1;
   min-height: 0;
@@ -107,16 +171,34 @@ button[aria-current='true'] {
   display: none;
 }
 .studio-files {
-  list-style: none;
-  margin: 0;
-  padding: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
 }
-.studio-files button {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+.studio-files p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.studio-files label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.studio-files select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font:
+    12px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
 }
 .studio-editor {
   flex: 1;
@@ -180,7 +262,7 @@ button[aria-current='true'] {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 999px;
-  background: #e9e9ee;
+  background: var(--soft);
   margin-left: 4px;
 }
 .studio-diff {
@@ -214,6 +296,10 @@ button[aria-current='true'] {
   padding: 8px;
   border-bottom: 1px solid var(--line);
 }
+.studio-pick {
+  flex: none;
+  white-space: nowrap;
+}
 .studio-preview-bar form {
   flex: 0 1 320px;
 }
@@ -244,7 +330,7 @@ button[aria-current='true'] {
   justify-content: space-between;
   padding: 8px 12px;
   border-bottom: 1px solid var(--line);
-  background: #f3f6fe;
+  background: var(--tint);
   font-size: 13px;
 }
 .studio-fit p {
@@ -284,7 +370,7 @@ button[aria-current='true'] {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: #e9e9ee;
+  background: var(--soft);
   display: flex;
   justify-content: center;
 }
@@ -565,7 +651,7 @@ button[aria-current='true'] {
 }
 .reference[data-over] {
   border-color: var(--accent);
-  background: #f3f6fe;
+  background: var(--tint);
 }
 .reference p {
   margin: 0 0 10px;
@@ -644,11 +730,12 @@ button[aria-current='true'] {
 .selection {
   display: grid;
   gap: 8px;
-  margin-bottom: 16px;
+  flex-shrink: 0;
+  margin: 16px 16px 0;
   padding: 10px 12px;
   border: 1px solid var(--accent);
   border-radius: 8px;
-  background: #f5f7fe;
+  background: var(--tint);
 }
 .selection-head {
   display: flex;
@@ -675,10 +762,13 @@ button[aria-current='true'] {
   border: 0;
   min-width: 0;
 }
-.selection-detail h4 {
-  margin: 0;
-  font-size: 12px;
+.selection-css > summary {
   color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.selection-css > ul {
+  margin-block-start: 6px;
 }
 .selection-follows {
   margin: 0;
@@ -726,7 +816,7 @@ button[aria-current='true'] {
   padding: 2px 4px 2px 10px;
   border: 1px solid var(--accent);
   border-radius: 999px;
-  background: #f5f7fe;
+  background: var(--tint);
   font-size: 12px;
 }
 .studio-ai-changes {
@@ -791,7 +881,7 @@ button[aria-current='true'] {
 }
 .studio-summary button:hover,
 .studio-summary button:focus-visible {
-  background: #e8edfd;
+  background: var(--tint);
 }
 .studio-summary strong {
   font-weight: 600;
@@ -877,4 +967,105 @@ button[aria-current='true'] {
   gap: 4px;
   margin: 0;
   padding-left: 18px;
+}
+
+/*
+ * A phone: the preview has the screen, and the controls are a sheet below it. The tabs stay in
+ * reach; choosing one opens the sheet.
+ */
+@media (max-width: 800px) {
+  .wide,
+  .studio-title,
+  .studio-viewport {
+    display: none;
+  }
+  .narrow {
+    display: inline;
+  }
+  .studio {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .studio-bar {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  .studio-home span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .studio-home {
+    display: grid;
+    place-items: center;
+    min-width: 32px;
+    font-size: 16px;
+  }
+  .studio-status {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .studio-problem {
+    min-width: 0;
+    font-size: 12px;
+  }
+  .studio-preview {
+    grid-row: 2;
+  }
+  .studio-side {
+    grid-row: 3;
+    height: min(56dvh, 480px);
+    border-right: 0;
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 20px rgb(31 29 26 / 8%);
+  }
+  .studio[data-sheet='closed'] .studio-side {
+    height: auto;
+  }
+  .studio[data-sheet='closed'] .studio-panel {
+    display: none;
+  }
+  .studio[data-sheet='closed'] .studio-tabs button[aria-selected='true'] {
+    border-color: var(--line);
+    background: #fff;
+  }
+  .studio-tabs {
+    overflow-x: auto;
+    padding-block-end: max(8px, env(safe-area-inset-bottom));
+  }
+  .studio[data-sheet='open'] .studio-tabs {
+    padding-block-end: 8px;
+  }
+  .studio-tabs button {
+    flex: none;
+  }
+  .studio-tabs .studio-sheet-toggle {
+    display: block;
+  }
+  .studio button,
+  .studio-home,
+  .studio-files select {
+    min-height: 36px;
+  }
+  /* Except the ones that are shapes or part of a sentence. */
+  .studio
+    :is(
+      .style-swatch,
+      .selection-link,
+      .selection-open,
+      .selection-clear,
+      .studio-summary button,
+      .studio-ai-scope button
+    ) {
+    min-height: 0;
+  }
+  /* Smaller text makes iOS zoom in when a field gets the focus. */
+  .studio :is(textarea, select, input:not([type='range'], [type='color'])) {
+    font-size: 16px;
+  }
 }

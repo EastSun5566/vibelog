@@ -13,13 +13,15 @@ import { ContentSourceName } from '@vibelog/core';
 import { CONTENT_SECURITY_POLICY } from '@vibelog/core';
 import { FilesystemArtifactStore } from '../src/adapters/filesystem-artifact-store.js';
 import { loadAppConfig } from '../src/config.js';
-import { AppDatabase } from '../src/database.js';
+import type { AppSession } from '../src/auth.js';
+import { AppDatabase, type OperationRecord } from '../src/database.js';
 import { createApp } from '../src/index.js';
 import { AppOperationExecutor } from '../src/jobs.js';
 import type { TransactionalEmailSender } from '../src/ports/transactional-email.js';
 import { user, verification } from '../src/schema.js';
 import { closeHttpServer, startHttpServer } from '../src/server-runtime.js';
 import { createV3Runtime, type V3Runtime } from '../src/v3/runtime.js';
+import { onboardingPage, operationPage } from '../src/views.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const THEME = 'styles/theme.css';
@@ -169,7 +171,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
     // The dashboard script: in-place refreshes, operation progress and remembered sections.
     expect(html).toContain('src="/assets/client.js"');
     expect(html).toContain('Default design');
-    expect(html).toContain('Publish first release');
+    expect(html).toMatch(/data-publish-button[^>]*>\s*Publish\s*</u);
 
     // The Studio page: its own policy, not the app's.
     const studio = await page('/studio/');
@@ -181,6 +183,20 @@ describe.skipIf(!url)('V3 in the web app', () => {
     expect(studioHtml).toContain(`data-blog="${blogId}"`);
     expect(studioHtml).toContain('data-home="/dashboard"');
     expect((await page('/studio')).headers.get('location')).toBe('/studio/');
+
+    // The dashboard's picture of the draft: one preview session while the draft is the same.
+    expect(html).toContain('src="/dashboard/preview"');
+    expect(dashboard.headers.get('content-security-policy')).toContain("frame-src 'self'");
+    const picture = (await page('/dashboard/preview')).headers.get('location') ?? '';
+    expect(picture.startsWith(`${config.previewOrigin}/s/`)).toBe(true);
+    expect((await page('/dashboard/preview')).headers.get('location')).toBe(picture);
+    const pictured = await app.request(new URL(picture).pathname, {
+      headers: { Host: new URL(picture).host },
+    });
+    expect(await pictured.text()).toContain('First steep');
+    expect(
+      (await app.request('/dashboard/preview', { headers: appHost })).headers.get('location'),
+    ).toContain('/auth/login');
 
     // A session, an edit and its preview on the preview origin.
     const opened = await studioJson('api/sessions', { blogId });
@@ -234,6 +250,9 @@ describe.skipIf(!url)('V3 in the web app', () => {
       (await app.request('/studio/api/sessions', { method: 'POST', headers: appHost })).status,
     ).toBe(401);
 
+    // A new design in the draft has a new picture.
+    expect((await page('/dashboard/preview')).headers.get('location')).not.toBe(picture);
+
     // Publish from the dashboard; the public host serves it with the V3 policy.
     const first = await form('/actions/publish', { expectedLiveId: '' });
     expect(first.status).toBe(202);
@@ -271,10 +290,49 @@ describe.skipIf(!url)('V3 in the web app', () => {
       (await form('/actions/publish', { expectedLiveId: '00000000-0000-4000-8000-000000000000' }))
         .status,
     ).toBe(409);
+    // From the Studio this time, under the same rules.
+    const publication = async () =>
+      (
+        (await (await page(`/studio/api/blogs/${blogId}/publication`)).json()) as {
+          publication: Record<string, unknown>;
+        }
+      ).publication;
+    expect(await publication()).toEqual({
+      address: `${username}.${new URL(config.appOrigin).host}`,
+      url: expect.stringContaining(username) as string,
+      liveId: firstRelease?.id,
+      articles: 1,
+      articlesChanged: false,
+      upToDate: false,
+      verifyUrl: null,
+    });
+    const refused = await studioJson(`api/blogs/${blogId}/publication`, { expectedLiveId: null });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: 'state_changed' });
     expect(
-      (await form('/actions/publish', { expectedLiveId: firstRelease?.id ?? '' })).status,
-    ).toBe(202);
+      (await studioJson('api/blogs/another/publication', { expectedLiveId: null })).status,
+    ).toBe(404);
+    const started = await studioJson(`api/blogs/${blogId}/publication`, {
+      expectedLiveId: firstRelease?.id ?? null,
+    });
+    expect(started.status).toBe(202);
+    const { operationId } = (await started.json()) as { operationId: string };
+    const progress = async () =>
+      (await page(`/studio/api/publications/${operationId}`)).json() as Promise<{
+        status: string;
+      }>;
+    expect((await progress()).status).toBe('queued');
+    // A second click while it runs starts nothing.
+    expect(
+      (
+        await studioJson(`api/blogs/${blogId}/publication`, {
+          expectedLiveId: firstRelease?.id ?? null,
+        })
+      ).status,
+    ).toBe(409);
     await drain();
+    expect((await progress()).status).toBe('succeeded');
+    expect((await publication()).upToDate).toBe(true);
     const second = await database.getActiveRelease(blogId);
     expect(second?.id).not.toBe(firstRelease?.id);
     // A page that still shows the first release as live cannot restore over the second.
@@ -291,6 +349,43 @@ describe.skipIf(!url)('V3 in the web app', () => {
     expect((await database.getActiveRelease(blogId))?.id).toBe(firstRelease?.id);
     const restored = await (await page('/dashboard')).text();
     expect(restored).toContain('Unpublished changes');
+  });
+
+  it('waits for a new blog in plain words, and keeps account deletion off the first page', async () => {
+    const operation = {
+      id: '00000000-0000-4000-8000-000000000001',
+      type: 'sync',
+      status: 'running',
+      payload: {},
+      result: { progress: { kind: 'determinate', value: 1, max: 3 }, progressMessage: 'x' },
+    } as unknown as OperationRecord;
+    const session = { user: { email: 'a@example.com' }, csrfToken: 't' } as AppSession;
+    const htmlOf = async (view: unknown) => String(await view);
+    const waiting = (item: OperationRecord, building = true) =>
+      htmlOf(
+        operationPage(session, item, {
+          building,
+          backUrl: '/onboarding',
+          successUrl: '/dashboard',
+        }),
+      );
+    const running = await waiting(operation);
+    expect(running).toContain('Getting your blog ready');
+    expect([...running.matchAll(/<li data-state="(\w+)">/gu)].map((match) => match[1])).toEqual([
+      'done',
+      'current',
+      'todo',
+    ]);
+    expect(running).toContain(`data-poll-url="/api/operations/${operation.id}"`);
+    expect(running).not.toContain('editor');
+    expect(await waiting({ ...operation, status: 'succeeded' })).toContain('See your blog');
+    expect(await waiting(operation, false)).toContain('Sync content');
+
+    const origin = new URL(config.appOrigin);
+    expect(await htmlOf(onboardingPage(session, null, origin))).not.toContain('Delete');
+    const account = await (await page('/account/agents')).text();
+    expect(account).toContain('action="/actions/account/delete"');
+    expect(account).not.toContain('action="/actions/blog/delete"');
   });
 
   it('forwards Studio requests with their bodies through the Node server', async () => {

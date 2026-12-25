@@ -26,6 +26,7 @@ import {
 import { FitBar } from './FitBar.js';
 import { History } from './History.js';
 import { PICK_LIMITS, readFrameMessage, routeOf } from './protocol.js';
+import { Publish } from './Publish.js';
 import { ReadabilityCard, type ReadabilityReport } from './Readability.js';
 import { cssRules, matchable, type CssRule } from './rules.js';
 import { SelectionCard, scopeSelectors, type ElementSelection } from './Selection.js';
@@ -86,14 +87,30 @@ function designRules(files: Readonly<Record<string, string>>): CssRule[] {
 const rulesAt = (rules: readonly CssRule[], indexes: readonly number[]) =>
   indexes.flatMap((index) => (rules[index] ? [rules[index]] : []));
 
+/** The design's files by folder: styles first, which is what people most often change. */
+export function fileGroups(files: readonly string[]): { folder: string; paths: string[] }[] {
+  const groups = new Map<string, string[]>();
+  for (const path of [...files].sort()) {
+    const folder = path.includes('/') ? path.slice(0, path.indexOf('/')) : 'other files';
+    groups.set(folder, [...(groups.get(folder) ?? []), path]);
+  }
+  const rank = (folder: string) => (folder === 'styles' ? 0 : folder === 'other files' ? 2 : 1);
+  return [...groups]
+    .map(([folder, paths]) => ({ folder, paths }))
+    .sort((a, b) => rank(a.folder) - rank(b.folder));
+}
+
 export function Studio({
   blogId,
   ai,
+  publish,
   homeUrl,
   dna,
 }: {
   blogId: string;
   ai: boolean;
+  /** The Studio can publish the draft. */
+  publish: boolean;
   /** The application page the Studio was opened from. */
   homeUrl?: string;
   /** The look the blog's notes suggest (ADR-036). */
@@ -117,6 +134,12 @@ export function Studio({
   const [selected, setSelected] = useState('styles/theme.css');
   // Most writers start from a prompt; the source files are one tab away.
   const [panel, setPanel] = useState<Panel>(ai ? 'ai' : 'style');
+  /** On a phone the controls are a sheet below the preview, closed at first. */
+  const [sheet, setSheet] = useState(false);
+  const openPanel = (name: Panel) => {
+    setPanel(name);
+    setSheet(true);
+  };
   const [viewport, setViewport] = useState<Viewport>('desktop');
   const [route, setRoute] = useState('/');
   const [routeInput, setRouteInput] = useState('/');
@@ -543,6 +566,9 @@ export function Studio({
         };
         selectionRef.current = next;
         setSelection(next);
+        // What was picked shows in the sheet; the AI panel lists it too.
+        setPanel((current) => (current === 'ai' ? current : 'style'));
+        setSheet(true);
         rematch();
         return;
       }
@@ -759,14 +785,19 @@ export function Studio({
       else fail(cause);
     }
   };
-  const save = () =>
-    run(async () => {
+  /** Whether the design is saved now. */
+  const save = async (): Promise<boolean> => {
+    let done = false;
+    await run(async () => {
       const current = sessionRef.current;
       if (!current) return;
       setStatus('saving');
       adopt((await api.save(current.id, current.sequence)).session);
       setStatus('idle');
+      done = true;
     });
+    return done;
+  };
   const move = (action: 'undo' | 'redo') =>
     run(async () => {
       const current = sessionRef.current;
@@ -796,13 +827,13 @@ export function Studio({
   const openRule = (rule: CssRule) => {
     if (session?.files[rule.path] === undefined) return;
     setSelected(rule.path);
-    setPanel('source');
+    openPanel('source');
     setTimeout(() => {
       if (view.current) goToLine(view.current, rule.line);
     });
   };
   const jump = (section: string) => {
-    setPanel('style');
+    openPanel('style');
     setTimeout(() => {
       const heading = document.getElementById(section);
       heading?.scrollIntoView({ block: 'start' });
@@ -813,21 +844,21 @@ export function Studio({
     });
   };
   const askAi = () => {
-    setPanel('ai');
+    openPanel('ai');
     setTimeout(() => {
       document.getElementById('ai-prompt')?.focus();
     });
   };
 
   const askAiWith = (prompt: string) => {
-    setPanel('ai');
+    openPanel('ai');
     setAiRequest((current) => ({ prompt, key: (current?.key ?? 0) + 1 }));
   };
 
   const openDiagnostic = (item: Pick<Diagnostic, 'path' | 'line'>) => {
     if (!item.path || session?.files[item.path] === undefined) return;
     setSelected(item.path);
-    setPanel('source');
+    openPanel('source');
     setTimeout(() => {
       if (view.current && item.line) goToLine(view.current, item.line);
     });
@@ -847,9 +878,9 @@ export function Studio({
   const tabs: Panel[] = [
     ...(ai ? (['ai'] as const) : []),
     'style',
-    'source',
-    ...(diagnostics.length || panel === 'diagnostics' ? (['diagnostics'] as const) : []),
     'history',
+    ...(diagnostics.length || panel === 'diagnostics' ? (['diagnostics'] as const) : []),
+    'source',
   ];
   const knobs = readKnobs(buffers['manifest.json'] ?? session.files['manifest.json']);
   const saved = revisions.find((revision) => revision.id === session.baseDesignRevisionId);
@@ -878,11 +909,11 @@ export function Studio({
     : null;
 
   return (
-    <div className="studio">
+    <div className="studio" data-sheet={sheet ? 'open' : 'closed'}>
       <header className="studio-bar">
         {homeUrl ? (
           <a className="studio-home" href={homeUrl}>
-            ← Dashboard
+            ← <span>Dashboard</span>
           </a>
         ) : null}
         <strong className="studio-title">Studio</strong>
@@ -895,15 +926,19 @@ export function Studio({
           type="button"
           onClick={() => void move('undo')}
           disabled={generating || (!session.canUndo && !unsaved)}
+          aria-label="Undo"
         >
-          Undo
+          <span className="wide">Undo</span>
+          <span className="narrow">↶</span>
         </button>
         <button
           type="button"
           onClick={() => void move('redo')}
           disabled={generating || !session.canRedo}
+          aria-label="Redo"
         >
-          Redo
+          <span className="wide">Redo</span>
+          <span className="narrow">↷</span>
         </button>
         <button
           type="button"
@@ -913,6 +948,14 @@ export function Studio({
         >
           Save
         </button>
+        {publish ? (
+          <Publish
+            blogId={blogId}
+            unsaved={session.unsaved}
+            disabled={generating || dirty || status !== 'idle'}
+            onSave={save}
+          />
+        ) : null}
       </header>
 
       <section className="studio-side">
@@ -922,9 +965,12 @@ export function Studio({
               key={name}
               type="button"
               role="tab"
+              data-panel={name}
               aria-selected={panel === name}
               onClick={() => {
+                // Again on the open tab: the phone's sheet closes. Elsewhere it is always open.
                 setPanel(name);
+                setSheet(panel !== name || !sheet);
               }}
             >
               {name === 'ai'
@@ -932,12 +978,23 @@ export function Studio({
                 : name === 'style'
                   ? 'Style'
                   : name === 'source'
-                    ? 'Source'
+                    ? 'Advanced'
                     : name === 'diagnostics'
                       ? `Problems (${String(diagnostics.length)})`
                       : 'History'}
             </button>
           ))}
+          <button
+            type="button"
+            className="studio-sheet-toggle"
+            aria-expanded={sheet}
+            aria-label={sheet ? 'Hide the controls' : 'Show the controls'}
+            onClick={() => {
+              setSheet(!sheet);
+            }}
+          >
+            <span aria-hidden="true">{sheet ? '▾' : '▴'}</span>
+          </button>
         </nav>
         {ai ? (
           <div className="studio-panel" hidden={panel !== 'ai'}>
@@ -1011,7 +1068,7 @@ export function Studio({
             }}
             onOpenSource={() => {
               setSelected(stylesheet);
-              setPanel('source');
+              openPanel('source');
             }}
             {...(ai
               ? {
@@ -1028,28 +1085,32 @@ export function Studio({
               The AI is editing these files. They are read-only until it finishes.
             </p>
           ) : null}
-          <ul className="studio-files" aria-label="Files">
-            {Object.keys(session.files)
-              .sort()
-              .map((path) => (
-                <li key={path}>
-                  <button
-                    type="button"
-                    aria-current={path === selected}
-                    onClick={() => {
-                      setSelected(path);
-                    }}
-                    data-path={path}
-                  >
-                    {path}
-                    {buffers[path] !== undefined && buffers[path] !== session.files[path]
-                      ? ' •'
-                      : ''}
-                    {errors.some((item) => item.path === path) ? ' ⚠' : ''}
-                  </button>
-                </li>
-              ))}
-          </ul>
+          <div className="studio-files">
+            <p>The templates and styles behind your design. Most changes do not need them.</p>
+            <label>
+              File
+              <select
+                value={selected}
+                onChange={(event) => {
+                  setSelected(event.target.value);
+                }}
+              >
+                {fileGroups(Object.keys(session.files)).map(({ folder, paths }) => (
+                  <optgroup key={folder} label={folder}>
+                    {paths.map((path) => (
+                      <option key={path} value={path}>
+                        {path}
+                        {buffers[path] !== undefined && buffers[path] !== session.files[path]
+                          ? ' •'
+                          : ''}
+                        {errors.some((item) => item.path === path) ? ' ⚠' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+          </div>
           <div className="studio-editor" ref={host} data-file={selected} inert={generating} />
         </div>
         <div className="studio-panel" hidden={panel !== 'diagnostics'}>
@@ -1140,6 +1201,7 @@ export function Studio({
             <button
               key={name}
               type="button"
+              className="studio-viewport"
               aria-pressed={viewport === name}
               onClick={() => {
                 setViewport(name);

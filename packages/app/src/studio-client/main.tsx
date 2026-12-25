@@ -24,6 +24,7 @@ if (root?.dataset.blog)
       <Studio
         blogId={root.dataset.blog}
         ai={root.dataset.ai === 'true'}
+        publish={root.dataset.publish === 'true'}
         homeUrl={root.dataset.home}
         dna={readDna(root.dataset.dna)}
       />

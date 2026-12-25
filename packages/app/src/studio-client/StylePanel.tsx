@@ -61,7 +61,7 @@ export function StylePanel({
           controls are off.{' '}
           {onReconnect
             ? 'The AI can bring them back without changing the look.'
-            : 'Change it in Source.'}
+            : 'Change it in Advanced.'}
         </p>
         <div className="studio-style-actions">
           {onReconnect ? (
@@ -70,7 +70,7 @@ export function StylePanel({
             </button>
           ) : null}
           <button type="button" onClick={onOpenSource}>
-            Open Source
+            Open the code
           </button>
         </div>
       </div>
@@ -240,7 +240,7 @@ export function StylePanel({
                     />
                     {value === null ? (
                       <button type="button" className="style-knob-fix" onClick={onOpenSource}>
-                        Open Source to fix
+                        Open the code to fix
                       </button>
                     ) : (
                       <output htmlFor={id}>{showKnob(value, knob)}</output>

@@ -17,8 +17,8 @@ a sitemap, `llms.txt`, and a Markdown copy of each post.
 1. Replace `hackmd.io` with `vibelog.org` in your public HackMD profile URL. For example,
    `hackmd.io/@you` becomes `vibelog.org/@you`.
 2. Select **Claim this blog**, sign in, and verify ownership with a HackMD API token.
-3. Choose your articles on the dashboard and design your blog in the Studio. Return to the
-   dashboard and select **Publish first release** when your draft is ready.
+3. Choose your articles on the dashboard and design your blog in the Studio. Select **Publish**
+   in either place when your draft is ready.
 
 See the [writer guide](https://vibelog.org/guide) to update or restore your blog, or
 [set up a coding agent](https://vibelog.org/guide#coding-agent).

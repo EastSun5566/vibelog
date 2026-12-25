@@ -59,8 +59,8 @@ async function designBackground(page: Page, color: string): Promise<void> {
   await expect(page.locator('.studio-status')).toHaveText('Saved', { timeout: 60_000 });
   await expect.poll(() => previewBackground(page), { timeout: 30_000 }).toBeTruthy();
 
-  await page.getByRole('tab', { name: 'Source' }).click();
-  await page.getByRole('button', { name: 'styles/theme.css', exact: true }).click();
+  await page.getByRole('tab', { name: 'Advanced' }).click();
+  await page.getByLabel('File').selectOption('styles/theme.css');
   await page.locator('.studio-editor .cm-content').click();
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.insertText(`\nbody { background: ${color}; }\n`);
@@ -73,6 +73,33 @@ async function designBackground(page: Page, color: string): Promise<void> {
   await page.getByRole('link', { name: '← Dashboard' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u);
   await expect(page.getByText('Your design', { exact: true })).toBeVisible();
+}
+
+/** Publishes from the Studio: what becomes public, then the live site. */
+async function publishFromStudio(page: Page): Promise<void> {
+  // The dashboard's picture shows the draft, and leads to the Studio.
+  const picture = page.locator('.design-preview');
+  await expect(
+    picture.frameLocator('iframe').getByRole('link', { name: 'Hello VibeLog' }),
+  ).toBeVisible();
+  const box = await picture.boundingBox();
+  if (!box) throw new Error('no picture of the draft');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page).toHaveURL(/\/studio\/?$/u);
+  await expect(page.locator('.studio-status')).toHaveText('Saved', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('gets this design. Your articles stay the same.');
+  await dialog.getByRole('button', { name: 'Publish now' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Your blog is live' })).toBeVisible({
+    timeout: 120_000,
+  });
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('link', { name: '← Dashboard' }).click();
+  await expect(page.locator('[data-publication-state]')).toHaveAttribute(
+    'data-publication-state',
+    'live',
+  );
 }
 
 async function publish(page: Page, label: string): Promise<void> {
@@ -115,7 +142,7 @@ test('imports, designs, previews, publishes and restores a blog', async ({ page,
   await page.getByLabel('Blog language').selectOption('en');
   await page.getByRole('button', { name: 'Verify and create a draft' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:\?|$)/u, { timeout: 120_000 });
-  await expect(page.getByRole('button', { name: 'Publish first release' })).toBeEnabled({
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeEnabled({
     timeout: 120_000,
   });
   await expect(page.getByText('Default design', { exact: true })).toBeVisible();
@@ -125,7 +152,7 @@ test('imports, designs, previews, publishes and restores a blog', async ({ page,
   await designBackground(page, FIRST);
 
   // Publish, and see the design on the public host.
-  await publish(page, 'Publish first release');
+  await publish(page, 'Publish');
   const publicUrl = new URL(origin);
   publicUrl.hostname = `${handle}.${publicUrl.hostname}`;
   const home = publicUrl.href;
@@ -139,7 +166,7 @@ test('imports, designs, previews, publishes and restores a blog', async ({ page,
 
   // Change the design and publish again.
   await designBackground(page, SECOND);
-  await publish(page, 'Publish changes');
+  await publishFromStudio(page);
   await expect.poll(() => publicBackground(page, home)).toBe(SECOND);
 
   // Restore the first release (the list is newest first).

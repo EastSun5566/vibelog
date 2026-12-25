@@ -45,6 +45,15 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
     statusNode: HTMLElement | null,
     progress: ApiPayload['progress'] = { kind: 'indeterminate' },
   ) => {
+    // The page a new blog is built on lists the steps instead of a bar.
+    for (const steps of document.querySelectorAll('[data-setup-steps]'))
+      for (const [index, step] of [...steps.children].entries()) {
+        const value = progress?.value ?? 0;
+        step.setAttribute(
+          'data-state',
+          index < value ? 'done' : index === value ? 'current' : 'todo',
+        );
+      }
     const node = statusNode
       ?.closest('[data-operation-feedback]')
       ?.querySelector('[data-operation-progress]');

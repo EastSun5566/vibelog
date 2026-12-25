@@ -241,7 +241,9 @@ describe('agent design contract', () => {
     expect(grants).toContain('data-copy-agent-prompt');
     expect(grants).toContain('/assets/client.js');
     expect(grants).toContain('@vibelog/cli@1.0.0');
-    expect(grants).not.toContain('<details');
+    // The prompt shows at once; only deleting the account is folded away, after it.
+    expect(grants.match(/<details/gu)).toHaveLength(1);
+    expect(grants).toMatch(/id="agent-prompt"[\s\S]*<details[^>]*danger-zone/u);
     expect(grants).not.toContain('View prompt');
     expect(await htmlOf(grantsPage(session, []))).not.toContain('data-copy-agent-prompt');
   });
@@ -309,7 +311,7 @@ describe('agent design contract', () => {
       'Claim this blog',
       'HackMD API token',
       'VibeLog imports only public, published HackMD notes',
-      'Publish first release',
+      '<strong>Publish</strong>',
       'Sync now',
       'Publish changes',
       'Restore live',

@@ -2,6 +2,7 @@
 // fixture blog (or synthetic posts). For development, the browser smoke test and benchmarks; the
 // web process mounts the same two apps.
 import { mkdtemp, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -147,6 +148,9 @@ export async function startStudioHost(options: StudioHostOptions = {}): Promise<
     studioOrigin,
     search: createPreviewSearchCache({ directory: search }),
   });
+  // Publishing without a worker or a public site: the second status read finds it done.
+  let live: { id: string; design: string | null } | null = null;
+  const publications = new Map<string, number>();
   const generationStore = createMemoryGenerationStore();
   const model = options.model ?? defaultModel(options);
   const generations = createGenerationService({
@@ -164,6 +168,35 @@ export async function startStudioHost(options: StudioHostOptions = {}): Promise<
       authenticate: () => Promise.resolve({ userId: 'dev', blogIds: [BLOG_ID] }),
       clientDir: join(import.meta.dirname, '..', 'dist', 'studio-client'),
       generations: { service: generations, store: generationStore },
+      publishing: {
+        read: async (_userId, blogId) => ({
+          address: new URL(SITE_URL).host,
+          url: SITE_URL,
+          liveId: live?.id ?? null,
+          articles: content.posts.length,
+          articlesChanged: live === null,
+          upToDate: live !== null && live.design === (await drafts.get(blogId)),
+          verifyUrl: null,
+        }),
+        start: async (_userId, blogId, expectedLiveId) => {
+          if (expectedLiveId !== (live?.id ?? null))
+            return { error: 'Another release went live meanwhile.', code: 'state_changed' };
+          const operationId = randomUUID();
+          live = { id: operationId, design: await drafts.get(blogId) };
+          publications.set(operationId, 0);
+          return { operationId };
+        },
+        status: (_userId, operationId) => {
+          const reads = publications.get(operationId);
+          if (reads === undefined) return Promise.resolve(null);
+          publications.set(operationId, reads + 1);
+          return Promise.resolve(
+            reads === 0
+              ? { status: 'running', message: 'Building a new live release…' }
+              : { status: 'succeeded', message: 'Done' },
+          );
+        },
+      },
       // A blog of long reads: the Style panel offers the Paper look (ADR-036).
       blogDna: () =>
         Promise.resolve(

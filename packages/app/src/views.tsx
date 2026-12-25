@@ -88,7 +88,7 @@ export function document(
               {session ? (
                 <>
                   <a class="btn" data-variant="ghost" data-size="compact" href="/account/agents">
-                    Agent access
+                    Account
                   </a>
                   <form method="post" action="/auth/logout">
                     <input type="hidden" name="csrfToken" value={session.csrfToken} />
@@ -447,11 +447,11 @@ export function guidePage(
           </li>
           <li>
             Choose which articles to include on the dashboard. Select <strong>Open Studio</strong>{' '}
-            to edit the design or ask AI to change it. Preview and save your changes.
+            to change the look or ask AI to change it.
           </li>
           <li>
-            Return to the dashboard and select <strong>Publish first release</strong> to make the
-            blog public.
+            Select <strong>Publish</strong>, in the Studio or on the dashboard, to make the blog
+            public.
           </li>
         </ol>
         <p>VibeLog imports only public, published HackMD notes.</p>
@@ -581,18 +581,19 @@ function deletionErrorMessage(error?: DeletionError): string | null {
   return null;
 }
 
-function DeletionForms({
+export function DeletionForms({
   session,
   blog,
   appHostname,
   error,
 }: {
   session: AppSession;
+  /** With its host name, for the blog's own delete form. */
   blog?: BlogRecord | null;
-  appHostname: string;
+  appHostname?: string;
   error?: DeletionError;
 }) {
-  const hostname = blog ? `${blog.username}.${appHostname}` : null;
+  const hostname = blog && appHostname ? `${blog.username}.${appHostname}` : null;
   const message = deletionErrorMessage(error);
   return (
     <div class="deletion-actions">
@@ -601,7 +602,7 @@ function DeletionForms({
           <section>{message}</section>
         </div>
       ) : null}
-      {blog ? (
+      {hostname ? (
         <section class="deletion-action">
           <div>
             <strong>Delete blog</strong>
@@ -663,12 +664,10 @@ function DeletionForms({
 export function onboardingPage(
   session: AppSession,
   blog: BlogRecord | null,
-  operation: OperationRecord | null,
   appOrigin: URL,
   options: { deleted?: boolean; deletionError?: DeletionError } = {},
 ) {
   const failed = blog?.state === 'failed' ? blog.lastError : null;
-  const busy = operation?.status === 'queued' || operation?.status === 'running';
   return document(
     'Connect HackMD',
     <section class="auth-shell card">
@@ -693,7 +692,6 @@ export function onboardingPage(
             action="/actions/blog/connect"
             data-operation
             data-success-url="/dashboard"
-            aria-busy={busy ? 'true' : undefined}
           >
             <input type="hidden" name="csrfToken" value={session.csrfToken} />
             <input type="hidden" name="stateVersion" value={blogStateVersion(blog)} />
@@ -707,7 +705,7 @@ export function onboardingPage(
                 maxlength={32}
                 pattern={'[a-z0-9](?:[a-z0-9\\-]{1,30}[a-z0-9])'}
                 value={blog.username}
-                readonly={!canRecoverInitialSync(blog) || busy}
+                readonly={!canRecoverInitialSync(blog)}
                 autocomplete="off"
                 autocapitalize="none"
                 spellcheck={false}
@@ -752,10 +750,10 @@ export function onboardingPage(
               </p>
             </div>
             <BlogLanguageField id="blogLanguage" value={blog.language} />
-            <button class="btn" type="submit" disabled={busy}>
-              Retry sync
+            <button class="btn" type="submit">
+              Try again
             </button>
-            <OperationOutput operation={operation ?? undefined} />
+            <OperationOutput />
           </form>
         ) : (
           <form class="stack" method="get" action="/onboarding">
@@ -781,24 +779,26 @@ export function onboardingPage(
             </button>
           </form>
         )}
-        <details
-          class="editor-disclosure danger-zone"
-          data-disclosure-key="danger-zone"
-          open={Boolean(options.deletionError)}
-        >
-          <summary>
-            <span>Delete</span>
-            <small>Blog or account</small>
-          </summary>
-          <div class="disclosure-body">
-            <DeletionForms
-              session={session}
-              blog={blog}
-              appHostname={appOrigin.hostname}
-              error={options.deletionError}
-            />
-          </div>
-        </details>
+        {blog ? (
+          <details
+            class="editor-disclosure danger-zone"
+            data-disclosure-key="danger-zone"
+            open={Boolean(options.deletionError)}
+          >
+            <summary>
+              <span>Delete</span>
+              <small>Blog or account</small>
+            </summary>
+            <div class="disclosure-body">
+              <DeletionForms
+                session={session}
+                blog={blog}
+                appHostname={appOrigin.hostname}
+                error={options.deletionError}
+              />
+            </div>
+          </details>
+        ) : null}
       </section>
     </section>,
     session,
@@ -898,6 +898,9 @@ function ChangeSummary({
     </>
   );
 }
+
+/** Titles the Articles card shows, about as tall as the picture of the design beside it. */
+const DASHBOARD_TITLES = 5;
 
 export function dashboardPage(input: DashboardPageInput) {
   const { blog, draft, published, releases } = input;
@@ -1021,7 +1024,7 @@ export function dashboardPage(input: DashboardPageInput) {
                   data-focus-key="publish"
                   disabled={!blog.hackmdVerifiedAt || !draftReady || busy}
                 >
-                  {published ? 'Publish changes' : 'Publish first release'}
+                  {published ? 'Publish changes' : 'Publish'}
                 </button>
                 {liveLink}
                 <OperationOutput operation={publishOperation} />
@@ -1035,6 +1038,20 @@ export function dashboardPage(input: DashboardPageInput) {
         <div class="dashboard-grid">
           <section class="workflow-section card panel" id="design" aria-labelledby="design-title">
             <h2 id="design-title">Look &amp; feel</h2>
+            {draftReady ? (
+              // A picture of the draft's home page. Keyboards and screen readers have the button.
+              <div class="design-preview" aria-hidden="true">
+                <iframe
+                  src="/dashboard/preview"
+                  title="Your blog's home page"
+                  sandbox="allow-scripts"
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  tabindex={-1}
+                ></iframe>
+                <a href="/studio/" tabindex={-1}></a>
+              </div>
+            ) : null}
             <div class="panel-body">
               <strong>{draftDesignLabel(draft)}</strong>
               <p class="muted">
@@ -1043,7 +1060,7 @@ export function dashboardPage(input: DashboardPageInput) {
                     Saved <RelativeTime value={draft.design.createdAt} />.{' '}
                   </>
                 ) : null}
-                Change templates and styles, or ask AI for a new look.
+                Pick a look, or ask AI for a new one.
               </p>
             </div>
             <div class="panel-actions">
@@ -1079,6 +1096,19 @@ export function dashboardPage(input: DashboardPageInput) {
                 ) : null}
               </p>
             </div>
+            {includedPosts > 0 ? (
+              <ul class="article-titles">
+                {blog.contentManifest
+                  ?.filter((post) => post.included)
+                  .slice(0, DASHBOARD_TITLES)
+                  .map((post) => (
+                    <li>{post.title}</li>
+                  ))}
+                {includedPosts > DASHBOARD_TITLES ? (
+                  <li class="muted">and {includedPosts - DASHBOARD_TITLES} more</li>
+                ) : null}
+              </ul>
+            ) : null}
             <form
               class="panel-actions"
               method="post"
@@ -1299,8 +1329,7 @@ export function dashboardPage(input: DashboardPageInput) {
 /** How the dashboard names the draft design. */
 function draftDesignLabel(draft: V3DraftRecord | null): string {
   const design = draft?.design;
-  if (!design) return 'Default design';
-  if (design.source === 'system') return 'Default design';
+  if (!design || design.source === 'system') return 'Default design';
   if (design.source === 'ai') return design.prompt ? `AI design: ${design.prompt}` : 'AI design';
   if (design.source === 'agent') return 'Design from your coding agent';
   return 'Your design';
@@ -1331,14 +1360,43 @@ export function deletionPage(
   );
 }
 
+/** What building a new blog does, one step for each value of the sync's progress. */
+const SETUP_STEPS = [
+  'Reading your HackMD notes',
+  'Preparing your posts',
+  'Putting your blog together',
+] as const;
+
+function SetupSteps({ operation }: { operation: OperationRecord }) {
+  const progress = operationProgress(operation);
+  const value = progress.kind === 'determinate' ? progress.value : 0;
+  return (
+    <ol class="setup-steps" data-setup-steps>
+      {SETUP_STEPS.map((step, index) => (
+        <li data-state={index < value ? 'done' : index === value ? 'current' : 'todo'}>{step}</li>
+      ))}
+    </ol>
+  );
+}
+
 export function operationPage(
   session: AppSession,
   operation: OperationRecord,
-  backUrl: string,
-  successUrl = '/dashboard',
+  options: {
+    /** The sync that builds a new blog, which the writer waits for. */
+    building: boolean;
+    backUrl: string;
+    successUrl: string;
+  },
 ) {
   const pending = operation.status === 'queued' || operation.status === 'running';
-  const label = operationLabel(operation);
+  const label = !options.building
+    ? operationLabel(operation)
+    : operation.status === 'succeeded'
+      ? 'Your blog is ready'
+      : operation.status === 'failed'
+        ? 'Your blog is not ready yet'
+        : 'Getting your blog ready';
   return document(
     label,
     <section class="auth-shell card">
@@ -1346,17 +1404,31 @@ export function operationPage(
         <h1>{label}</h1>
       </header>
       <section class="stack">
-        <OperationOutput operation={operation} successUrl={successUrl} />
-        {pending ? (
-          <p>
-            <a href={`/operations/${operation.id}`}>Refresh status</a>
-          </p>
+        {options.building && operation.status !== 'succeeded' ? (
+          <SetupSteps operation={operation} />
         ) : null}
-        <p>
-          <a href={backUrl}>
-            {operation.status === 'failed' ? 'Go back and retry' : 'Back to editor'}
+        <OperationOutput operation={operation} successUrl={options.successUrl} />
+        {pending ? (
+          <>
+            <p class="muted operation-next">
+              {options.building
+                ? 'Your blog opens here by itself when it is done. Nobody else can see it until you publish.'
+                : 'The dashboard opens by itself when this is done.'}
+            </p>
+            <noscript>
+              <a href={`/operations/${operation.id}`}>Refresh</a>
+            </noscript>
+          </>
+        ) : null}
+        {/* The page's script can learn of a failure after the page was made: CSS shows this then. */}
+        <a class="btn operation-retry" href={options.backUrl}>
+          Go back and try again
+        </a>
+        {operation.status === 'succeeded' ? (
+          <a class="btn" href={options.successUrl}>
+            {options.building ? 'See your blog' : 'Back to the dashboard'}
           </a>
-        </p>
+        ) : null}
       </section>
     </section>,
     session,

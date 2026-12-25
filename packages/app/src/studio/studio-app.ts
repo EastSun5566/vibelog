@@ -26,6 +26,36 @@ export interface StudioUser {
   blogIds: readonly string[];
 }
 
+/** What publishing from the Studio would do, read when the writer asks to publish. */
+export interface StudioPublication {
+  /** The blog's public address, as text and as a link. */
+  address: string;
+  url: string;
+  /** The release the public sees now, or null before the first one. */
+  liveId: string | null;
+  /** The articles the draft includes, and whether they differ from the live ones. */
+  articles: number;
+  articlesChanged: boolean;
+  /** The live site already shows the saved draft. */
+  upToDate: boolean;
+  /** Where to prove the HackMD account first, when that is still missing. */
+  verifyUrl: string | null;
+}
+
+export interface StudioPublishing {
+  read(userId: string, blogId: string): Promise<StudioPublication | null>;
+  /** Publishes the saved draft, unless another release went live after `expectedLiveId`. */
+  start(
+    userId: string,
+    blogId: string,
+    expectedLiveId: string | null,
+  ): Promise<{ operationId: string } | { error: string; code: string }>;
+  status(
+    userId: string,
+    operationId: string,
+  ): Promise<{ status: 'queued' | 'running' | 'succeeded' | 'failed'; message: string } | null>;
+}
+
 export interface StudioAppOptions {
   service: PreviewService;
   /** This Studio's own origin, e.g. `https://vibelog.example.com`; checked on every write. */
@@ -41,6 +71,8 @@ export interface StudioAppOptions {
     /** Read for the event stream; the service checks who may see a generation first. */
     store: GenerationStore;
   };
+  /** Publishing the draft; without it the Studio has no Publish button. */
+  publishing?: StudioPublishing;
   /** Where the Studio's bar links back to, e.g. the application's dashboard. */
   homeUrl?: string;
   /** The look a blog's notes suggest, shown in the Style panel (ADR-036). */
@@ -74,6 +106,7 @@ const schemas = {
   save: z.object({ expectedSequence: z.number().int().min(0) }),
   move: z.object({ discard: z.boolean().optional() }),
   restore: z.object({ revisionId: z.string().min(1).max(128), discard: z.boolean().optional() }),
+  publish: z.object({ expectedLiveId: z.uuid().nullable() }),
   generate: z.object({
     prompt: z.string().trim().min(1).max(4000),
     discard: z.boolean().optional(),
@@ -195,14 +228,14 @@ export function createStudioApp(
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>Studio · VibeLog</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="assets/studio.css">
 <script type="module" src="assets/studio.js"></script>
 </head>
 <body>
-<div id="studio" data-blog="${escapeHtml(blogId)}" data-preview-origin="${escapeHtml(previewOrigin)}" data-ai="${options.generations ? 'true' : 'false'}"${options.homeUrl ? ` data-home="${escapeHtml(options.homeUrl)}"` : ''}${dna ? ` data-dna="${escapeHtml(JSON.stringify(dna))}"` : ''}></div>
+<div id="studio" data-blog="${escapeHtml(blogId)}" data-preview-origin="${escapeHtml(previewOrigin)}" data-ai="${options.generations ? 'true' : 'false'}" data-publish="${options.publishing ? 'true' : 'false'}"${options.homeUrl ? ` data-home="${escapeHtml(options.homeUrl)}"` : ''}${dna ? ` data-dna="${escapeHtml(JSON.stringify(dna))}"` : ''}></div>
 </body>
 </html>
 `,
@@ -233,6 +266,32 @@ export function createStudioApp(
       return failed(c, cause);
     }
   };
+
+  const { publishing } = options;
+  if (publishing) {
+    app.get('/api/blogs/:blogId/publication', async (c) => {
+      const user = c.get('user');
+      const blogId = c.req.param('blogId');
+      const publication = user.blogIds.includes(blogId)
+        ? await publishing.read(user.userId, blogId)
+        : null;
+      return publication ? c.json({ publication }) : c.json({ error: 'Not your blog' }, 404);
+    });
+    app.post('/api/blogs/:blogId/publication', async (c) => {
+      const input = await body(c, schemas.publish);
+      if (input instanceof Response) return input;
+      const user = c.get('user');
+      const blogId = c.req.param('blogId');
+      if (!user.blogIds.includes(blogId)) return c.json({ error: 'Not your blog' }, 404);
+      const started = await publishing.start(user.userId, blogId, input.expectedLiveId);
+      return 'error' in started ? c.json(started, 409) : c.json(started, 202);
+    });
+    app.get('/api/publications/:id', async (c) => {
+      const id = z.uuid().safeParse(c.req.param('id'));
+      const status = id.success ? await publishing.status(c.get('user').userId, id.data) : null;
+      return status ? c.json(status) : c.json({ error: 'Not found' }, 404);
+    });
+  }
 
   app.post('/api/sessions', async (c) => {
     const input = await body(c, schemas.open);
