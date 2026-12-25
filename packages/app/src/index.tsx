@@ -19,7 +19,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { setCookie } from 'hono/cookie';
+import { getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { blogDna, CONTENT_SECURITY_POLICY } from '@vibelog/core';
 import {
@@ -30,6 +30,7 @@ import {
 } from './studio/index.js';
 import { createArtifactZip } from './artifact-export.js';
 import { findArtifactObject } from './artifact-serving.js';
+import { errorPage, wantsPage } from './error-page.js';
 import { createAuth, emailRateLimitKey, readSession, type AppVariables } from './auth.js';
 import { blogIdentitySchema, blogLanguageSchema, syncOperationIntent } from './blog-sync.js';
 import { loadAppConfig, type AppConfig } from './config.js';
@@ -191,7 +192,14 @@ async function artifactResponse(
   transformHtml?: (html: string) => string,
 ): Promise<Response> {
   const found = await findArtifactObject(store, artifactId, requestPath);
-  if (!found) throw new AppError('site_not_found', 'Page not found', 404);
+  if (!found) {
+    // The blog's own "not found" page, for people; other clients get the JSON error.
+    const page = wantsPage(c) ? await store.readObject(artifactId, NOT_FOUND_FILE) : null;
+    if (!page) throw new AppError('not_found', 'Page not found', 404);
+    c.header('Content-Type', contentType(NOT_FOUND_FILE));
+    c.header('Cache-Control', 'no-cache');
+    return new Response(page.body, { status: 404, headers: c.res.headers });
+  }
   const type = found.object.contentType ?? contentType(found.path);
   c.header('Content-Type', type);
   c.header('Cache-Control', cache);
@@ -206,6 +214,11 @@ async function artifactResponse(
     });
   return new Response(found.object.body, { headers: c.res.headers });
 }
+/** The page a design draws for addresses its blog does not have. */
+const NOT_FOUND_FILE = '404.html';
+/** The address the last sign-in link went to, for the page after it. */
+const SENT_TO_COOKIE = 'vibelog.sent_to';
+
 export function createApp(options: CreateAppOptions) {
   const config = options.config ?? loadAppConfig();
   const appOrigin = new URL(config.appOrigin);
@@ -261,8 +274,17 @@ export function createApp(options: CreateAppOptions) {
       return maintenanceResponse(c.req.method);
     await next();
   });
-  app.onError((error, c) => jsonError(c, error));
-  app.notFound((c) => jsonError(c, new AppError('not_found', 'Page not found', 404)));
+  const problem = (c: AppContext, error: unknown) =>
+    wantsPage(c)
+      ? errorPage(c, error, {
+          appOrigin: config.appOrigin,
+          blogHost: !previewHostLabel(c, config) && publicUsername(c, config) !== null,
+          // The application frames previews of public notes.
+          ...(previewHostLabel(c, config) ? { frameAncestors: config.appOrigin } : {}),
+        })
+      : jsonError(c, error);
+  app.onError((error, c) => problem(c, error));
+  app.notFound((c) => problem(c, new AppError('not_found', 'Page not found', 404)));
   app.get('/health', async (c) => {
     await database.ping();
     return c.json({ status: 'ok', service: 'vibelog' });
@@ -398,6 +420,8 @@ export function createApp(options: CreateAppOptions) {
     /^\/@[A-Za-z0-9_.~%-]{1,300}\/edit$/u.test(value ?? '')
       ? (value ?? '/dashboard')
       : '/dashboard';
+  const resendState = (value: string | undefined) =>
+    value === 'sent' || value === 'wait' ? value : undefined;
   app.get('/auth/login', async (c) =>
     (await readSession(c, auth, config))
       ? c.redirect(returnTo(c.req.query('returnTo')))
@@ -409,6 +433,8 @@ export function createApp(options: CreateAppOptions) {
               github: Boolean(config.githubClientId),
               google: Boolean(config.googleClientId),
               sent: c.req.query('sent') === '1',
+              again: resendState(c.req.query('again')),
+              email: getCookie(c, SENT_TO_COOKIE),
             },
             analyticsDocument(c),
           ),
@@ -437,6 +463,15 @@ export function createApp(options: CreateAppOptions) {
       name: parsed.data.split('@')[0],
       callbackURL,
     });
+    const again = formValue(body, 'again') === '1';
+    const sentPage = (state: 'sent' | 'wait' | null) => {
+      const query = new URLSearchParams({ sent: '1' });
+      if (state) query.set('again', state);
+      if (callbackURL !== '/dashboard') query.set('returnTo', callbackURL);
+      return `/auth/login?${query.toString()}`;
+    };
+    // Too soon for another link: the one already sent still works.
+    if (response.status === 429 && again) return c.redirect(sentPage('wait'), 303);
     if (response.status === 429)
       return c.html(
         loginPage(
@@ -452,12 +487,15 @@ export function createApp(options: CreateAppOptions) {
       );
     if (!response.ok)
       throw new AppError('magic_link_failed', 'Could not send a sign-in link.', 502);
-    return c.redirect(
-      callbackURL === '/dashboard'
-        ? '/auth/login?sent=1'
-        : `/auth/login?sent=1&returnTo=${encodeURIComponent(callbackURL)}`,
-      303,
-    );
+    // The next page says where the link went. A cookie keeps the address out of URLs and logs.
+    setCookie(c, SENT_TO_COOKIE, parsed.data, {
+      httpOnly: true,
+      secure: config.secureCookies,
+      sameSite: 'Lax',
+      path: '/auth',
+      maxAge: 10 * 60,
+    });
+    return c.redirect(sentPage(again ? 'sent' : null), 303);
   });
   app.post('/auth/oauth/:provider', async (c) => {
     assertMutationOrigin(c, config);

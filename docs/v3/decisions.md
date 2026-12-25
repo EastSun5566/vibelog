@@ -968,3 +968,29 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   - The Studio uses the application's paper, ink and vermilion.
 - **Limits**: the phone layout was checked in Chromium at 390 and 320 pixels, not on real phones.
   Not tested with writers.
+
+## ADR-047: Undo by step, and pages for people when something is missing
+
+- **Context**: Undo before a save asked "Discard the edits that are not saved?" and dropped them
+  all, with no Redo, so trying three looks and going one back lost all three. A wrong address, a
+  blog that is not published and a broken link on a published blog answered with JSON, though every
+  design draws a "not found" page.
+- **Decision**:
+  - **Undo and Redo** go over the edits since the last save, one at a time and without a question.
+    One press of a pointer or key is one step, so a drag of a slider is one; typing makes a step at
+    each pause. The steps live in the page and belong to the saved version they started from. With
+    no step left, the buttons move between saved versions as before. Saving starts a new list.
+    Redo to a saved version is off while there are unsaved edits, which it would drop.
+  - **Errors** are a page when the request accepts `text/html` and is not under `/api/`; everything
+    else keeps the JSON error. On a published blog a missing address answers with the release's own
+    `404.html`, still with status 404. Elsewhere it is a small page with one link and no script;
+    on blog addresses its policy allows only the application's stylesheet and icon.
+  - **Sign-in**: the page after asking for a link names the address and can send the link again.
+    The address is kept for 10 minutes in an HttpOnly cookie for `/auth`, not in the URL. Asking
+    again within the limits (one a minute, three an hour) stays on the page and says so.
+  - **Default design**: links to the next posts are a label above a title, the footer lines up, and
+    a post without a table of contents starts below its title. Designs already saved do not change.
+  - **Footer**: application pages end with Guide, GitHub and Analytics settings, which no longer
+    floats over the page. On phones the signed-in header keeps only Account and Sign out.
+- **Limits**: a reload forgets the steps. Error pages are in English, also on blogs in another
+  language, except the design's own page.

@@ -103,6 +103,11 @@ time { font-variant-numeric: tabular-nums; }
 .app-brand { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--proof-ink); font-family: var(--font-display); font-size: 1.3rem; font-weight: 620; letter-spacing: -0.015em; text-decoration: none; }
 .app-brand svg { display: block; width: 1.75rem; height: 1.75rem; color: var(--vermilion); }
 .account-nav, .account-nav form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0; }
+/* Links and buttons of the bar look the same. */
+.account-nav .btn { font-size: 0.875rem; font-weight: 500; }
+.app-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.25rem; margin-block-start: 3rem; padding-block-start: 1rem; border-block-start: 1px solid var(--border); font-size: 0.82rem; }
+.app-footer :is(a, button) { padding: 0.35rem 0; border: 0; background: transparent; color: var(--muted-foreground); font-size: inherit; text-decoration: none; cursor: pointer; }
+.app-footer :is(a, button):hover { color: var(--foreground); text-decoration: underline; }
 .app-main { padding-block-start: 1.5rem; }
 
 /* Display type: serif for headlines only, so forms and data stay plain sans. */
@@ -187,22 +192,6 @@ time { font-variant-numeric: tabular-nums; }
 .analytics-consent[hidden], .analytics-settings[hidden] { display: none; }
 .analytics-consent > section { display: grid; gap: 0.2rem; padding: 0; }
 .analytics-consent > footer { display: flex; flex: none; gap: 0.4rem; padding: 0; }
-.analytics-settings {
-  position: fixed;
-  inset-inline-start: 0.75rem;
-  inset-block-end: 0.6rem;
-  z-index: 20;
-  min-height: 2.75rem;
-  padding: 0.35rem 0.5rem;
-  border: 0;
-  background: transparent;
-  color: var(--muted-foreground);
-  cursor: pointer;
-  font-size: 0.75rem;
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
-}
-.analytics-settings:hover { color: var(--foreground); }
 
 .guide { display: grid; gap: 1.75rem; width: min(100%, 42rem); margin: clamp(2rem, 7vh, 5rem) auto 0; }
 .guide > header { display: grid; justify-items: start; gap: 0.65rem; }
@@ -295,11 +284,16 @@ time { font-variant-numeric: tabular-nums; }
 
 /* The draft's home page at a third of its size: laid out for a wide screen, then scaled. */
 .design-preview { position: relative; overflow: hidden; aspect-ratio: 16 / 9; border: 1px solid var(--border); border-radius: var(--radius); background: var(--soft); }
+/* Bars where the page will be: a page still loading is see-through and covers them once it shows. */
+.design-preview::before { content: ""; position: absolute; inset: 14% 12% auto; height: 58%; background: linear-gradient(var(--input) 0 0) 0 0 / 45% 16%, linear-gradient(var(--input) 0 0) 0 40% / 70% 7%, linear-gradient(var(--input) 0 0) 0 65% / 60% 7%, linear-gradient(var(--input) 0 0) 0 90% / 66% 7%; background-repeat: no-repeat; opacity: 0.55; animation: design-preview-wait 1.4s ease-in-out 6; }
+@keyframes design-preview-wait { 50% { opacity: 0.2; } }
 .design-preview iframe { position: absolute; inset: 0 auto auto 0; width: 320%; height: 320%; max-width: none; border: 0; transform: scale(0.3125); transform-origin: 0 0; pointer-events: none; }
 .design-preview > a { position: absolute; inset: 0; }
 .design-preview:hover { border-color: var(--graphite); }
 
 .article-titles { display: grid; gap: 0.4rem; margin: 0; padding: 0; list-style: none; font-size: 0.92rem; }
+/* The open chooser lists the same articles. */
+.panel:has(> [data-disclosure-key="articles"][open]) .article-titles { display: none; }
 .article-titles li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Everything else is a quiet row that opens in place. */
@@ -393,6 +387,8 @@ time { font-variant-numeric: tabular-nums; }
 @media (max-width: 36rem) {
   .app-shell { width: min(100% - 1rem, 90rem); padding-block-start: 0.4rem; }
   .app-main { padding-block-start: 1rem; }
+  /* One line: the footer has these links too. */
+  .account-nav[data-signed-in] :is(.guide-link, .github-link) { display: none; }
   :is(.landing, .guide, .claim-shell) { padding-inline: 0.5rem; }
   .landing { margin-block-start: clamp(2rem, 7vh, 4.5rem); }
   .prompt-block textarea { font-size: 1rem; }
@@ -423,7 +419,16 @@ time { font-variant-numeric: tabular-nums; }
 .claim-shell > section { border-block-start: 1px solid var(--border); padding-block-start: 1rem; }
 .claim-shell .field > p { max-width: 60ch; }
 
+/* Shown on blog addresses too, so it stands alone. */
+.error-page { display: grid; align-content: center; justify-items: start; gap: 0.75rem; width: min(100% - 2rem, 34rem); min-height: 100dvh; margin-inline: auto; padding-block-end: 12vh; }
+.error-page :is(h1, p) { margin: 0; }
+.error-page h1 { font-family: var(--font-display); font-size: clamp(2rem, 6vw, 2.75rem); font-weight: 560; letter-spacing: -0.015em; line-height: 1.1; }
+.error-page p, .error-page small { color: var(--muted-foreground); }
+.error-page .btn { margin-block-start: 0.5rem; }
+.sent-to { color: var(--foreground); overflow-wrap: anywhere; }
+
 @media (prefers-reduced-motion: reduce) {
+  .design-preview::before { animation: none; }
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
   /* basecoat expands <details> by transitioning this pseudo-element. Kept apart from the list above:
      a browser without ::details-content would otherwise drop the whole rule. */

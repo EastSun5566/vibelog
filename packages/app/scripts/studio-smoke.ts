@@ -18,7 +18,14 @@ import {
   type FauxResponseStep,
   type TranscriptContext,
 } from '@earendil-works/pi-ai';
-import { chromium, type Browser, type Frame, type Page } from '@playwright/test';
+import {
+  chromium,
+  type Dialog,
+  type Locator,
+  type Browser,
+  type Frame,
+  type Page,
+} from '@playwright/test';
 import { buildSite, closeSearch, loadBundledDesign, type AgentModel } from '@vibelog/core';
 import {
   currentSequence,
@@ -1755,6 +1762,66 @@ main{max-width:720px;margin:auto;padding:40px}a{color:${link}}b{display:inline-b
     assert(reference.errors.length === 0, reference.errors.join('; '));
   });
   // ---- Publishing, and the Studio on a phone (ADR-046). ----
+  await check('Undo and Redo go one edit at a time, without a question', async () => {
+    const { page } = reference;
+    const undo = page.getByRole('button', { name: 'Undo', exact: true });
+    const redo = page.getByRole('button', { name: 'Redo', exact: true });
+    const act = async (action: () => Promise<void>) => {
+      const before = await reference.sequence();
+      await action();
+      await reference.nextPage(before);
+      return tokens();
+    };
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    if (await save.isEnabled()) await save.click();
+    await page.waitForFunction(
+      () => document.querySelector('.studio-status')?.textContent === 'Saved',
+    );
+    await page.getByRole('tab', { name: 'Style' }).click();
+    const questions: string[] = [];
+    const onDialog = (question: Dialog) => {
+      questions.push(question.message());
+      void question.dismiss();
+    };
+    page.on('dialog', onDialog);
+    const look = (name: string) => () =>
+      page.locator('.style-theme').filter({ hasText: name }).click();
+    const looks = [await tokens()];
+    for (const name of ['Forest', 'Night', 'Terminal']) looks.push(await act(look(name)));
+    assert(new Set(looks).size === 4, `looks: ${looks.join(' | ')}`);
+    const click = (button: Locator) => () => button.click();
+    for (const index of [2, 1, 0]) {
+      const now = await act(click(undo));
+      assert(now === looks[index], `undo to ${String(index)}: ${now}`);
+    }
+    assert((await reference.statusText()) === 'Saved', 'not back at the saved design');
+    for (const index of [1, 2]) {
+      const now = await act(click(redo));
+      assert(now === looks[index], `redo to ${String(index)}: ${now}`);
+    }
+    await act(look('Paper'));
+    assert(await redo.isDisabled(), 'Redo is still offered after a new edit');
+    assert((await act(click(undo))) === looks[2], 'the new edit was not one step');
+
+    // Typing is a step at each pause, and the editor shows what Undo brings back.
+    await page.getByRole('tab', { name: 'Advanced' }).click();
+    await page.getByLabel('File').selectOption('styles/theme.css');
+    const editor = page.locator('.studio-editor .cm-content');
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    const typed = await act(async () => {
+      await page.keyboard.type('\n:root { --background: #abcdef; }', { delay: 5 });
+    });
+    assert(typed !== looks[2], 'typing changed nothing');
+    assert((await act(click(undo))) === looks[2], 'typing was not one step');
+    assert(!(await editor.innerText()).includes('#abcdef'), 'the editor kept the typed text');
+    await page.getByRole('tab', { name: 'Style' }).click();
+    for (const index of [1, 0])
+      assert((await act(click(undo))) === looks[index], 'undo to the end');
+    page.off('dialog', onDialog);
+    assert(questions.length === 0, `asked: ${questions.join(', ')}`);
+  });
+
   await check('Publish says what goes live, saves first and ends at the live site', async () => {
     const { page } = reference;
     await page.getByRole('tab', { name: 'Style' }).click();
