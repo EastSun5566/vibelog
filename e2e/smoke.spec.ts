@@ -1389,10 +1389,33 @@ test('the dashboard brings in notes written in HackMD without "Sync now"', async
 
   // Coming back to the tab asks again, and says nothing when there is nothing new.
   await publishFromDashboard(page, 'Publish');
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const comeBack = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const looked = page.waitForResponse('**/actions/blog/check');
+  await comeBack();
+  expect((await looked).ok()).toBe(true);
   await expect(content.getByText(/synced|up to date/u)).toBeVisible();
   await expect(page.locator('[data-publication-state]')).toHaveAttribute(
     'data-publication-state',
     'live',
   );
+
+  // What is typed while the new page is on its way stays: the page is not replaced under it.
+  const title = page.getByLabel('Blog title');
+  await page.locator('details', { has: title }).evaluateAll((all) => {
+    for (const item of all) item.setAttribute('open', '');
+  });
+  await page.route('**/actions/blog/check', (route) =>
+    route.fulfill({ status: 202, json: { pollUrl: '/e2e-finished-sync' } }),
+  );
+  await page.route('**/e2e-finished-sync', (route) =>
+    route.fulfill({ json: { status: 'succeeded' } }),
+  );
+  await page.route('**/dashboard', async (route) => {
+    await title.fill('Typed meanwhile');
+    await route.continue();
+  });
+  await comeBack();
+  await expect(content.getByText('Reload this page when you finish your edits')).toBeVisible();
+  await expect(title).toHaveValue('Typed meanwhile');
+  await expect(page.getByRole('button', { name: 'Sync now' })).toBeEnabled();
 });

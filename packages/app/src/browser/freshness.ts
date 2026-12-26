@@ -57,9 +57,16 @@ async function check(dom: EditorDom): Promise<void> {
     say('getting your changes…');
     unlock = lockActions(root);
     const status = await follow(payload.pollUrl);
-    // Replaced meanwhile, by a form the writer sent: that page is already new.
-    if (!root.isConnected) return;
-    if (hasEdits(root)) {
+    const focused = document.activeElement;
+    const refreshed = await dom.refreshEditor(
+      '/dashboard',
+      focused instanceof HTMLElement && root.contains(focused) ? focused : null,
+      undefined,
+      () => !root.isConnected || hasEdits(root),
+    );
+    if (!refreshed) {
+      // Replaced meanwhile, by a form the writer sent: that page is already new.
+      if (!root.isConnected) return;
       unlock();
       say(
         status === 'succeeded'
@@ -68,11 +75,6 @@ async function check(dom: EditorDom): Promise<void> {
       );
       return;
     }
-    const focused = document.activeElement;
-    await dom.refreshEditor(
-      '/dashboard',
-      focused instanceof HTMLElement && root.contains(focused) ? focused : null,
-    );
     if (status === 'succeeded') dom.announce('Your draft has the latest from HackMD.');
   } catch {
     // A check nobody asked for fails quietly; "Sync now" says what is wrong.
