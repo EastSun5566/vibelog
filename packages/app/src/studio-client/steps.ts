@@ -36,6 +36,17 @@ export function addStep(steps: Steps, step: Step): Steps {
   return { ...steps, past, future: [] };
 }
 
+/** Ends the last step, so a change made while the design is being saved is not part of it. */
+export function endStep(steps: Steps): Steps {
+  const last = steps.past.at(-1);
+  return last ? { ...steps, past: [...steps.past.slice(0, -1), { ...last, mark: null }] } : steps;
+}
+
+/** The steps over the design just saved: those made while it was being saved. */
+export function stepsAfterSave(steps: Steps, atSave: Steps, base: string): Steps {
+  return { base, past: steps.past.filter((step) => !atSave.past.includes(step)), future: [] };
+}
+
 /** Goes one step back; the step's file gets its `before` text. */
 export function stepBack(steps: Steps): { steps: Steps; step: Step } | null {
   const step = steps.past.at(-1);

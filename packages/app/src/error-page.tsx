@@ -56,7 +56,7 @@ export function errorPage(
   // The application's own pages get their policy from its middleware.
   c.header(
     'Content-Security-Policy',
-    `default-src 'none'; style-src ${appOrigin}; img-src ${appOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors ${options.frameAncestors ?? "'none'"}`,
+    `default-src 'none'; style-src ${appOrigin}; img-src ${appOrigin}; font-src ${appOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors ${options.frameAncestors ?? "'none'"}`,
   );
   return c.html(
     <html lang="en">

@@ -1372,3 +1372,50 @@ test('an anonymous visitor swaps hackmd.io for the app origin and sees the blog'
     await noJs.close();
   }
 });
+
+test('the dashboard brings in notes written in HackMD without "Sync now"', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  const mailpitUrl = process.env.E2E_MAILPIT_URL ?? 'http://127.0.0.1:8025';
+  const link = await requestMagicLink(page, request, mailpitUrl, 'later@example.com');
+  await page.goto(link);
+  await claimBlog(page, 'later-hackmd', 'later');
+  const content = page.locator('#content');
+  await expect(content.getByText('3 of 3 included')).toBeVisible({ timeout: 60_000 });
+  await expect(content.locator('.article-titles')).toContainText('Written Later');
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeEnabled();
+
+  // Coming back to the tab asks again, and says nothing when there is nothing new.
+  await publishFromDashboard(page, 'Publish');
+  const comeBack = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const looked = page.waitForResponse('**/actions/blog/check');
+  await comeBack();
+  expect((await looked).ok()).toBe(true);
+  await expect(content.getByText(/synced|up to date/u)).toBeVisible();
+  await expect(page.locator('[data-publication-state]')).toHaveAttribute(
+    'data-publication-state',
+    'live',
+  );
+
+  // What is typed while the new page is on its way stays: the page is not replaced under it.
+  const title = page.getByLabel('Blog title');
+  await page.locator('details', { has: title }).evaluateAll((all) => {
+    for (const item of all) item.setAttribute('open', '');
+  });
+  await page.route('**/actions/blog/check', (route) =>
+    route.fulfill({ status: 202, json: { pollUrl: '/e2e-finished-sync' } }),
+  );
+  await page.route('**/e2e-finished-sync', (route) =>
+    route.fulfill({ json: { status: 'succeeded' } }),
+  );
+  await page.route('**/dashboard', async (route) => {
+    await title.fill('Typed meanwhile');
+    await route.continue();
+  });
+  await comeBack();
+  await expect(content.getByText('Reload this page when you finish your edits')).toBeVisible();
+  await expect(title).toHaveValue('Typed meanwhile');
+  await expect(page.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+});

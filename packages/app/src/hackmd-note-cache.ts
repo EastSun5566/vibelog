@@ -9,6 +9,8 @@ import { previewNameKey } from './profile-preview.js';
  * only notes HackMD reports as edited. Builds never read it, and any doubt means a full download.
  */
 export const NOTE_CACHE_FILE = 'hackmd-cache.json';
+/** The fingerprint of HackMD's list at the last sync: small, so a check does not read the bodies. */
+export const NOTE_LIST_FILE = 'hackmd-list.txt';
 
 const isEntry = (value: unknown): value is HackMdNoteCache[string] => {
   const entry = value as Record<string, unknown> | null;
@@ -57,4 +59,17 @@ export async function writeNoteCache(
     JSON.stringify({ version: 1, username: hackmdUsername, notes }),
     { mode: 0o600 },
   );
+}
+
+/** Null when the sync did not keep one, as before there were checks: the next check syncs once. */
+export async function readNoteList(
+  store: ArtifactStore,
+  artifactId: string,
+): Promise<string | null> {
+  const object = await store.readObject(artifactId, NOTE_LIST_FILE);
+  return object ? (await new Response(object.body).text()).trim() : null;
+}
+
+export async function writeNoteList(directory: string, fingerprint: string): Promise<void> {
+  await writeFile(join(directory, NOTE_LIST_FILE), fingerprint, { mode: 0o600 });
 }

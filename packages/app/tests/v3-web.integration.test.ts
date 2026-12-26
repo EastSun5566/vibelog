@@ -18,7 +18,7 @@ import { AppDatabase, type OperationRecord } from '../src/database.js';
 import { createApp } from '../src/index.js';
 import { AppOperationExecutor } from '../src/jobs.js';
 import type { TransactionalEmailSender } from '../src/ports/transactional-email.js';
-import { user, verification } from '../src/schema.js';
+import { rateLimit, user, verification } from '../src/schema.js';
 import { closeHttpServer, startHttpServer } from '../src/server-runtime.js';
 import { createV3Runtime, type V3Runtime } from '../src/v3/runtime.js';
 import { onboardingPage, operationPage } from '../src/views.js';
@@ -184,6 +184,7 @@ describe.skipIf(!url)('V3 in the web app', () => {
     });
     expect(nobody.status).toBe(404);
     expect(nobody.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect(nobody.headers.get('content-security-policy')).toContain(`font-src ${config.appOrigin}`);
     const text = await nobody.text();
     expect(text).toContain('There is no blog here yet');
     expect(text).toContain(`href="${config.appOrigin}/dashboard"`);
@@ -522,5 +523,86 @@ describe.skipIf(!url)('V3 in the web app', () => {
     expect(moved.status).toBe(301);
     expect(moved.headers.get('Location')).toBe('/dashboard?previewPath=%2Fblog%2F');
     expect((await page('/dashboard')).status).toBe(200);
+  });
+
+  it('looks at HackMD when the dashboard opens, and syncs only what changed', async () => {
+    const listed = [
+      { id: 'one', title: 'First steep', permalink: 'first-steep', day: 2 },
+      { id: 'two', title: 'Second steep', permalink: 'second-steep', day: 3 },
+    ];
+    let down = false;
+    let downloads = 0;
+    const realFetch = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const target = input instanceof Request ? input.url : String(input);
+      if (!target.startsWith(config.hackmdBaseUrl)) return realFetch(input, init);
+      if (down) return Promise.resolve(new Response(null, { status: 404 }));
+      if (target.includes('/info/'))
+        return Promise.resolve(Response.json({ user: { displayName: 'Alice' } }));
+      if (target.endsWith('/overview'))
+        return Promise.resolve(
+          Response.json({
+            notes: listed.map(({ day, ...note }) => ({
+              ...note,
+              tags: [],
+              publishType: 'view',
+              publishedAt: `2026-01-0${String(day)}T00:00:00Z`,
+              lastchangeAt: `2026-01-0${String(day)}T00:00:00Z`,
+            })),
+          }),
+        );
+      downloads += 1;
+      return Promise.resolve(new Response('Green tea.'));
+    });
+    const fromHackMd = new AppOperationExecutor(
+      database,
+      new FilesystemArtifactStore(join(directory, 'objects')),
+      config,
+      v3,
+    );
+    const check = async (again = true) => {
+      if (again)
+        await database.db.delete(rateLimit).where(eq(rateLimit.key, `hackmd-check:${blogId}`));
+      const response = await form('/actions/blog/check', {});
+      const result = (await response.json()) as { status?: string; pollUrl?: string };
+      while (queued.length) await fromHackMd.execute(queued.shift() ?? '');
+      return result.pollUrl ? 'synced' : result.status;
+    };
+    const slugs = async () =>
+      (await database.getBlog(blogId))?.contentManifest?.map(
+        (post) => `${post.slug}:${post.included ? 'in' : 'out'}`,
+      );
+    try {
+      expect(await (await page('/dashboard')).text()).toContain(
+        'data-auto-check="/actions/blog/check"',
+      );
+      // The last sync did not keep HackMD's list, so the first look syncs.
+      expect(await check()).toBe('synced');
+      expect(await slugs()).toEqual(['second-steep:in', 'first-steep:in']);
+      const before = downloads;
+      expect(await check()).toBe('unchanged');
+      expect(await check(false)).toBe('skipped');
+      expect(downloads).toBe(before);
+
+      // A note that comes in while the article list is open is not left out by saving that list.
+      listed.push({ id: 'three', title: 'Third steep', permalink: 'third-steep', day: 4 });
+      expect(await check()).toBe('synced');
+      const saved = await form('/actions/blog/selection', {
+        listed: 'second-steep,first-steep',
+        'article:first-steep': 'included',
+      });
+      expect(saved.status).toBe(202);
+      while (queued.length) await fromHackMd.execute(queued.shift() ?? '');
+      expect(await slugs()).toEqual(['third-steep:in', 'second-steep:out', 'first-steep:in']);
+      expect(await check()).toBe('unchanged');
+
+      // When HackMD does not answer, nothing changes and no error is kept.
+      down = true;
+      expect(await check()).toBe('unavailable');
+      expect((await database.getBlog(blogId))?.lastError).toBeNull();
+      expect((await app.request('/actions/blog/check', { method: 'POST' })).status).not.toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

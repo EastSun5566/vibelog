@@ -499,9 +499,10 @@ export function guidePage(
       <section aria-labelledby="updates">
         <h2 id="updates">Update or restore your blog</h2>
         <p>
-          On the dashboard, select <strong>Sync now</strong> to update articles in your private
-          draft. Review the draft, then select <strong>Publish changes</strong> to update the public
-          site.
+          Write in HackMD, then open the dashboard. New and edited notes come into your private
+          draft by themselves, and the dashboard lists what changed. Select{' '}
+          <strong>Publish changes</strong> to update the public site. To look at HackMD again right
+          away, select <strong>Sync now</strong>.
         </p>
         <p>
           To restore an earlier live version, open <strong>Releases</strong> on the dashboard and
@@ -1130,8 +1131,11 @@ export function dashboardPage(input: DashboardPageInput) {
                 </a>
                 {blog.lastSyncedAt ? (
                   <>
-                    {' '}
-                    · synced <RelativeTime value={blog.lastSyncedAt} />
+                    {' · '}
+                    <span data-synced>
+                      synced <RelativeTime value={blog.lastSyncedAt} />
+                    </span>
+                    <span data-check-note></span>
                   </>
                 ) : null}
               </p>
@@ -1154,6 +1158,11 @@ export function dashboardPage(input: DashboardPageInput) {
               method="post"
               action="/actions/blog/sync"
               data-operation
+              data-auto-check={
+                blog.sourceArtifactId && !busy && !blog.lastError
+                  ? '/actions/blog/check'
+                  : undefined
+              }
               aria-busy={contentOperation ? 'true' : undefined}
             >
               <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
@@ -1181,6 +1190,11 @@ export function dashboardPage(input: DashboardPageInput) {
                     aria-busy={selectionOperation ? 'true' : undefined}
                   >
                     <input type="hidden" name="csrfToken" value={input.session.csrfToken} />
+                    <input
+                      type="hidden"
+                      name="listed"
+                      value={blog.contentManifest.map((post) => post.slug).join(',')}
+                    />
                     {blog.contentManifest.length > 0 ? (
                       <fieldset class="fieldset content-list">
                         <legend class="visually-hidden">Select articles for the blog</legend>

@@ -35,6 +35,21 @@ const responses = new Map([
   }],
 ]);
 
+/**
+ * A profile whose name starts with "later" publishes this note after its list is first read, as a
+ * writer does after connecting a blog.
+ */
+const LATER_NOTE = {
+  id: 'third',
+  title: 'Written Later',
+  tags: ['Writing'],
+  lastchangeAt: '2026-09-02T01:00:00Z',
+  publishType: 'view',
+  publishedAt: '2026-09-02T01:00:00Z',
+  permalink: 'written-later',
+};
+const alreadyRead = new Set();
+
 const server = createServer((request, response) => {
   if (request.url === '/health') {
     response.writeHead(200).end('ok');
@@ -45,6 +60,11 @@ const server = createServer((request, response) => {
     const owner = /^Bearer token-for-(.+)$/u.exec(request.headers.authorization ?? '')?.[1];
     response.writeHead(owner ? 200 : 401, { 'content-type': 'application/json' });
     response.end(owner ? JSON.stringify({ id: owner, userPath: owner, email: null }) : '{}');
+    return;
+  }
+  if (request.url === '/third/download') {
+    response.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
+    response.end('# Written Later\n\nWritten after the blog went live.\n');
     return;
   }
   // Every public profile shares the same notes, so each scenario can claim its own account.
@@ -61,6 +81,13 @@ const server = createServer((request, response) => {
     return;
   }
   response.writeHead(200, { 'content-type': fixture.type });
+  if (profile && request.url?.startsWith('/api/') && name.startsWith('later')) {
+    const list = /** @type {{ notes: unknown[] }} */ (JSON.parse(fixture.body));
+    if (alreadyRead.has(name)) list.notes.push(LATER_NOTE);
+    alreadyRead.add(name);
+    response.end(JSON.stringify(list));
+    return;
+  }
   response.end(fixture.body);
 });
 

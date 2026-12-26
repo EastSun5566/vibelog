@@ -30,7 +30,16 @@ import { Publish } from './Publish.js';
 import { ReadabilityCard, type ReadabilityReport } from './Readability.js';
 import { cssRules, matchable, type CssRule } from './rules.js';
 import { SelectionCard, scopeSelectors, type ElementSelection } from './Selection.js';
-import { addStep, noSteps, stepBack, stepForward, stepsOver, type Steps } from './steps.js';
+import {
+  addStep,
+  endStep,
+  noSteps,
+  stepBack,
+  stepForward,
+  stepsAfterSave,
+  stepsOver,
+  type Steps,
+} from './steps.js';
 import { StylePanel } from './StylePanel.js';
 import { readKnobs, REQUIRED_TOKENS, stylesheetOf, type BlogDna } from './style.js';
 
@@ -384,9 +393,8 @@ export function Studio({
       sessionRef.current = next;
       setSession(next);
       if (options.external) {
-        // The edits are gone. Those taken back over another version stay: Redo leads to them again.
-        const { base, past } = stepsRef.current;
-        if (past.length || base === next.baseDesignRevisionId) keepSteps(noSteps(''));
+        // The edits are gone, and their steps with them.
+        keepSteps(noSteps(''));
         setBuffers({});
         buffersRef.current = {};
         setExternal((value) => value + 1);
@@ -858,7 +866,12 @@ export function Studio({
       const current = sessionRef.current;
       if (!current) return;
       setStatus('saving');
-      adopt((await api.save(current.id, current.sequence)).session);
+      // The editor stays open during the save: what is typed meanwhile is a step over the new version.
+      const atSave = endStep(stepsRef.current);
+      keepSteps(atSave);
+      const { session: saved } = await api.save(current.id, current.sequence);
+      adopt(saved);
+      keepSteps(stepsAfterSave(stepsRef.current, atSave, saved.baseDesignRevisionId));
       setStatus('idle');
       done = true;
     });

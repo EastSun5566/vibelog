@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   addStep,
+  endStep,
   noSteps,
   stepBack,
   stepForward,
+  stepsAfterSave,
   stepsOver,
   type Steps,
 } from '../src/studio-client/steps.js';
@@ -35,6 +37,15 @@ describe('undo steps over unsaved edits', () => {
     expect(
       addStep(dragged, { path: 'layout.liquid', before: '', after: 'x', mark: 'drag' }).past,
     ).toHaveLength(2);
+  });
+
+  it('keeps what is typed while the design is being saved', () => {
+    const atSave = endStep(change(noSteps('v1'), 'a', 'ab', 'typing'));
+    const typed = change(atSave, 'ab', 'abc', 'typing');
+    const after = stepsAfterSave(typed, atSave, 'v2');
+    expect(after).toMatchObject({ base: 'v2', past: [{ before: 'ab', after: 'abc' }], future: [] });
+    expect(stepsAfterSave(atSave, atSave, 'v2')).toEqual(noSteps('v2'));
+    expect(endStep(noSteps('v1'))).toEqual(noSteps('v1'));
   });
 
   it('ignores changes that change nothing, and belongs to one saved version', () => {

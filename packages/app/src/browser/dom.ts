@@ -14,11 +14,13 @@ interface EditorState {
 export interface EditorDom {
   announce(message: string): void;
   feedbackStatus(root: ClientRoot, trigger?: HTMLElement | null): HTMLElement | null;
+  /** Resolves to false when `keep`, asked once the new page is here, kept the page as it is. */
   refreshEditor(
     successUrl?: string,
     trigger?: HTMLElement | null,
     existingResponse?: Response,
-  ): Promise<void>;
+    keep?: () => boolean,
+  ): Promise<boolean>;
   showStatus(node: HTMLElement | null, message: string, state?: string): void;
   updateProgress(statusNode: HTMLElement | null, progress?: ApiPayload['progress']): void;
 }
@@ -122,6 +124,7 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
     successUrl = '/dashboard',
     trigger?: HTMLElement | null,
     existingResponse?: Response,
+    keep: () => boolean = () => false,
   ) => {
     const state = captureEditorState(trigger);
     try {
@@ -133,10 +136,14 @@ export function createEditorDom(initializeEditor: InitializeEditor): EditorDom {
         }));
       if (!response.ok || new URL(response.url).pathname !== '/dashboard')
         throw new Error('Could not refresh the editor');
-      replaceEditor(await response.text(), state);
+      const html = await response.text();
+      if (keep()) return false;
+      replaceEditor(html, state);
     } catch {
+      if (keep()) return false;
       window.location.assign(editorTargetUrl(successUrl));
     }
+    return true;
   };
   return {
     announce,

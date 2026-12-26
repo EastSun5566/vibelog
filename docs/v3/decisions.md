@@ -984,7 +984,7 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
   - **Errors** are a page when the request accepts `text/html` and is not under `/api/`; everything
     else keeps the JSON error. On a published blog a missing address answers with the release's own
     `404.html`, still with status 404. Elsewhere it is a small page with one link and no script;
-    on blog addresses its policy allows only the application's stylesheet and icon.
+    on blog addresses its policy allows only the application's stylesheet, font and icon.
   - **Sign-in**: the page after asking for a link names the address and can send the link again.
     The address is kept for 10 minutes in an HttpOnly cookie for `/auth`, not in the URL. Asking
     again within the limits (one a minute, three an hour) stays on the page and says so.
@@ -994,3 +994,27 @@ Chromium dependency and its tests. The agent relies on `validate` and transactio
     floats over the page. On phones the signed-in header keeps only Account and Sign out.
 - **Limits**: a reload forgets the steps. Error pages are in English, also on blogs in another
   language, except the design's own page.
+
+## ADR-048: The dashboard brings in what changed in HackMD
+
+- **Context**: a writer with a live blog wrote a note in HackMD, then had to open the dashboard,
+  press **Sync now**, wait, and press **Publish changes**. Until the sync, the dashboard said that
+  everything was live and did not mention the new note.
+- **Decision**: when the dashboard opens, and when the writer comes back to its tab, the page asks
+  the server to look at HackMD.
+  - **The look** is one request for the public list of notes. A sync keeps a SHA-256 of that list
+    (id, edit time, title, address, dates, tags and excerpt, not view counts) beside the imported
+    source, and only a different list starts a sync, the same one **Sync now** starts. A blog
+    without a kept list syncs once.
+  - **Limits**: one look a minute for each blog, 10 seconds for HackMD to answer, none while
+    another operation runs or after a failed sync. A look that fails changes nothing and shows
+    nothing; **Sync now** stays and says what is wrong.
+  - **The page** says "checking for changes", "getting your changes" or "up to date" beside the
+    HackMD account, and then lists the new and updated notes as before. Its buttons wait during the
+    sync. With unsaved edits on the page, it does not look, and never replaces the page under them.
+  - **Publishing stays the writer's step.** Nothing goes live by itself.
+  - Saving the article list sends which articles it showed, so one that came in meanwhile is not
+    left out.
+- **Limits**: only an open dashboard looks; nothing runs on a schedule, and the Studio and the
+  agent API still show the last sync. A new name or biography on HackMD alone does not start a sync.
+  Without JavaScript there is only **Sync now**.
